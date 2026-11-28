@@ -27,6 +27,20 @@ def _append_in_child(directory, pin, record, start, results):
         results.put('committed')
 
 
+def _interrupt_revocation(directory, pin, after_replace):
+    journal = CommunicationJournal(Path(directory), pin)
+    state = Path(directory) / 'state.sldc'
+    replace = os.replace
+    def checkpoint(source, destination):
+        if destination == state:
+            if after_replace:
+                replace(source, destination)
+            os._exit(73)
+        return replace(source, destination)
+    with patch.object(os, 'replace', side_effect=checkpoint):
+        journal.revoke_user('reader')
+
+
 class NativeCommunicationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -157,6 +171,93 @@ class NativeCommunicationTests(unittest.TestCase):
             self.assertEqual(request(allow, body)['records'], [record])
         self.journal.revoke_user('reader')
         self.assertEqual(request(allow, body), {'ok': False})
+
+    def test_restart_at_state_publication_boundary(self):
+        self.journal.append(self.record())
+        ctx = multiprocessing.get_context('spawn')
+        for after_replace in (False, True):
+            with self.subTest(after_replace=after_replace):
+                child = ctx.Process(target=_interrupt_revocation,
+                                    args=(str(self.directory), self.pin, after_replace))
+                child.start()
+                try:
+                    child.join(30)
+                    self.assertEqual(child.exitcode, 73)
+                finally:
+                    if child.is_alive():
+                        child.terminate()
+                        child.join(10)
+                    child.close()
+                recovered = CommunicationJournal(self.directory, self.pin)
+                if after_replace:
+                    with self.assertRaises(PermissionError):
+                        recovered.view('reader', self.password)
+                else:
+                    self.assertEqual(len(recovered.view('reader', self.password)['records']), 1)
+                audit = recovered.read_audit()['events']
+                attempts = [e for e in audit if e['action'] == 'revoke_user']
+                self.assertEqual(len(attempts), 2 if after_replace else 1)
+                self.assertTrue(all(e['status'] == 'intent' for e in attempts))
+
+    @unittest.skipUnless(os.name == 'posix' and os.getenv('SLAI_TEST_SECOND_UID') == '1',
+                         'requires a provisioned second POSIX identity')
+    def test_separate_uid_cannot_read_or_administer_service(self):
+        import subprocess
+        from textwrap import dedent
+
+        message = self.journal.append(self.record())
+        parent = self.directory.parent
+        # Only this disposable parent is traversable. The service keeps its own private mode.
+        parent.chmod(0o711)
+        control = parent / 'public-control'
+        control.write_bytes(b'control')
+        control.chmod(0o644)
+        paths = [self.directory / name for name in ('state.sldc', 'service.env', '.lock')]
+        paths.extend([message, next((self.directory / 'accounts').glob('*.sldc')),
+                      next((self.directory / 'audit').glob('*/*.sldc'))])
+        probe = dedent("""
+            import os, sys
+            from pathlib import Path
+            owner, control, root, *paths = sys.argv[1:]
+            if os.geteuid() in (0, int(owner)) or Path(control).read_bytes() != b'control':
+                raise RuntimeError('second identity or public control failed')
+            for path in paths:
+                for mode in ('rb', 'r+b'):
+                    try:
+                        with open(path, mode):
+                            raise RuntimeError('unexpected direct access')
+                    except PermissionError:
+                        pass
+            try:
+                with (Path(root) / 'unauthorized-create').open('xb'):
+                    raise RuntimeError('unexpected directory write')
+            except PermissionError:
+                pass
+        """)
+        subprocess.run(['sudo', '-n', '-u', 'nobody', '--', '/usr/bin/python3', '-I', '-c', probe,
+                        str(os.geteuid()), str(control), str(self.directory), *map(str, paths)],
+                       check=True, timeout=30)
+
+    def test_persistent_state_replace_denial_preserves_account_and_audit(self):
+        state_path = self.directory / 'state.sldc'
+        previous = state_path.read_bytes()
+        real_replace = os.replace
+        denied = PermissionError('injected persistent access denial')
+        denied.winerror = 5
+        def deny_state(source, destination):
+            if destination == state_path:
+                raise denied
+            return real_replace(source, destination)
+        with patch.object(os, 'replace', side_effect=deny_state), patch.object(sldc.time, 'sleep'):
+            with self.assertRaises(PermissionError):
+                self.journal.revoke_user('reader')
+        self.assertEqual(state_path.read_bytes(), previous)
+        recovered = CommunicationJournal(self.directory, self.pin)
+        self.assertEqual(recovered.status()['accounts']['reader']['status'], 'active')
+        events = [event for event in recovered.read_audit()['events']
+                  if event['action'] == 'revoke_user']
+        self.assertCountEqual([event['status'] for event in events], ['intent', 'uncertain'])
+        self.assertEqual(len({event['operation_id'] for event in events}), 1)
 
     def test_wrong_root_and_corrupt_archive(self):
         record = self.record()

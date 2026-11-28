@@ -198,3 +198,16 @@ The native suite additionally covers directory substitution and a spawn-based tw
 | P2.3 graphical inspection | No integrated graphical application verified. |
 
 Local verification used Python 3.12.14 and cryptography 50.0.0. All 17 Communication and 148 SLDC engine tests passed. No runtime dependency was added. To repeat the measurement from the repository root, set PYTHONPATH to the checkout under test and execute `python benchmarks/communication/bench_journal.py --records 25`. Baseline branch discovery found 18 heads and no advertised tags. This update targets the explicitly requested branch.
+
+### P0 follow-up to the Windows state replacement failure
+
+The supplied Windows run passed six sender tests and all 148 original SLDC tests. Six native Communication tests passed, four platform-specific tests skipped, and account creation in the administrator test failed while replacing state.sldc. The traceback identifies WinError 5 at atomic replacement. It does not identify the process or permission responsible.
+
+The writer now retries Windows errors 5, 32 and 33 at publication, reusing the flushed temporary file. There are at most six attempts and 465 ms of requested backoff. Persistent denial propagates to the caller. The state transaction records uncertainty where the audit is writable. Inspect status and matching audit operation IDs before retrying an administrative operation.
+
+| Gate | Additional coverage | Outstanding evidence |
+| --- | --- | --- |
+| P0.1 native reliability | Deterministic transient and persistent publication failures, original-file preservation, Windows-only real open-handle regression, and abrupt child-process exit on both sides of state replacement during revocation. Restart checks the signed account state and incomplete audit intent. | Real Windows rerun of the updated suites, physical power-cut tests on target storage, and operational reconciliation of interrupted transactions. An exit before replacement can leave an encrypted staging file. |
+| P0.4 OS isolation | The Linux CI job uses a separate unprivileged OS identity and a readable positive control. It checks that the second identity cannot open service keys, state, locks, accounts, audit or journal files for reading or writing, or create a file in the service root. | Successful execution on a host with a provisioned second identity, Windows NTFS permissions, secret-provider provisioning and backup isolation. |
+
+On Windows, run the PowerShell unittest commands in the installation section. On a Linux test host with passwordless sudo access to nobody, set SLAI_TEST_SECOND_UID=1 to enable the second-identity test. Only its disposable fixture parent is made traversable. CI includes Python 3.13 alongside 3.10 and 3.12.

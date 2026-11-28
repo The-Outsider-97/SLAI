@@ -39,7 +39,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python: ['3.10', '3.12']
+        python: ['3.10', '3.12', '3.13']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -53,5 +53,10 @@ jobs:
         run: python -m unittest discover -s tests -p test_communication_unit.py -v
       - name: Communication native regressions
         run: python -m unittest discover -s tests -p test_communication_native.py -v
+      - name: Verify service isolation as a second OS user
+        if: runner.os == 'Linux'
+        env:
+          SLAI_TEST_SECOND_UID: '1'
+        run: python -m unittest discover -s tests -p test_communication_native.py -k separate_uid -v
       - name: Native SLDC engine regression suite
         run: python -m unittest discover -s tests -p test_sldc.py -v
