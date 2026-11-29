@@ -153,13 +153,30 @@ def sync_directory(path: Path) -> None:
             os.close(fd)
 
 
+def publish_locked(path: Path, package: Any, recipient: Any, *, replace: bool = False) -> Path:
+    """Publish inside a private directory under the service lock (or exclusive initialization).
+
+    Cooperating writers cannot race the existence check. Use the native atomic
+    replace path even for first publication to avoid hard-link staging aliases
+    and empty reservation files after a crash.
+    """
+    if not replace:
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            raise FileExistsError('Communication destination already exists')
+    result = sldc.write_package(path, package, recipients=[recipient], overwrite=True)
+    sync_directory(path.parent)
+    return result
+
+
 def write_signed(path: Path, title: str, extension: str, value: dict, signer: Any,
                  recipient: Any, *, overwrite: bool = False) -> Path:
     package = sldc.new_package(title, extensions={extension: value})
     package = sldc.sign_package(package, signer, purpose='authorship')
-    result = sldc.write_package(path, package, recipients=[recipient], overwrite=overwrite)
-    sync_directory(path.parent)
-    return result
+    return publish_locked(path, package, recipient, replace=overwrite)
 
 
 def validate_scope(scope: dict) -> dict:

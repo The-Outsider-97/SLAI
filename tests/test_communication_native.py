@@ -86,6 +86,127 @@ class NativeCommunicationTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.journal.view('reader', self.password)
 
+    @unittest.skipUnless(hasattr(__import__('socket'), 'SO_PEERCRED'), 'requires Linux peer credentials')
+    def test_peer_bound_sender_uses_native_journal_without_caller_identity(self):
+        import json
+        import socket
+        from src.communication import AgentCommunication
+        from src.communication.communication_service import CommunicationSenderService
+
+        delivered = []
+        client = AgentCommunication('sender', self.journal, lambda r: r['recipient'] == 'recipient',
+                                    lambda r: r, lambda recipient, r: delivered.append(r['id']))
+        service = CommunicationSenderService({os.geteuid(): client})
+        def submit(body, broker=service):
+            peer, server = socket.socketpair()
+            with peer:
+                peer.sendall(json.dumps(body).encode() + b'\n')
+                broker.serve_connection(server)
+                return json.loads(peer.recv(1024))
+        request = dict(kind='event', payload={}, session_id='session', recipient='recipient')
+        for field in ('sender', 'classification'):
+            self.assertEqual(submit(dict(request, **{field: 'provided'})), {'ok': False})
+        self.assertEqual(submit(request, CommunicationSenderService({})), {'ok': False})
+        self.assertEqual(submit(dict(request, recipient='other')), {'ok': False})
+        result = submit(request)
+        self.assertTrue(result['ok'])
+        self.assertEqual(delivered, [result['id']])
+        row, = self.journal.view('reader', self.password, record_id=result['id'])['records']
+        self.assertEqual(row['sender'], 'sender')
+
+    def test_signed_import_dry_run_replay_conflict_and_unapproved_input(self):
+        import hashlib
+        record = self.record()
+        signer = sldc.Ed25519Signer.from_seed(os.urandom(32))
+        private, public = sldc.x25519_generate()
+        source = self.directory.parent / 'legacy.sldc'
+        def stage(value):
+            package = sldc.new_package('legacy', extensions={'slai.communication': value})
+            sldc.write_package(source, sldc.sign_package(package, signer, purpose='authorship'),
+                               recipients=[sldc.x25519_recipient(public)], overwrite=True)
+            return hashlib.sha256(source.read_bytes()).hexdigest()
+        kwargs = dict(source_key=private, source_signer=signer.key_id, approved_sha256=stage(record))
+        migrate = self.journal.import_signed_record
+        self.assertEqual(migrate(source, **kwargs)['status'], 'pending')
+        self.assertEqual(self.journal.view('reader', self.password)['records'], [])
+        with self.assertRaises(ValueError):
+            migrate(source, **dict(kwargs, approved_sha256='0' * 64), apply=True)
+        with self.assertRaises(ValueError):
+            migrate(source, **dict(kwargs, source_signer=self.pin), apply=True)
+        self.assertEqual(migrate(source, **kwargs, apply=True)['status'], 'imported')
+        self.journal.rotate_keys()
+        self.assertEqual(migrate(source, **kwargs, apply=True)['status'], 'already_present')
+        kwargs['approved_sha256'] = stage(dict(record, payload={'value': 'changed'}))
+        with self.assertRaisesRegex(ValueError, 'Conflicting'):
+            migrate(source, **kwargs, apply=True)
+        self.assertEqual(self.journal.view('reader', self.password)['records'], [record])
+
+    def test_backup_checkpoint_restores_and_detects_loss_across_rotation(self):
+        import shutil
+        path = self.journal.append(self.record())
+        self.journal.rotate_keys()
+        self.journal.revoke_user('reader')
+        expected = self.journal.backup_checkpoint()
+        restored = self.directory.parent / 'restore'
+        shutil.copytree(self.directory, restored)
+        replica = CommunicationJournal(restored, self.pin)
+        self.assertEqual(replica.backup_checkpoint(expected), expected)
+        (restored / path.relative_to(self.directory)).unlink()
+        with self.assertRaisesRegex(ValueError, 'checkpoint'):
+            replica.backup_checkpoint(expected)
+        with self.assertRaises(PermissionError):
+            replica.view('reader', self.password)
+        self.assertEqual(self.journal.backup_checkpoint(expected), expected)
+
+    def test_failed_first_publication_leaves_no_destination(self):
+        record = self.record()
+        replace = os.replace
+        def reject_message(source, destination):
+            if Path(destination).stem == record['id']:
+                self.assertFalse(Path(destination).exists())
+                raise OSError('publication interrupted')
+            return replace(source, destination)
+        with patch.object(os, 'replace', side_effect=reject_message), self.assertRaises(OSError):
+            self.journal.append(record)
+        self.assertEqual(list((self.directory / 'journal').rglob('*.sldc')), [])
+        self.journal.append(record)
+        self.assertEqual(self.journal.view('reader', self.password)['records'], [record])
+
+    def test_governance_lease_reassessed_after_native_append(self):
+        from dataclasses import replace
+        from src.agents.governance.effect_boundary import (
+            EffectBoundary, governed_scope, install_effect_boundary, installed_effect_boundary)
+        from src.agents.governance.processing_context import Decision, Operation, ProcessingContext, ProcessingDecision
+        from src.agents.governance.reassessment import ReassessmentEngine
+        from src.communication import AgentCommunication, DeliveryError
+
+        context = ProcessingContext(Operation.SHARE, 'coordination', agent_id='sender', recipients=('recipient',))
+        decision = ProcessingDecision(context.request_id, Decision.ALLOW, (), 'policy', 'test-context')
+        engine = ReassessmentEngine(lambda _: decision)
+        self.addCleanup(engine.close)
+        lease = engine.track(context, decision)
+        boundary = EffectBoundary(engine, mode_provider=lambda: 'enforce')
+        self.addCleanup(install_effect_boundary, installed_effect_boundary())
+        install_effect_boundary(boundary)
+        delivered = []
+        calls = []
+        def policy(record):
+            calls.append(record['id'])
+            if len(calls) == 2:
+                engine.terminate(lease.auth_id, 'permission withdrawn')
+            return True
+        client = AgentCommunication('sender', self.journal, policy, lambda r: r,
+                                    lambda recipient, record: delivered.append(record))
+        with governed_scope('sender', replace(decision, authorization_id=lease.auth_id), context):
+            with self.assertRaises(DeliveryError) as error:
+                client.send('recipient', 'event', {}, session_id='session')
+        self.assertEqual(delivered, [])
+        events = self.journal.read_audit()['events']
+        self.assertCountEqual([e['status'] for e in events if e['operation_id'] == error.exception.message_id],
+                              ['intent', 'not_dispatched'])
+        self.assertEqual(calls, [error.exception.message_id] * 2)
+        self.assertEqual(self.journal.view('reader', self.password)['records'][0]['id'], calls[0])
+
     def test_audit_failure_prevents_disclosure(self):
         self.journal.append(self.record())
         original = self.journal._audit

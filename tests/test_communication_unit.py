@@ -66,6 +66,17 @@ class CommunicationUnitTests(unittest.TestCase):
             with self.subTest(payload=payload), self.assertRaises(ValueError):
                 new_message('sender', 'recipient', 'event', payload, session_id='session')
 
+    def test_cli_refuses_echoed_secret_input(self):
+        import getpass
+        import warnings
+        from unittest.mock import patch
+        from src.communication.__main__ import _hidden_input
+        def fallback(prompt):
+            warnings.warn('terminal missing', getpass.GetPassWarning)
+            self.fail('echoed input fallback must not proceed')
+        with patch.object(getpass, 'getpass', side_effect=fallback), self.assertRaises(PermissionError):
+            _hidden_input('Passphrase: ')
+
     def test_unknown_schema_fields_rejected(self):
         record = new_message('sender', 'recipient', 'event', {}, session_id='session')
         with self.assertRaises(ValueError):

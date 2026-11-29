@@ -1,12 +1,15 @@
 """Trusted communication service: native encrypted journal, scoped reads and access audit."""
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
 from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
 
 from src.utils import sldc
-from .communication_security import (KeyStore, _private_directory, decode_key, read_encrypted, require_trusted,
+from .communication_security import (KeyStore, _private_directory, _read_private, publish_locked, decode_key, read_encrypted, require_trusted,
                                      operator_principal, scope_allows, sync_directory, username, utc, validate_scope, write_signed)
 from .communication_types import CLASSIFICATIONS, EXTENSION, KINDS, identifier, message_id, validate_message
 
@@ -157,15 +160,104 @@ class CommunicationJournal:
             if any((self._folder('journal', old, create=False) / f"{record['id']}.sldc").exists()
                    for old in state['epochs']):
                 raise FileExistsError('Duplicate communication ID')
-            signer = sldc.Ed25519Signer.from_seed(decode_key(entry['signing_seed']))
-            package = sldc.new_package('SLAI communication record', extensions={EXTENSION: record,
-                                        EPOCH_EXTENSION: {'epoch': epoch}})
-            package = sldc.sign_package(package, signer, purpose='authorship')
-            path = sldc.write_package(self._folder('journal', epoch) / f"{record['id']}.sldc", package,
-                                      recipients=[sldc.x25519_recipient(decode_key(entry['public_key']))],
-                                      overwrite=False)
-            sync_directory(path.parent)
-            return path
+            return self._append_locked(record, epoch, entry)
+
+    def _append_locked(self, record: dict, epoch: str, entry: dict) -> Path:
+        signer = sldc.Ed25519Signer.from_seed(decode_key(entry['signing_seed']))
+        package = sldc.new_package('SLAI communication record', extensions={EXTENSION: record,
+                                    EPOCH_EXTENSION: {'epoch': epoch}})
+        package = sldc.sign_package(package, signer, purpose='authorship')
+        path = self._folder('journal', epoch) / f"{record['id']}.sldc"
+        return publish_locked(path, package, sldc.x25519_recipient(decode_key(entry['public_key'])))
+
+    def import_signed_record(self, source: Path, *, source_key: bytes, source_signer: str,
+                             approved_sha256: str, apply: bool = False) -> dict:
+        """Reconcile one explicitly approved immutable native record; preserve its source."""
+        raw = _read_private(source, sldc.MAX_PACKAGE_BYTES)
+        if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), approved_sha256):
+            raise ValueError('Source differs from the approved inventory')
+        if sldc.inspect_package(raw)['container'] != 'encrypted':
+            raise ValueError('Expected encrypted source')
+        package = sldc.loads_package(raw, private_key=source_key)
+        require_trusted(package, source_signer)
+        if (package.assets or package.comments or package.document.get('blocks')
+                or set(package.document) - {'schema', 'id', 'title', 'language', 'blocks', 'extensions'}):
+            raise ValueError('Source contains additional document content')
+        extensions = package.document['extensions']
+        if set(extensions) - {EXTENSION, EPOCH_EXTENSION} or EXTENSION not in extensions:
+            raise ValueError('Unsupported source record')
+        record = validate_message(extensions[EXTENSION])
+        with self.store.locked():
+            state = self.store.load()
+            result = 'pending'
+            for epoch, entry in state['epochs'].items():
+                path = self._folder('journal', epoch, create=False) / f"{record['id']}.sldc"
+                try:
+                    path.lstat()
+                except FileNotFoundError:
+                    continue
+                existing = self._read_record(path, epoch, entry)
+                if json.dumps(existing, sort_keys=True) != json.dumps(record, sort_keys=True):
+                    raise ValueError('Conflicting record identity')
+                result = 'already_present'
+                break
+            if apply:
+                details = dict(record_id=record['id'], source_signer=source_signer,
+                               source_sha256=approved_sha256, source_document=package.document['id'])
+                op = uuid4().hex
+                self._audit(state, self._operator_id, 'import_record', 'intent',
+                            operation_id=op, details=details)
+                if result == 'pending':
+                    epoch = state['current_epoch']
+                    self._append_locked(record, epoch, state['epochs'][epoch])
+                    result = 'imported'
+                self._audit(state, self._operator_id, 'import_record', result,
+                            operation_id=op, details=details)
+            return {'id': record['id'], 'status': result}
+
+    def backup_checkpoint(self, expected: str | None = None) -> str:
+        """Fingerprint an exact, quiescent service backup under the journal lock.
+
+        The operator retains the expected digest in independently protected storage.
+        Never return file names, encrypted contents, account names or key material.
+        """
+        with self.store.locked():
+            state = self.store.load()
+            digest = hashlib.sha256(b'SLAI communication backup v1\0')
+            def include(path: Path, limit: int) -> None:
+                name = path.relative_to(self.directory).as_posix().encode('utf-8')
+                digest.update(len(name).to_bytes(8, 'big'))
+                digest.update(name)
+                digest.update(hashlib.sha256(_read_private(path, limit)).digest())
+
+            include(self.directory / 'service.env', 4096)
+            include(self.directory / 'state.sldc', sldc.MAX_PACKAGE_BYTES)
+            accounts = self.directory / 'accounts'
+            for user, account in state['accounts'].items():
+                if not (accounts / f"{user}-{account['generation']}.sldc").is_file():
+                    raise ValueError('Referenced credential vault missing')
+            for path in sorted(accounts.glob('*.sldc'), key=lambda item: item.name):
+                include(path, sldc.MAX_PACKAGE_BYTES)
+            for area in ('audit', 'journal'):
+                if any(folder.name not in state['epochs'] for folder in (self.directory / area).iterdir()):
+                    raise ValueError('Unexpected archive epoch directory')
+                for epoch in sorted(state['epochs']):
+                    for path in self._packages(area, epoch):
+                        message_id(path.stem)
+                        include(path, sldc.MAX_PACKAGE_BYTES)
+            actual = digest.hexdigest()
+            if expected is not None and not hmac.compare_digest(expected, actual):
+                raise ValueError('Service backup differs from the independent checkpoint')
+            return actual
+
+    def audit_delivery(self, record: dict, status: str) -> None:
+        """Record the service's dispatch outcome without storing message bodies in audit."""
+        if status not in ('intent', 'returned', 'not_dispatched', 'uncertain'):
+            raise ValueError('Invalid dispatch status')
+        with self.store.locked():
+            state = self.store.load()
+            self._audit(state, record['sender'], 'dispatch', status, operation_id=record['id'],
+                        details={'record_id': record['id'], 'correlation_id': record['correlation_id']})
 
     def _read_record(self, path: Path, epoch: str, entry: dict) -> dict:
         message_id(path.stem)
@@ -234,7 +326,16 @@ class CommunicationJournal:
                 records = []; cursor = None; more = False; scope_filtered = 0; policy_filtered = 0
                 for epoch, entry in sorted(state['epochs'].items()):
                     if entry['status'] == 'revoked': continue
-                    for path in self._packages('journal', epoch):
+                    if record_id is None:
+                        paths = self._packages('journal', epoch)
+                    else:
+                        candidate = self._folder('journal', epoch, create=False) / f'{record_id}.sldc'
+                        try:
+                            candidate.lstat()
+                        except FileNotFoundError:
+                            continue
+                        paths = [candidate]
+                    for path in paths:
                         position = f'{epoch}/{path.stem}'
                         if after is not None and position <= after: continue
                         record = self._read_record(path, epoch, entry)

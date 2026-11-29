@@ -238,6 +238,22 @@ class EffectBoundaryTests(GovernanceTestCase):
         self.assertTrue(d.allowed, d)
         return d
 
+    def test_tracked_effect_uses_lease_recipient_and_agent(self):
+        self.core.enforcement_mode = "enforce"
+        ctx = self.ctx(agent_id="agent-a", recipients=("processor-a",))
+        decision = self.core.authorize(ctx)
+        self.assertTrue(decision.allowed)
+        enlarged = dataclasses.replace(ctx, recipients=("processor-a", "foreign"))
+        with governed_scope("agent-a", decision, enlarged):
+            permit = self.core.effects.guard("export", "communication", recipients=("processor-a",), require_tracked=True)
+            self.assertEqual(permit.auth_id, decision.authorization_id)
+            with self.assertRaises(GovernanceDenied):
+                self.core.effects.guard("export", "communication", recipients=("foreign",), require_tracked=True)
+        with governed_scope("agent-b", decision, ctx), self.assertRaises(GovernanceDenied):
+            self.core.effects.guard("export", "communication", recipients=("processor-a",), require_tracked=True)
+        with governed_scope("agent-a", dataclasses.replace(decision, authorization_id=""), ctx), self.assertRaises(GovernanceDenied):
+            self.core.effects.guard("export", "communication", recipients=("processor-a",), require_tracked=True)
+
     def test_enforce_blocks_governed_effect_outside_any_scope(self):
         self.core.enforcement_mode = "enforce"
         with self.assertRaises(GovernanceDenied) as cm:

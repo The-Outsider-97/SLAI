@@ -528,7 +528,8 @@ class OversightManager:
 
     def overdue_contestations(self, *, now: Optional[float] = None) -> List[Dict[str, Any]]:
         t = time.time() if now is None else now
-        rows = self._db.execute("SELECT record_json FROM contestations WHERE status='filed'").fetchall()
+        with self._lock:
+            rows = self._db.execute("SELECT record_json FROM contestations WHERE status='filed'").fetchall()
         return [r for r in (json.loads(x[0]) for x in rows) if r["respond_by"] < t]
 
     # ------------------------------------------------------------------ internals
@@ -565,7 +566,8 @@ class OversightManager:
             return None
 
     def _load(self, approval_id: str) -> Tuple[ApprovalStatus, Dict[str, Any]]:
-        row = self._db.execute("SELECT status, record_json FROM approvals WHERE approval_id=?", (approval_id,)).fetchone()
+        with self._lock:
+            row = self._db.execute("SELECT status, record_json FROM approvals WHERE approval_id=?", (approval_id,)).fetchone()
         if row is None:
             raise OversightError("unknown_approval")
         return ApprovalStatus(row[0]), json.loads(row[1])

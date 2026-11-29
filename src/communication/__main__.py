@@ -5,8 +5,10 @@ import argparse
 import getpass
 import json
 import os
+import warnings
 from pathlib import Path
 
+from .communication_security import decode_key
 from .communication_storage import CommunicationJournal
 
 
@@ -17,9 +19,18 @@ def _scope(parser):
     parser.add_argument('--classifications', nargs='+', required=True)
 
 
+def _hidden_input(prompt: str) -> str:
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', getpass.GetPassWarning)
+        try:
+            return getpass.getpass(prompt)
+        except (getpass.GetPassWarning, EOFError):
+            raise PermissionError('A terminal with hidden input is required') from None
+
+
 def _passphrase(user):
-    value = getpass.getpass(f'New passphrase for {user}: ')
-    if value != getpass.getpass('Confirm passphrase: '):
+    value = _hidden_input(f'New passphrase for {user}: ')
+    if value != _hidden_input('Confirm passphrase: '):
         raise ValueError('Passphrases do not match')
     return value
 
@@ -37,6 +48,14 @@ def main() -> int:
     sub.add_parser('rotate-keys')
     epoch = sub.add_parser('revoke-epoch'); epoch.add_argument('--epoch', required=True)
     sub.add_parser('status')
+    migrate = sub.add_parser('import-record')
+    migrate.add_argument('--source', required=True, type=Path)
+    migrate.add_argument('--source-signer', required=True)
+    migrate.add_argument('--approved-sha256', required=True)
+    migrate.add_argument('--apply', action='store_true')
+    sub.add_parser('backup-checkpoint')
+    verify = sub.add_parser('verify-backup')
+    verify.add_argument('--expected', required=True)
     view = sub.add_parser('view'); view.add_argument('--user', required=True)
     for flag in ('agent', 'session', 'kind', 'after', 'task', 'correlation', 'classification', 'record-id', 'sender', 'recipient'): view.add_argument('--'+flag)
     view.add_argument('--limit', type=int, default=100)
@@ -56,9 +75,18 @@ def main() -> int:
         elif args.command == 'revoke-user': journal.revoke_user(args.user)
         elif args.command == 'rotate-keys': print('Current epoch:', journal.rotate_keys())
         elif args.command == 'revoke-epoch': journal.revoke_epoch(args.epoch)
+        elif args.command == 'import-record':
+            result = journal.import_signed_record(
+                args.source, source_key=decode_key(_hidden_input('Source X25519 private key (base64): ')),
+                source_signer=args.source_signer, approved_sha256=args.approved_sha256, apply=args.apply)
+            print(json.dumps(result))
+        elif args.command == 'backup-checkpoint': print(journal.backup_checkpoint())
+        elif args.command == 'verify-backup':
+            journal.backup_checkpoint(args.expected)
+            print('Backup matches the supplied checkpoint.')
         elif args.command == 'status': print(json.dumps(journal.status(), indent=2, ensure_ascii=False))
         elif args.command == 'view':
-            print(json.dumps(journal.view(args.user, getpass.getpass('Passphrase: '), agent=args.agent,
+            print(json.dumps(journal.view(args.user, _hidden_input('Passphrase: '), agent=args.agent,
                                           session=args.session, kind=args.kind, sender=args.sender, recipient=args.recipient,
                                           classification=args.classification, task=args.task, correlation=args.correlation,
                                           record_id=args.record_id, limit=args.limit, after=args.after), indent=2, ensure_ascii=False))

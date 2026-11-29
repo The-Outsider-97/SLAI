@@ -211,3 +211,38 @@ The writer now retries Windows errors 5, 32 and 33 at publication, reusing the f
 | P0.4 OS isolation | The Linux CI job uses a separate unprivileged OS identity and a readable positive control. It checks that the second identity cannot open service keys, state, locks, accounts, audit or journal files for reading or writing, or create a file in the service root. | Successful execution on a host with a provisioned second identity, Windows NTFS permissions, secret-provider provisioning and backup isolation. |
 
 On Windows, run the PowerShell unittest commands in the installation section. On a Linux test host with passwordless sudo access to nobody, set SLAI_TEST_SECOND_UID=1 to enable the second-identity test. Only its disposable fixture parent is made traversable. CI includes Python 3.13 alongside 3.10 and 3.12.
+
+## Operating the changes based on 35b6459
+
+**Release status on 29 November 2026: blocked.** The maintained branch is `SLAI-v.2.5`. The following procedures apply to this patch. Earlier evidence sections describe earlier revisions.
+
+### Storage, delivery and access
+
+The service publishes a flushed native SLDC file by same-directory atomic replacement under its exclusive writer lock. For new records the service first rejects an existing destination. All writers must cooperate with that lock or use the service. A crash can leave an encrypted staging file. Preserve it during investigation. The POSIX service propagates directory synchronization errors. A reported publication failure can still require reconciliation by ID.
+
+The sender facade checks the host policy on the sanitized envelope at both storage and dispatch. When the process has installed the Governance effect boundary, both operations require enforce mode, a current lease, and a sender and recipient matching the tracked context. Replacing the authority invalidates an already-bound sender. Deployments using only the older policy callback must establish equivalent identity, classification, purpose and revocation controls themselves. Dispatch writes encrypted audit events under the message ID. A returned callback establishes local handler completion. End-recipient acknowledgment requires evidence from the recipient. An intent without a terminal result, or an uncertain result, requires investigation before replay.
+
+Linux hosts can expose a dedicated agent socket through `CommunicationSenderService({uid: facade})`. Pass each connected Unix stream to `serve_connection` with the host's authorized execution context. Assign one isolated OS principal per agent identity. The client sends one UTF-8 JSON object followed by a newline containing recipient, kind, payload and session_id, plus optional task_id and correlation_id. Only the host sets the sender, sanitizer, classification policy and delivery callback. Never hand an agent the journal object. The existing reader socket remains password protected and read-only. Socket admission, queue bounds and worker deployment are host responsibilities. For both protocols a disconnect after submission can leave the outcome unknown.
+
+Exact message-ID queries authenticate, check every applicable scope and read the candidate path per non-revoked epoch. Other queries retain the existing traversal. Callers must account for UUID-order pagination during concurrent appends.
+
+### Backup, recovery and migration
+
+1. Stop intake, drain writers and keep the service quiescent. Under the service account, run `python -m src.communication --service-dir PATH backup-checkpoint` with the independently verified root fingerprint set in `SLAI_COMM_TRUSTED_ROOT`. Keep the reported digest and backup time in separately controlled storage. Even a normal audited read changes the digest.
+2. Copy the complete service directory, preserving access controls, to a protected backup. Restore into an isolated directory. Before serving requests, run `python -m src.communication --service-dir RESTORED_PATH verify-backup --expected DIGEST`. A mismatch requires investigation. The checkpoint covers committed credential, state, account, audit and journal file names and bytes. Lock files, temporary files, ACLs and external secrets require separate handling. Independently check archive freshness and all revocations since the checkpoint before cutover.
+3. For a reviewed legacy **encrypted native Communication v1 record**, stage an owner-private source copy and obtain its independently trusted signer fingerprint, X25519 private key and an approved source SHA-256 inventory entry. Review classification, recipients and destination scopes before approving that entry. The command prompts for the source key using a hidden terminal input.
+4. Run `python -m src.communication --service-dir PATH import-record --source SOURCE --source-signer FINGERPRINT --approved-sha256 DIGEST`. The default dry run returns the message ID and pending or already-present status. Repeat with `--apply` for an approved record. Reconcile every approved source ID and digest to an imported or identical existing record, then verify scoped access. Conflicts, revoked destination history, verification failures and unsupported document content require investigation. Preserve the source. Generic JSON and Provenance domain stores require their own source adapters.
+5. For code rollback, stop intake and reverse the source patch after checking for later edits. Native state and message schemas remain readable by the baseline. Reverting removes the new enforcement, IPC, audit and verification paths. Keep the service offline until the previous deployment controls are revalidated. Rolling back code does not roll back imported records. Restoring an older state can revive revoked access.
+
+### Reproduce the release evidence
+
+From the repository root with the project dependencies installed, use the same commands in PowerShell or Bash.
+
+```
+python -m unittest discover -s tests -p "test_communication*.py" -v
+python -m unittest discover -s tests -p "test_sldc.py" -v
+python -m unittest discover -s tests/compliance -t . -v
+python -m pytest -q
+```
+
+For the benchmark, run `python -m benchmarks.communication.bench_journal --records 25` from the root. For separate-user Linux CI, use the existing workflow's explicit second-UID step. On a disposable elevated Windows CI runner, run `./tests/verify_communication_ntfs.ps1`. The script creates a temporary account and archive, exercises an authorized read, and probes direct reads, writes and file creation from the second account. Production directories and accounts are outside this test.

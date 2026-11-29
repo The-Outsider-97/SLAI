@@ -5,11 +5,15 @@ on:
     branches: [SLAI-v.2.5]
     paths:
       - 'src/communication/**'
+      - 'src/agents/governance/**'
+      - 'tests/compliance/test_concurrency_adversarial.py'
+      - 'tests/compliance/test_reassessment_and_effects.py'
       - 'src/utils/sldc.py'
       - 'src/__init__.py'
       - 'src/utils/__init__.py'
       - 'tests/test_communication*.py'
       - 'tests/test_sldc.py'
+      - 'tests/verify_communication_ntfs.ps1'
       - 'requirements.txt'
       - 'pyproject.toml'
       - '.github/workflows/communication-native.yml'
@@ -17,11 +21,15 @@ on:
     branches: [SLAI-v.2.5]
     paths:
       - 'src/communication/**'
+      - 'src/agents/governance/**'
+      - 'tests/compliance/test_concurrency_adversarial.py'
+      - 'tests/compliance/test_reassessment_and_effects.py'
       - 'src/utils/sldc.py'
       - 'src/__init__.py'
       - 'src/utils/__init__.py'
       - 'tests/test_communication*.py'
       - 'tests/test_sldc.py'
+      - 'tests/verify_communication_ntfs.ps1'
       - 'requirements.txt'
       - 'pyproject.toml'
       - '.github/workflows/communication-native.yml'
@@ -58,5 +66,11 @@ jobs:
         env:
           SLAI_TEST_SECOND_UID: '1'
         run: python -m unittest discover -s tests -p test_communication_native.py -k separate_uid -v
+      - name: Verify provisioned NTFS isolation as a second Windows user
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tests/verify_communication_ntfs.ps1
+      - name: Concurrent approval regression
+        run: python -m unittest tests.compliance.test_concurrency_adversarial.OversightRace tests.compliance.test_reassessment_and_effects.EffectBoundaryTests -v
       - name: Native SLDC engine regression suite
         run: python -m unittest discover -s tests -p test_sldc.py -v

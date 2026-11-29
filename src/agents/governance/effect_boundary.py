@@ -111,13 +111,16 @@ class EffectBoundary:
 
     # ------------------------------------------------------------------ guard
     def guard(self, kind: str, target: str, *, destination_country: Optional[str] = None, recipients: Sequence[str] = (),
-              personal: Optional[bool] = None, scope: Optional[GovernedScope] = None) -> EffectPermit:
+              personal: Optional[bool] = None, scope: Optional[GovernedScope] = None,
+              require_tracked: bool = False) -> EffectPermit:
         if kind not in EFFECT_KINDS:
             raise ValueError(f"unknown effect kind {kind!r}; known: {sorted(EFFECT_KINDS)}")
         governed = EFFECT_KINDS[kind][0]
         scope = scope or _scope.get()
         mode = self._mode()
         self._count(kind, target, "observed")
+        if require_tracked and (scope is None or not scope.auth_id or self._reassessment is None or mode != "enforce"):
+            raise GovernanceDenied(self._deny(kind, target, "GOV-FX-01", "tracked_enforcement_required", scope))
         if scope is None:
             if not governed:
                 self._count(kind, target, "low_risk")
@@ -128,9 +131,17 @@ class EffectBoundary:
             self._count(kind, target, "unscoped_would_block")
             return EffectPermit(kind, target, None, mode, "would_block" if mode == "observe" else "unguarded_mode_off")
         # Scoped: inherit the authorisation, but prove it still holds *now* and that this effect stays inside it.
+        context = scope.ctx
         try:
             if self._reassessment is not None and scope.auth_id:
-                self._reassessment.check(scope.auth_id)
+                lease = self._reassessment.check(scope.auth_id)
+                if require_tracked:
+                    if (scope.decision.request_id != lease.request_id or
+                            scope.decision.context_fingerprint != lease.fingerprint or
+                            scope.agent != lease.ctx.agent_id or
+                            not set(recipients).issubset(lease.ctx.recipients)):
+                        raise GovernanceDenied(self._deny(kind, target, "GOV-FX-02", "effect_outside_tracked_context", scope))
+                    context = lease.ctx
             elif governed and mode == "enforce" and scope.auth_id is None:
                 raise AuthorizationRevoked("-", "missing", "scope carries no tracked authorisation")
         except AuthorizationRevoked:
@@ -143,8 +154,8 @@ class EffectBoundary:
                 self._count(kind, target, "denied_condition")
                 if mode == "enforce":
                     raise
-        if governed and scope.ctx is not None:
-            reason = self._outside_authorised_scope(scope.ctx, destination_country, recipients, personal)
+        if governed and context is not None:
+            reason = self._outside_authorised_scope(context, destination_country, recipients, personal)
             if reason:
                 self._count(kind, target, "denied_scope")
                 raise GovernanceDenied(self._deny(kind, target, "GOV-FX-02", reason, scope))
