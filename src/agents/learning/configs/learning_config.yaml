@@ -8,8 +8,9 @@ learning_memory:
   checkpoint_dir: "src/agents/learning/checkpoints/memory"
   checkpoint_freq: 1000
   auto_save: true
-  safe_checkpoint_load: true
+  safe_checkpoint_load: true  # Required; unrestricted pickle loading is disabled.
   checkpoint_pickle_protocol: 2
+  checkpoint_compression_level: 6  # 0 disables lossless pickle-member compression; 1–9 enable it.
 
   # Prioritized Experience Replay
   alpha: 0.6
