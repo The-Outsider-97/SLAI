@@ -237,7 +237,7 @@ def generation_health(
     templated = set(templated)
     count = len(outputs)
     if count == 0:
-        return {"examples": 0, "penalty": 1.0}
+        return {"examples": 0, "penalty": 1.0, "healthy": False}
     normalized = [normalize(item) for item in outputs]
     empty = sum(1 for item in normalized if not item)
     loops = sum(1 for item in outputs if has_repetition_loop(item))
@@ -261,6 +261,7 @@ def generation_health(
     )
     return {
         "examples": count,
+        "healthy": penalty < 0.25,
         "unique_ratio": round(unique_ratio, 4),
         "top_answer_share": round(top_share, 4),
         "empty_rate": round(empty / count, 4),

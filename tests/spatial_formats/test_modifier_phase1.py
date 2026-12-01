@@ -214,7 +214,9 @@ def test_2d_bend_supports_both_axes(axis):
 
 def test_split_general_plane_caps_solid_and_reports_numerical_kernel():
     doc = SGEODocument.new("Oblique plane")
-    a = doc.add_box(size=(2, 2, 2))
+    import trimesh
+    box = trimesh.creation.box(extents=(2, 2, 2))
+    a = doc.add_mesh(box.vertices.tolist(), box.faces.tolist())
     _add(doc, a, "sgeo.split", {"origin": [0, 0, 0], "normal": [1, 1, 0],
                                 "side": "positive"}, mode="tolerance_controlled")
     result = doc.evaluate_modifiers()[0]

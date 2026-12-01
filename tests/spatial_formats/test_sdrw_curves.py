@@ -197,7 +197,8 @@ def test_blocks_expand_and_units_convert_with_the_curves():
     s = f.add_spline([(0, 0), (10, 20), (20, 0), (30, 20)])
     f.convert_unit("cm")
     g = f.get(e)["geometry"]
-    assert (g["center"], g["rx"], g["ry"]) == pytest.approx(([1, 2], 3, 1))
+    assert g["center"] == pytest.approx([1, 2])
+    assert (g["rx"], g["ry"]) == pytest.approx((3, 1))
     assert f.get(s)["geometry"]["control_points"][-1] == pytest.approx([3, 2])
     assert f.get(s)["geometry"]["knots"] == [0, 0, 0, 0, 1, 1, 1, 1]
 

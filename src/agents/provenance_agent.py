@@ -75,7 +75,7 @@ class ProvenanceAgent(BaseAgent):
 
         # One store instance is injected into every service so durable facts and
         # indexes share a single authority. No service is recreated per request.
-        self.provenance_store = ProvenanceStore(self.agent_config.get("store_path") or None)      # ``store_path`` lets a host application keep its lineage beside its own data
+        self.provenance_store = ProvenanceStore(self.agent_config["store_path"]) if self.agent_config.get("store_path") else ProvenanceStore()      # ``store_path`` lets a host application keep its lineage beside its own data
         self.provenance_memory = ProvenanceMemory(store=self.provenance_store, max_checkpoints=self.provenance_memory_max_checkpoints)
         self.provenance_lineage = ProvenanceLineage(store=self.provenance_store)
         self.provenance_custody = ProvenanceCustody(store=self.provenance_store)

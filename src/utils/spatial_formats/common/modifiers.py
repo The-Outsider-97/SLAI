@@ -194,7 +194,7 @@ def validate_modifier(value, *, format_id, path="modifier") -> dict:
                   or params["mode"] != "inline"):
                 raise ValidationError("face bevel currently supports inline straight chamfers", path=path)
     elif "subelement" in value["target"]:
-        raise UnsupportedFeatureError("modifier does not support a face target", path=path)
+        raise UnsupportedFeatureError("modifier does not support a face topology target", path=path)
     validate_evaluation_policy(value["evaluation_policy"], path=path + "/evaluation_policy")
     return value
 

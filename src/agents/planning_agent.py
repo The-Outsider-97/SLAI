@@ -16,7 +16,7 @@ from typing import Any as TypingAny, Callable, Deque, Dict, Iterable, List, Opti
 from .base.utils.main_config_loader import load_global_config, get_config_section
 from .base_agent import BaseAgent
 
-from .planning.planning_types import Any, ResourceProfile, Task, TaskStatus, TaskType, WorldState
+from .planning.planning_types import ResourceProfile, Task, TaskStatus, TaskType, WorldState
 from .planning.planning_metrics import PlanningMetrics
 from .planning.planning_executor import PlanningExecutor
 from .planning.revision_workflow import RevisionTask, RevisionWorkflowStore
@@ -31,6 +31,7 @@ from .planning.safety_planning import SafetyPlanning
 from .planning.local_behavior_arbitrator import LocalBehaviorArbitrator, LocalPlanningContext
 from .planning.utils.resource_monitor import ResourceMonitor
 from .planning.utils.planning_errors import *
+from .planning.planning_types import Any
 from .planning.utils.planning_helpers import *
 from logs.logger import get_logger, PrettyPrinter  # pyright: ignore[reportMissingImports]
 
