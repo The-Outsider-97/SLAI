@@ -1,0 +1,1 @@
+"""Negotiation configuration and validation."""
