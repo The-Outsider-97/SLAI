@@ -40,3 +40,7 @@ python -m ruff check --isolated --line-length 100 --select E,F,I,UP,B benchmarks
 ~~~
 
 The full LSTP engineering runner accepts --no-build-isolation when compatible local PEP 517 dependencies are already installed. --skip-build-smoke is an engineering-only option and does not certify final release readiness. The delivered evidence separately records a fresh wheel installation, CLI round trip, and all source-distribution tests running against the installed wheel with the existing developer-test dependencies supplied externally.
+
+## Direct live launcher
+
+Run `./benchmarks/lstp/run_live_optimization.ps1 -LSTPPath ../LSTP -Cases 1000 -BudgetPerProvider 5.00` from the SLAI checkout. The launcher locates its own repository and Python, loads only OpenAI/Gemini keys from that repository's `.env`, and reuses the recorded checks only when the Python sources match. Optional `-SLAIPath`, `-PythonPath`, `-EnvFile` and `-OutputDirectory` arguments override local paths. Fingerprints normalize CRLF to LF for portable Git checkouts; no test result is invented or skipped as a passing test. Existing verification is recorded with its engineering options.
