@@ -51,12 +51,10 @@ class FakeTokenizer:
 
 
 @unittest.skipIf(torch is None, "PyTorch is not installed")
-class BatchedTrainerSmoke(unittest.TestCase):
+class TransformerFixture(unittest.TestCase):
     def setUp(self):
-        import train_lantra as t
         from src.agents.language.modules.language_transformer import LanguageTransformer
 
-        self.t = t
         torch.manual_seed(0)
         self.model = LanguageTransformer(
             src_vocab_size=64, tgt_vocab_size=64, d_model=32, nhead=4, num_encoder_layers=1,
@@ -65,23 +63,11 @@ class BatchedTrainerSmoke(unittest.TestCase):
             enable_memory_integration=False, batch_first=True,
         )
         self.model.eval()
-        self.tok = FakeTokenizer()
-        self.config = dataclasses.replace(
-            t.config_from_args(t.parse_args(["--device", "cpu"])),
-            batch_size=4, source_max_length=32, target_max_length=16, embedding_max_length=32,
-            raw_max_length=48, amp="off", label_smoothing=0.0,
-        )
         self.short = ([1, 10, 11, 2], [1, 20, 21, 2])
         self.long = ([1, 10, 11, 12, 13, 14, 15, 2], [1, 20, 21, 22, 23, 24, 2])
 
-    def test_padded_batch_matches_single_examples(self):
-        t = self.t
-        with torch.no_grad():
-            both = t.seq2seq_batch_losses(self.model, 0, [self.short, self.long], "cpu", self.config)
-            first = t.seq2seq_batch_losses(self.model, 0, [self.short], "cpu", self.config)
-            second = t.seq2seq_batch_losses(self.model, 0, [self.long], "cpu", self.config)
-        self.assertTrue(torch.allclose(both, torch.cat([first, second]), atol=1e-4), (both, first, second))
 
+class DecoderSmoke(TransformerFixture):
     def test_generate_batch_padding_invariance_and_no_loops(self):
         src_short = torch.tensor([[1, 10, 11, 2]])
         src_long = torch.tensor([[1, 10, 11, 12, 13, 14, 15, 2]])
@@ -97,6 +83,28 @@ class BatchedTrainerSmoke(unittest.TestCase):
             body = row[1:]
             trigrams = [tuple(body[i:i + 3]) for i in range(len(body) - 2) if 2 not in body[i:i + 3]]
             self.assertEqual(len(trigrams), len(set(trigrams)), row)
+
+
+class BatchedTrainerSmoke(TransformerFixture):
+    def setUp(self):
+        super().setUp()
+        import train_lantra as t
+
+        self.t = t
+        self.tok = FakeTokenizer()
+        self.config = dataclasses.replace(
+            t.config_from_args(t.parse_args(["--device", "cpu"])),
+            batch_size=4, source_max_length=32, target_max_length=16, embedding_max_length=32,
+            raw_max_length=48, amp="off", label_smoothing=0.0,
+        )
+
+    def test_padded_batch_matches_single_examples(self):
+        t = self.t
+        with torch.no_grad():
+            both = t.seq2seq_batch_losses(self.model, 0, [self.short, self.long], "cpu", self.config)
+            first = t.seq2seq_batch_losses(self.model, 0, [self.short], "cpu", self.config)
+            second = t.seq2seq_batch_losses(self.model, 0, [self.long], "cpu", self.config)
+        self.assertTrue(torch.allclose(both, torch.cat([first, second]), atol=1e-4), (both, first, second))
 
     def test_loss_decreases_on_memorisable_batch(self):
         t = self.t

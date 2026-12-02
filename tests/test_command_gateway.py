@@ -7,12 +7,7 @@ import threading
 import time
 import unittest
 
-SOURCE = Path(__file__).resolve().parents[1] / 'src/agents/execution/command_gateway.py'
-spec = importlib.util.spec_from_file_location('command_gateway', SOURCE)
-module = importlib.util.module_from_spec(spec)
-import sys
-sys.modules[spec.name] = module
-spec.loader.exec_module(module)
+from src.agents.execution import command_gateway as module
 Command, Capability = module.Command, module.Capability
 CommandGateway, Decision, Outcome = module.CommandGateway, module.Decision, module.Outcome
 

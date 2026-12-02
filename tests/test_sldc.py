@@ -113,6 +113,49 @@ class ContainerTests(_TempDirTestCase):
             manifest = __import__("json").loads(archive.read("manifest.json"))
         self.assertEqual(manifest["document_sha256"], sd.document_digest(document))
 
+    def test_windows_replace_retry_preserves_previous_package(self):
+        path = self.tmp / "state.sldc"
+        old, new = sd.new_package("old"), sd.new_package("new")
+        sd.write_package(path, old)
+        previous = path.read_bytes()
+        replace = os.replace
+        error = PermissionError("injected Windows access conflict")
+        error.winerror = 5
+        sources = []
+        def race(source, destination):
+            self.assertEqual(path.read_bytes(), previous)
+            sources.append(source)
+            if len(sources) < 3:
+                raise error
+            replace(source, destination)
+
+        with mock.patch.object(os, "replace", side_effect=race), mock.patch.object(sd.time, "sleep"):
+            sd.write_package(path, new, overwrite=True)
+        self.assertEqual(len(sources), 3)
+        self.assertEqual(len(set(sources)), 1)
+        self.assertEqual(sd.read_package(path).document, new.document)
+        for code, attempts in [(5, 6), (32, 6), (33, 6), (112, 1), (None, 1)]:
+            error.winerror = code
+            previous = path.read_bytes()
+            with self.subTest(code=code), mock.patch.object(os, "replace", side_effect=error) as attempt:
+                with mock.patch.object(sd.time, "sleep"), self.assertRaises(PermissionError):
+                    sd.write_package(path, old, overwrite=True)
+                self.assertEqual(attempt.call_count, attempts)
+                self.assertEqual(path.read_bytes(), previous)
+                self.assertEqual(list(self.tmp.glob(".sldc-*.tmp")), [])
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows file sharing semantics")
+    def test_windows_replace_recovers_after_actual_reader_closes(self):
+        path = self.tmp / "state.sldc"
+        sd.write_package(path, sd.new_package("original"))
+        replacement = sd.new_package("updated")
+        # A normal Windows CRT read handle omits FILE_SHARE_DELETE.
+        with path.open("rb") as reader:
+            with mock.patch.object(sd.time, "sleep", side_effect=lambda delay: reader.close()) as pause:
+                sd.write_package(path, replacement, overwrite=True)
+            self.assertGreaterEqual(pause.call_count, 1)
+        self.assertEqual(sd.read_package(path).document, replacement.document)
+
     def test_overwrite_false_never_replaces_existing_file(self) -> None:
         path = self.tmp / "a.sldc"
         path.write_bytes(b"precious")

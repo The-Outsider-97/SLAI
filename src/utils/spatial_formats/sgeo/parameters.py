@@ -22,6 +22,7 @@ Numerics
 """
 from __future__ import annotations
 
+import functools
 import ast
 import copy
 import hashlib
@@ -267,6 +268,7 @@ class _CallForms(ast.NodeTransformer):
         return node
 
 
+@functools.lru_cache(maxsize=1024)          # a formula is parsed and checked once, not once per vertex it is evaluated at; the tree is only ever read
 def _checked_expression(expression: str) -> ast.Expression:
     if not isinstance(expression, str) or not 0 < len(expression) <= MAX_EXPR_LENGTH:
         raise ValidationError("invalid expression length")

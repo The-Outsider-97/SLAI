@@ -3,10 +3,7 @@ import importlib.util
 from pathlib import Path
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('execution_guard_under_test', ROOT/'src/agents/execution/execution_guard.py')
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
+from src.agents.execution import execution_guard as module
 
 
 class GuardTests(unittest.TestCase):
@@ -31,8 +28,9 @@ class GuardTests(unittest.TestCase):
 
     def test_nested_scope_restores_outer(self):
         with module.authorized_action('execution.action.move_to', 'one'):
-            with module.authorized_action('execution.action.pick_object', 'two'):
-                module.require_authorized_action('pick_object')
+            with self.assertRaises(PermissionError):
+                with module.authorized_action('execution.action.pick_object', 'two'):
+                    self.fail('nested scope entered')
             module.require_authorized_action('move_to')
 
     def test_invalid_scope_is_denied(self):

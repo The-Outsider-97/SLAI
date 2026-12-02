@@ -1,0 +1,13 @@
+{
+  "shader": "original GLSL ES 3.00 compiled and linked",
+  "backend": "llvmpipe (LLVM 19.1.7, 256 bits)",
+  "rendered": [
+    "globe",
+    "system",
+    "elevation",
+    "normal",
+    "editor-globe"
+  ],
+  "editorOverlay": "pixel difference >1000 channels verified",
+  "browserWebGL2": "not verified; test browser disables WebGL2"
+}

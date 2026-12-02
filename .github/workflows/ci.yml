@@ -5,11 +5,13 @@ on:
     branches:
       - SLAI-v.2.3
       - SLAI-v.2.4
+      - SLAI-v.2.5
 
   push:
     branches:
       - SLAI-v.2.3
       - SLAI-v.2.4
+      - SLAI-v.2.5
 
   workflow_dispatch:
 
@@ -69,3 +71,5 @@ jobs:
 
       - name: Check dependency lock again
         run: uv lock --check
+
+  # The Governance suite (Linux + Windows, Python 3.10/3.12/3.13) lives in compliance.yml so it runs on every pull request.
