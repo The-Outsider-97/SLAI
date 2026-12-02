@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>SLAI Shadow Sovereignty</title>
+<!-- startup/loader.css is the shared start-up screen's stylesheet (applications/tools/web/startup): the same screen SPADRA, SLAI Writer and the atlas page show.
+     It is copied here by `npm run splash` (part of app:dev and app:build:windows) and is not stored in this folder. -->
+<link rel="stylesheet" href="startup/loader.css">
+<link rel="stylesheet" href="splash.css">
+</head>
+<body>
+<dialog class="slai-startup spadra-startup slai-startup-live" id="screen" aria-label="Shadow Sovereignty startup" open>
+  <section class="spadra-startup-content">
+    <div class="slai-startup-orb" aria-hidden="true"><img src="logo.png" alt=""></div>
+    <p role="status" id="msg">Starting ...</p>
+    <progress max="1" aria-label="Shadow Sovereignty initialization progress"></progress>
+    <h1>Shadow Sovereignty</h1>
+    <p class="spadra-startup-subtitle">The Planetary Atlas</p>
+  </section>
+</dialog>
+<script src="splash.js"></script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{
+  "slug": "shadow_sovereignty",
+  "title": "Shadow Sovereignty",
+  "module": "applications.shadow_sovereignty",
+  "needs": "numpy",
+  "requirements": "applications/shadow_sovereignty/requirements.txt",
+  "build_script": "applications\\shadow_sovereignty\\build-windows.cmd",
+  "productName": "SLAI Shadow Sovereignty",
+  "identifier": "app.slai.shadow_sovereignty",
+  "port": 47871
+}

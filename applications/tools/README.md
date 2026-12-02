@@ -13,13 +13,13 @@ these pieces (see *Migrating Reader and SciCal* below); they have not been chang
 
 ```
 applications/tools/
-  __init__.py  errors.py  validation.py  storage.py  database.py  config.py  slai.py
+  __init__.py  errors.py  validation.py  storage.py  database.py  config.py  slai.py  agents.py  startup.py
   server/            router.py  http.py  launch.py          the loopback HTTP server
   web/
     slai-ui.css                                              the one stylesheet
-    src/ dom.ts util.ts api.ts icons.ts theme.ts ui.ts       the client kit (strict TypeScript)
+    src/ dom.ts util.ts api.ts icons.ts theme.ts ui.ts math3d.ts   the client kit (strict TypeScript)
   build/build-static.mjs                                     builds any application's client
-  tests/  tests_ts/  typings/                                46 Python tests, 13 TypeScript tests
+  tests/  tests_ts/  typings/                                84 Python tests, 42 TypeScript tests
 ```
 
 ## Python
@@ -32,7 +32,10 @@ applications/tools/
 | `database` | `Database`: SQLite in WAL mode with foreign keys, a re-entrant `transaction()`, `PRAGMA user_version` migrations, a copy of the data before any migration that touches existing data (`migration_backup`, `upgraded`), and `backup()` through SQLite's online backup API. |
 | `config` | `load_section(path, section, fields)`: typed settings from `configs/config.yaml`, read through SLAI's `ConfigRepository`, with a message that names the bad key. |
 | `slai` | Finds the SLAI checkout (`--slai-root`, `SLAI_ROOT`, or by walking up), puts it on `sys.path`, and returns the canonical `src.utils.sldc` module and `applications/assets`. |
-| `server` | `LocalServer`, `Handler`, `Router`, `serve`, `add_server_arguments`, `refuse_remote_host`. See below. |
+| `agents` | `AgentHub` and `AgentSpec`: the one way an application reaches a real SLAI agent. `register_factory` builds agents the way SLAI does (`AgentFactory().create(name, shared_memory=...)`), `require(key)` raises `DependencyMissing` carrying the real import error, `call` times every task and turns an agent's own error into a `BadRequest`, and `health`/`status`/`present` report what happened. There is no fallback behind it: an application that needs an agent refuses to start without it. |
+| `startup` | The checks behind every application's `--check`, as `Finding`s with a fix: `check_python`, `check_environment_marker`, `check_dependency`, `check_slai`, `check_agents`, `check_client`, plus `blocking`, `render` and `build_client` (runs the shared build). A start-up failure is a `StartupError`. |
+| `server` | `LocalServer`, `Handler`, `Router`, `serve`, `add_server_arguments`, `listen`, `refuse_remote_host`. See below. |
+| `desktop` | What an application needs to run as an installed desktop program (a Tauri window around the local server): the `<SLUG>_READY` / `<SLUG>_ERROR` protocol lines, `watch_parent` (end with the window; watches processes, never standard input) and the launcher logic (`Linked`, `find_linked`, `run_linked`) that runs the application in the SLAI checkout's own Python environment, with no quiet fallback. Opt-in server options: `--ready-line`, `--port-fallback`, `--exit-on-stdin-close`. The launcher is built by `build/freeze_launcher.py --app <app>` from the application's `desktop.json`. Used by Shadow Sovereignty; SciCal has its own earlier copy (`scical/linked.py`, `parent_watch.py`) that can move to this module. |
 
 ### What the server does for every application
 
@@ -92,6 +95,9 @@ cd applications/tools && tsc -p tsconfig.test.json && node --test .test-out/test
 
 `build-static.mjs` removes `dist/js`, runs the application's own `typescript` (or a `tsc` on the path) with its
 `tsconfig.build.json`, and copies `src/client/index.html` and `*.css` next to it. Icons and sounds are never copied.
+
+The desktop program's pieces (`desktop.py`, `build/freeze_launcher.py`) are tested without Rust or PyInstaller in `tests/test_desktop.py`; each
+application tests that its own `desktop.json`, Tauri shell and protocol agree (see `shadow_sovereignty/tests/test_desktop_config.py`).
 
 ## Revision-aware commits (`commit_host.py`)
 

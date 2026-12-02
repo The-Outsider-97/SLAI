@@ -16,6 +16,7 @@ contracts, conformity assessment, registrations) remain with the deploying organ
 | incident_response.md | Unified incident / breach lifecycle |
 | learning_governance.md | Governed learning registry, lineage, erasure impact (implemented; call sites in LearningAgent pending) |
 | final_report.md | Final report: verified state, status per requirement, evidence, limitations |
+| governance_completion.md | Architectural completion (GOV-P0/P1/P2): modules, config keys, behaviour changes, reproduction |
 | risk_register.md | Known risks and open items |
 | technical_documentation.md | Architecture, state, keys, operations |
 | deployment_compliance.md | What must be done outside the code |

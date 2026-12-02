@@ -1,21 +1,239 @@
 {
   "schema": "slai.lantra.library-size-analysis.v1",
-  "created_at": "2026-09-19T14:06:45+00:00",
+  "created_at": "2026-11-26T21:24:37+00:00",
   "library": "data\\library",
   "corpus": {
-    "files_discovered": 878,
-    "source_bytes": 686560773,
-    "files_accepted": 875,
-    "documents_extracted": 875,
-    "unique_documents": 875,
-    "characters": 598529102,
-    "words": 104958686,
-    "tokens": 166884106,
+    "files_discovered": 59000,
+    "source_bytes": 12881529034,
     "extraction_failures": 2,
     "duplicate_files": 1,
+    "files_accepted": 58997,
+    "documents_extracted": 59859,
+    "unique_documents": 59859,
+    "characters": 23476869254,
+    "words": 4089568464,
+    "tokens": 6617628615,
+    "total_documents": 59859,
+    "total_bytes": 12881529034,
+    "total_words": 4089568464,
+    "total_unique_words": 23349703,
+    "dictionary_eligible_words": 3984477461,
+    "dictionary_matched_words": 3788478002,
+    "dictionary_unmatched_words": 195999459,
+    "english_dictionary_percentage": 95.08092438924703,
+    "common_unmatched_tokens": [
+      {
+        "token": "don't",
+        "occurrences": 1899273
+      },
+      {
+        "token": "it's",
+        "occurrences": 1060373
+      },
+      {
+        "token": "i'm",
+        "occurrences": 978473
+      },
+      {
+        "token": "doi",
+        "occurrences": 971798
+      },
+      {
+        "token": "crossref",
+        "occurrences": 935561
+      },
+      {
+        "token": "i'll",
+        "occurrences": 767009
+      },
+      {
+        "token": "that's",
+        "occurrences": 658562
+      },
+      {
+        "token": "https",
+        "occurrences": 600429
+      },
+      {
+        "token": "can't",
+        "occurrences": 596620
+      },
+      {
+        "token": "didn't",
+        "occurrences": 545293
+      },
+      {
+        "token": "tt",
+        "occurrences": 528643
+      },
+      {
+        "token": "i've",
+        "occurrences": 523357
+      },
+      {
+        "token": "utc",
+        "occurrences": 514754
+      },
+      {
+        "token": "url",
+        "occurrences": 476308
+      },
+      {
+        "token": "he's",
+        "occurrences": 423859
+      },
+      {
+        "token": "won't",
+        "occurrences": 404095
+      },
+      {
+        "token": "there's",
+        "occurrences": 401839
+      },
+      {
+        "token": "you're",
+        "occurrences": 390989
+      },
+      {
+        "token": "man's",
+        "occurrences": 370736
+      },
+      {
+        "token": "21t06",
+        "occurrences": 354655
+      },
+      {
+        "token": "o'clock",
+        "occurrences": 297333
+      },
+      {
+        "token": "_the",
+        "occurrences": 296619
+      },
+      {
+        "token": "isn't",
+        "occurrences": 287524
+      },
+      {
+        "token": "i'd",
+        "occurrences": 282637
+      },
+      {
+        "token": "you'll",
+        "occurrences": 269199
+      },
+      {
+        "token": "wouldn't",
+        "occurrences": 265722
+      },
+      {
+        "token": "father's",
+        "occurrences": 259576
+      },
+      {
+        "token": "couldn't",
+        "occurrences": 246787
+      },
+      {
+        "token": "king's",
+        "occurrences": 238045
+      },
+      {
+        "token": "we'll",
+        "occurrences": 229378
+      },
+      {
+        "token": "ets",
+        "occurrences": 228333
+      },
+      {
+        "token": "hi",
+        "occurrences": 221971
+      },
+      {
+        "token": "what's",
+        "occurrences": 220823
+      },
+      {
+        "token": "you've",
+        "occurrences": 218748
+      },
+      {
+        "token": "she's",
+        "occurrences": 216843
+      },
+      {
+        "token": "tlie",
+        "occurrences": 213360
+      },
+      {
+        "token": "one's",
+        "occurrences": 203748
+      },
+      {
+        "token": "ain't",
+        "occurrences": 202105
+      },
+      {
+        "token": "god's",
+        "occurrences": 200380
+      },
+      {
+        "token": "the",
+        "occurrences": 195992
+      },
+      {
+        "token": "8vo",
+        "occurrences": 193525
+      },
+      {
+        "token": "wasn't",
+        "occurrences": 189450
+      },
+      {
+        "token": "doesn't",
+        "occurrences": 175607
+      },
+      {
+        "token": "mother's",
+        "occurrences": 170077
+      },
+      {
+        "token": "haven't",
+        "occurrences": 168811
+      },
+      {
+        "token": "a",
+        "occurrences": 167847
+      },
+      {
+        "token": "1st",
+        "occurrences": 156277
+      },
+      {
+        "token": "they're",
+        "occurrences": 145956
+      },
+      {
+        "token": "we're",
+        "occurrences": 144300
+      },
+      {
+        "token": "woman's",
+        "occurrences": 142900
+      }
+    ],
+    "dictionary_sources": [
+      "G:\\GAIA\\AI\\SLAI\\src\\agents\\language\\library\\wordlist_en.json",
+      "G:\\GAIA\\AI\\SLAI\\src\\agents\\language\\library\\structured_wordlist_en.json"
+    ],
+    "vocabulary_database": "src\\agents\\language\\artifacts\\training\\lantra\\library_analysis\\lantra_library_vocabulary.sqlite3",
     "vocab_size": 49913,
     "token_count_method": "slai_bpe",
     "tokenizer_note": null,
+    "scan_order": "file_size_ascending",
+    "checkpoint_path": "src\\agents\\language\\artifacts\\training\\lantra\\library_analysis\\lantra_library_scan_checkpoint.json",
+    "resumed_from_checkpoint": false,
     "by_type": {
       "docx": {
         "files": 1,
@@ -26,12 +244,12 @@
         "tokens": 587
       },
       "epub": {
-        "files": 7,
-        "accepted_files": 7,
-        "documents": 7,
-        "characters": 2232537,
-        "words": 383912,
-        "tokens": 568945
+        "files": 8,
+        "accepted_files": 8,
+        "documents": 8,
+        "characters": 2440326,
+        "words": 418249,
+        "tokens": 623132
       },
       "html": {
         "files": 2,
@@ -42,28 +260,36 @@
         "tokens": 11457
       },
       "md": {
-        "files": 24,
-        "accepted_files": 24,
-        "documents": 24,
-        "characters": 9926599,
-        "words": 1755015,
-        "tokens": 2661590
+        "files": 29,
+        "accepted_files": 29,
+        "documents": 29,
+        "characters": 10481461,
+        "words": 1845800,
+        "tokens": 2802862
       },
       "pdf": {
-        "files": 45,
-        "accepted_files": 44,
-        "documents": 44,
-        "characters": 14859623,
-        "words": 2489267,
-        "tokens": 4444819
+        "files": 24,
+        "accepted_files": 23,
+        "documents": 23,
+        "characters": 6479229,
+        "words": 1089156,
+        "tokens": 1776031
+      },
+      "sldc": {
+        "files": 57170,
+        "accepted_files": 57170,
+        "documents": 57170,
+        "characters": 18917173924,
+        "words": 3323868180,
+        "tokens": 5255933071
       },
       "txt": {
-        "files": 799,
-        "accepted_files": 797,
-        "documents": 797,
-        "characters": 571469735,
-        "words": 100324423,
-        "tokens": 159196708
+        "files": 1766,
+        "accepted_files": 1764,
+        "documents": 2626,
+        "characters": 4540253706,
+        "words": 762341010,
+        "tokens": 1356481475
       }
     },
     "failures": [
@@ -72,33 +298,33 @@
         "error": "NoTextExtracted"
       },
       {
-        "path": "data\\library\\View of Sustainable Architecture in Context.pdf",
+        "path": "data\\library\\hittite chronology.pdf",
         "error": "NoTextExtracted"
       }
     ],
-    "elapsed_seconds": 5960.801077800104
+    "elapsed_seconds": 185819.86886509997
   },
   "heuristic": {
     "tokens_per_parameter": 20.0,
-    "unique_token_parameter_target": 8344205,
+    "unique_token_parameter_target": 330881431,
     "parameter_band_15_to_30_tokens_per_parameter": {
-      "lower": 5562804,
-      "upper": 11125607
+      "lower": 220587620,
+      "upper": 441175241
     },
     "planned_epochs": 1,
-    "token_exposures_if_repeated": 166884106,
+    "token_exposures_if_repeated": 6617628615,
     "note": "Repeated epochs increase optimization exposure but do not create new information, so unique corpus tokens determine the primary recommendation."
   },
   "recommendation": {
     "profile": {
-      "name": "lantra_7m",
-      "d_model": 128,
-      "nhead": 4,
-      "encoder_layers": 2,
-      "decoder_layers": 2,
-      "dim_feedforward": 512,
+      "name": "lantra_315m",
+      "d_model": 896,
+      "nhead": 14,
+      "encoder_layers": 12,
+      "decoder_layers": 12,
+      "dim_feedforward": 3584,
       "vocab_size": 49913,
-      "estimated_parameters": 7315072
+      "estimated_parameters": 314815872
     },
     "note": "The selected profile is the nearest balanced encoder-decoder configuration to the token-derived target. Validate it with held-out loss and scaling experiments.",
     "config": {
@@ -108,11 +334,11 @@
         "base_overrides": {
           "src_vocab_size": 49913,
           "tgt_vocab_size": 49913,
-          "d_model": 128,
-          "nhead": 4,
-          "num_encoder_layers": 2,
-          "num_decoder_layers": 2,
-          "dim_feedforward": 512,
+          "d_model": 896,
+          "nhead": 14,
+          "num_encoder_layers": 12,
+          "num_decoder_layers": 12,
+          "dim_feedforward": 3584,
           "activation": "gelu",
           "dropout": 0.1,
           "max_position_embeddings": 512,
@@ -284,43 +510,43 @@
       "model": "45M",
       "parameters": 45000000,
       "tokens_required": 900000000,
-      "coverage": 0.18542678444444444,
-      "token_shortfall": 733115894
+      "coverage": 7.352920683333333,
+      "token_shortfall": 0
     },
     {
       "model": "150M",
       "parameters": 150000000,
       "tokens_required": 3000000000,
-      "coverage": 0.05562803533333333,
-      "token_shortfall": 2833115894
+      "coverage": 2.205876205,
+      "token_shortfall": 0
     },
     {
       "model": "350M",
       "parameters": 350000000,
       "tokens_required": 7000000000,
-      "coverage": 0.02384058657142857,
-      "token_shortfall": 6833115894
+      "coverage": 0.9453755164285714,
+      "token_shortfall": 382371385
     },
     {
       "model": "1B",
       "parameters": 1000000000,
       "tokens_required": 20000000000,
-      "coverage": 0.0083442053,
-      "token_shortfall": 19833115894
+      "coverage": 0.33088143075,
+      "token_shortfall": 13382371385
     },
     {
       "model": "2B",
       "parameters": 2000000000,
       "tokens_required": 40000000000,
-      "coverage": 0.00417210265,
-      "token_shortfall": 39833115894
+      "coverage": 0.165440715375,
+      "token_shortfall": 33382371385
     },
     {
       "model": "3B",
       "parameters": 3000000000,
       "tokens_required": 60000000000,
-      "coverage": 0.0027814017666666665,
-      "token_shortfall": 59833115894
+      "coverage": 0.11029381025,
+      "token_shortfall": 53382371385
     }
   ],
   "methodology_note": "This is a planning heuristic, not proof of an optimal model size. LANTRA is an encoder-decoder denoising/multitask model, so verify the result empirically before committing large compute."

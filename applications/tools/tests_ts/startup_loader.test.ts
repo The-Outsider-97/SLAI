@@ -15,14 +15,22 @@ class FakeElement {
   getAttribute(name: string): string | null { return this.attrs[name] ?? null; }
   append(...kids: FakeElement[]): void { this.children.push(...kids); }
   addEventListener(): void { /* the loader only listens for cancel here */ }
-  querySelector(selector: string): FakeElement | null { return this.children.find((c) => c.tag === selector || (selector === "[role=alert]" && c.attrs["role"] === "alert")) ?? null; }
+  querySelector(selector: string): FakeElement | null {
+    for (const c of this.children) {
+      if (c.tag === selector || (selector === "[role=alert]" && c.attrs?.["role"] === "alert")) return c;
+      const inner = c.querySelector?.(selector);
+      if (inner) return inner;
+    }
+    return null;
+  }
+  value: number | undefined; hasAttribute(name: string): boolean { return name === "value" && this.value !== undefined; }
   get classList() { return { add: (n: string) => { this.className += ` ${n}`; }, contains: (n: string) => this.className.split(" ").includes(n) }; }
   showModal(): void { this.open = true; }
   close(): void { this.open = false; }
   remove(): void { this.removed = true; }
 }
 
-function page() {
+function page(dataset: Record<string, string> = { name: "SPADRA", logo: "/assets/logo.png" }, matchMedia?: (q: string) => { matches: boolean }) {
   const listeners = new Map<string, Array<(event: unknown) => void>>();
   const panels: FakeElement[] = [];
   class FakeScript {}
@@ -32,12 +40,13 @@ function page() {
     Image: class { alt = ""; src = ""; addEventListener(): void {} getAttribute(): string { return this.src; } remove(): void {} },
     location: { origin: ORIGIN, href: `${ORIGIN}/`, reload: () => {} },
     document: {
-      currentScript: { dataset: { name: "SPADRA", logo: "/assets/logo.png" } },
+      currentScript: { dataset },
       createElement: (tag: string) => { const el = new FakeElement(tag); if (tag === "dialog") panels.push(el); return el; },
       body: { append: () => {} },
     },
     addEventListener: (type: string, fn: (event: unknown) => void) => { listeners.set(type, [...(listeners.get(type) ?? []), fn]); },
   };
+  if (matchMedia) sandbox["matchMedia"] = matchMedia;
   sandbox["window"] = sandbox;
   vm.runInNewContext(source, sandbox);
   const panel = panels[0] as FakeElement;
@@ -98,5 +107,51 @@ describe("start-up loader", () => {
     assert.equal(p.status().textContent, "The server did not answer");
     p.fire("slai:ready");
     assert.equal(p.panel.removed, false);
+  });
+});
+
+describe("branded start-up loader (real stages)", () => {
+  const branded = { name: "SLAI Writer", logo: "/assets/w.png", variant: "branded", subtitle: "Smart software for writing powered by SLAI" };
+  const text = (e: FakeElement): string[] => [e.textContent, ...(e.children ?? []).flatMap(text)];
+  const meter = (p: ReturnType<typeof page>): FakeElement => p.panel.querySelector("progress") as FakeElement;
+  const status = (p: ReturnType<typeof page>): FakeElement => p.panel.querySelector("p") as FakeElement;
+
+  it("shows the name and tagline, and starts indeterminate", () => {
+    const p = page(branded);
+    assert.ok(text(p.panel).includes("SLAI Writer"));
+    assert.ok(text(p.panel).includes("Smart software for writing powered by SLAI"));
+    assert.equal(meter(p).value, undefined);
+    assert.ok(p.panel.className.includes("slai-startup-live"));
+  });
+
+  it("follows the reported stages: message and bar, and the bar never goes backwards", () => {
+    const p = page(branded);
+    p.fire("slai:startup-update", { detail: { message: "Connecting to the local server ...", progress: 0.2 } });
+    assert.equal(status(p).textContent, "Connecting to the local server ...");
+    assert.equal(meter(p).value, 0.2);
+    p.fire("slai:startup-update", { detail: { message: "Preparing your workspace ...", progress: 0.7 } });
+    p.fire("slai:startup-update", { detail: { message: "late", progress: 0.3 } });
+    assert.equal(meter(p).value, 0.7);
+    p.fire("slai:startup-update", { detail: { progress: 7 } });
+    assert.equal(meter(p).value, 0.7);
+  });
+
+  it("fades out on ready (and is gone shortly after), but at once when motion is reduced", async () => {
+    const p = page(branded);
+    p.fire("slai:ready");
+    assert.ok(p.panel.className.includes("leaving"));
+    await new Promise((r) => setTimeout(r, 260));
+    assert.equal(p.panel.removed, true);
+    const calm = page(branded, () => ({ matches: true }));
+    calm.fire("slai:ready");
+    assert.equal(calm.panel.removed, true);
+  });
+
+  it("stage updates after a failure do not hide the error", () => {
+    const p = page(branded);
+    p.fire("slai:startup-error", { detail: "The local server did not answer." });
+    p.fire("slai:startup-update", { detail: { message: "Ready", progress: 1 } });
+    assert.equal(status(p).textContent, "The local server did not answer.");
+    assert.ok(p.panel.querySelector("button"));
   });
 });

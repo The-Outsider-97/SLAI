@@ -1,0 +1,16 @@
+node_modules/
+__pycache__/
+*.pyc
+*.zip
+*.tar.gz
+# the compiled client: rebuilt by `npm run build` or `python -m applications.shadow_sovereignty --dev`
+dist/
+# the desktop program: Rust build output, generated Tauri schemas, the frozen launcher (made by ../tools/build/freeze_launcher.py) and its build folders
+src-tauri/target/
+src-tauri/gen/
+src-tauri/engine/*
+!src-tauri/engine/.gitkeep
+build/
+.venv-engine/
+# the shared start-up screen, copied next to the splash page by `npm run splash`
+src-tauri/splash/startup/

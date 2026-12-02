@@ -1,0 +1,109 @@
+/* Shadow Sovereignty: layout and the few pieces the shared kit (/tools/slai-ui.css) does not have. Colours, buttons, fields, chips, cards and dialogs come
+ * from the kit, so the application follows the same light, dark and high-contrast themes as every other SLAI application. */
+
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--font-ui); overflow: hidden; }
+h1, h2, h3, p { margin: 0; }
+h2 { font-size: 1.15rem; }
+h3 { font-size: 1rem; }
+
+.app {
+  height: 100dvh; display: grid; grid-template-columns: 17.5rem minmax(0, 1fr) 22rem; grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: "top top top" "explorer stage side" "bottom bottom bottom";
+}
+.app[data-editing="true"] { grid-template-columns: 17.5rem minmax(0, 1fr) 25rem; }
+
+/* ------------------------------------------------------------------ top and bottom bars */
+.topbar, .bottombar { display: flex; align-items: center; gap: .75rem; padding: .5rem .9rem; background: var(--chrome); border-bottom: 1px solid var(--hairline); flex-wrap: wrap; }
+.topbar { grid-area: top; }
+.bottombar { grid-area: bottom; border-bottom: 0; border-top: 1px solid var(--hairline); font-size: .85rem; padding-block: .35rem; }
+.brand { display: inline-flex; align-items: center; gap: .6rem; color: inherit; text-decoration: none; }
+.brand span { display: grid; line-height: 1.15; }
+.brand small { color: var(--muted); font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; }
+.brand img { border-radius: 6px; }
+.menu { display: none; }
+.row.tight { gap: .25rem; }
+.row.between { justify-content: space-between; }
+.chip.bad { border-color: var(--danger); color: var(--danger); }
+.label { font-size: .8rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.small { font-size: .8rem; }
+.btn[aria-pressed="true"].primary { box-shadow: none; }
+
+/* ------------------------------------------------------------------ explorer */
+.explorer-pane { grid-area: explorer; min-height: 0; overflow: auto; padding: .8rem; border-right: 1px solid var(--hairline); background: var(--chrome); }
+.explorer { display: grid; gap: .7rem; align-content: start; }
+.explorer .seg { width: 100%; }
+.explorer .seg button { flex: 1; padding-inline: .3rem; }
+.list { display: grid; gap: 2px; }
+.item { display: flex; align-items: center; gap: .5rem; text-align: left; border: 0; background: transparent; padding: .4rem .55rem; border-radius: 8px; color: var(--text); cursor: pointer; }
+.item:hover { background: var(--surface-2); }
+.item[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+.item .muted { font-size: .8rem; }
+
+/* ------------------------------------------------------------------ the map */
+.stage { grid-area: stage; position: relative; min-width: 0; min-height: 0; background: #05080d; overflow: hidden; }
+.app[data-editing="true"] .stage { box-shadow: inset 0 0 0 3px var(--accent); }
+.scene, .view { position: absolute; inset: 0; }
+.view[hidden] { display: none; }
+.globe-canvas, .flat-canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+.globe-canvas:active, .flat-canvas:active { cursor: grabbing; }
+.app[data-editing="true"] .globe-canvas, .app[data-editing="true"] .flat-canvas { cursor: crosshair; }
+.map-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.map-label { position: absolute; transform: translate(-50%, -50%); color: #fff; font-size: .78rem; font-weight: 600; text-shadow: 0 0 3px #000, 0 0 6px #000; white-space: nowrap; }
+.statusline { position: absolute; left: .8rem; bottom: .6rem; right: 6rem; pointer-events: none; }
+.caption { display: inline-block; padding: .25rem .6rem; border-radius: 99px; background: rgb(0 0 0 / .55); color: #eef; font-size: .8rem; }
+.zoom { position: absolute; right: .8rem; bottom: .8rem; display: grid; gap: .4rem; }
+.edit-banner { position: absolute; top: .8rem; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: .6rem; padding: .35rem .5rem .35rem .8rem; border-radius: 99px;
+  background: var(--accent); color: var(--on-accent); font-weight: 700; box-shadow: 0 3px 10px rgb(0 0 0 / .4); z-index: 2; }
+.edit-banner .muted { color: inherit; opacity: .8; font-weight: 500; font-size: .85rem; }
+.edit-banner[hidden] { display: none; }
+.edit-banner .btn { min-height: 0; }
+
+/* ------------------------------------------------------------------ side panel */
+.side { grid-area: side; min-height: 0; overflow: auto; padding: .9rem; border-left: 1px solid var(--hairline); background: var(--chrome); }
+.details { display: grid; gap: .9rem; align-content: start; }
+.details .title { display: grid; gap: .3rem; }
+.details .empty { display: grid; justify-items: center; gap: .5rem; padding-top: 2rem; }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: .3rem .9rem; margin: 0; }
+.facts dt { color: var(--muted); } .facts dd { margin: 0; overflow-wrap: anywhere; }
+.plain { list-style: none; padding: 0; margin: 0; }
+.chiprow { margin: 0 0 .5rem; }
+.agent-box { display: grid; gap: .3rem; }
+
+/* ------------------------------------------------------------------ edit panel */
+.edit-panel { display: grid; gap: .8rem; align-content: start; }
+.edit-head { display: flex; align-items: center; justify-content: space-between; gap: .6rem; position: sticky; top: -.9rem; z-index: 1; background: var(--chrome); padding: .6rem 0; margin-top: -.6rem; }
+.edit-status { min-height: 1.4rem; color: var(--muted); font-size: .9rem; }
+.edit-status.error { color: var(--danger); font-weight: 600; }
+.edit-selection { min-height: 2rem; }
+.edit-panel .card { padding: .8rem .9rem; }
+.edit-panel .card-head { margin-bottom: .5rem; }
+.edit-panel .card .row { margin-top: .5rem; }
+.edit-panel .field { margin-top: .5rem; }
+.edit-panel .seg { width: 100%; }
+.edit-panel .seg button { flex: 1; }
+.action[hidden], .preview[hidden] { display: none; }
+.preview { border: 2px solid var(--accent); }
+.preview-info { margin: .4rem 0; padding-left: 1.2rem; }
+.notice { margin-top: .5rem; }
+
+/* ------------------------------------------------------------------ dialogs */
+.settings { display: grid; gap: 1.3rem; }
+.settings section { display: grid; gap: .7rem; }
+.stack { display: grid; gap: .6rem; margin-top: .5rem; }
+.grid { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.grid th, .grid td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid var(--hairline); }
+.agent-dialog { display: grid; gap: .8rem; }
+.history { margin: 0; padding-left: 1.3rem; display: grid; gap: .3rem; }
+.history li { display: list-item; }
+.history li.undone { color: var(--muted); text-decoration: line-through; }
+.history li .grow, .history li .muted { margin-right: .8rem; }
+
+/* ------------------------------------------------------------------ narrow screens: one column at a time */
+@media (max-width: 980px) {
+  .app, .app[data-editing="true"] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(16rem, 1fr) auto auto; grid-template-areas: "top" "stage" "side" "bottom"; }
+  .explorer-pane { display: none; position: fixed; inset: 3.6rem auto 0 0; width: min(20rem, 90vw); z-index: 5; box-shadow: 4px 0 16px rgb(0 0 0 / .4); }
+  .app.explorer-open .explorer-pane { display: block; }
+  .menu { display: inline-grid; }
+  .side { max-height: 46dvh; border-left: 0; border-top: 1px solid var(--hairline); }
+}

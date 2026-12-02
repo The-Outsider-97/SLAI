@@ -18,3 +18,10 @@ Run: `python -m tests.compliance.benchmarks.bench_governance`. Sandbox Linux VM,
 
 Reading: the deterministic checks are cheap; the durable audit record costs roughly 0.7 ms per decision. If that matters for a hot path,
 batch decisions or relax durability knowingly - do not disable recording. No claim is made about end-to-end agent latency.
+
+## Decision quality (`bench_quality`)
+Run: `python -m tests.compliance.benchmarks.bench_quality --json results.json`. Synthetic labelled corpora (1520 cases: 1000 must-restrict,
+520 must-proceed) - **not field data**. Result on this VM: 0 false negatives, 0 false positives (recall CI95 0.9962-1.0, FPR CI95 0-0.0073);
+a no-governance baseline has recall 0. Adaptive advisory model, 5 seeds, disjoint test split: escalation recall 0.93-0.95 against 0 for the
+static floor, at a false-positive rate of 6.9-13.8%. Raw output: `tests/compliance/benchmarks/results/quality_full.json`.
+
