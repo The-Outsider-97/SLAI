@@ -124,6 +124,7 @@ agent_factory:
       safety_agent: safety
       observability_agent: observability
       optimization_agent: optimization
+      negotiation_agent: negotiation
       reasoning_agent: reasoning
       evaluation_agent: evaluation
       simulation_agent: simulation
@@ -168,6 +169,9 @@ agent_factory:
       optimization:
         torch_required: false
         notes: "OptimizationAgent orchestration is torch-free; numerical backends are owned by the Optimization subsystem."
+      negotiation:
+        torch_required: false
+        notes: "NegotiationAgent is a torch-free façade; strategy, protocol and agreement logic are owned by the Negotiation subsystem."
       network:
         torch_required: false
         notes: "Network transport/routing/reliability stack is torch-free."
@@ -260,7 +264,7 @@ agent_factory:
       negotiation:
         module_path: src.agents.negotiation_agent
         class_name: NegotiationAgent
-        capabilities: [create_session, get_status, evaluate_offer, step, mediate, evaluate_coalition, analyze_outcome, close_session]
+        capabilities: [negotiation, bargaining, mediation, coalition_analysis]
       optimization:
         module_path: src.agents.optimization_agent
         class_name: OptimizationAgent
@@ -1819,7 +1823,44 @@ verification_agent:
 
 negotiation_agent:
   enabled: true
-  max_sessions: 64
+  strict_validation: true
+  allowed_operations:
+    - create_session
+    - get_status
+    - set_preferences
+    - evaluate_offer
+    - step
+    - mediate
+    - evaluate_coalition
+    - analyze_bargaining
+    - propose_agreement
+    - satisfy_condition
+    - request_authorization
+    - authorize_agreement
+    - commit_agreement
+    - reconcile_agreement
+    - close_session
+    - analyze_outcome
+    - delete_session
+  default_tenant_id: "default"
+
+  # Only scoped summaries (ids, status, revision, counts) are published; never terms, preferences or beliefs.
+  shared_memory_enabled: true
+  publish_shared_summaries: true
+  shared_summary_key_prefix: "negotiation_agent.session"
+  shared_latest_key: "negotiation_agent.latest"
+  shared_event_topic: "negotiation.events"
+  shared_memory_ttl_seconds: 86400
+
+  # Agent-level runtime caps. They can only narrow, never widen, the subsystem's own limits
+  # (strategy parameters live exclusively in src/agents/negotiation/configs/negotiation_config.yaml).
+  max_sessions: null
+  max_candidates: null
+  max_rounds: null
+  max_lifetime_seconds: null
+  max_message_bytes: null
+  timeout_seconds: 30
+  metrics_enabled: true
 
 governance_agent:
   # NOTE: 'enabled: false' is ignored by design - regulatory enforcement cannot be switched off.

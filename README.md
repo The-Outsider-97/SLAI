@@ -80,7 +80,7 @@ The [default factory specifications](src/agents/agent_factory.py) register **27 
 | [Learning](src/agents/learning_agent.py) | Selection and coordination of learning strategies and environments. |
 | [Network](src/agents/network_agent.py) | Communication transport, routing, reliability, and connection lifecycle. |
 | [Observability](src/agents/observability_agent.py) | Tracing, diagnostics, metrics, and runtime performance analysis. |
-| [Negotiation](src/agents/negotiation/README.md) | Simulate bounded offers, concessions, mediation and coalition allocations. |
+| [Negotiation](src/agents/negotiation_agent.py) | Advisory negotiation, bargaining and mediation analysis, coalition evaluation, and governed agreement commitment. |
 | [Optimization](src/agents/optimization_agent.py) | Optimization problem formulation and compatible numerical solving. |
 | [Orchestrator](src/agents/orchestrator_agent.py) | Micro-task handling, specialist acquisition, and bounded delegation. |
 | [Perception](src/agents/perception_agent.py) | Modality processing, representation fusion, and task-specific perception. |
