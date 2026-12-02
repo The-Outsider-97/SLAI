@@ -1,0 +1,10 @@
+limits:
+  candidates: 256
+  rounds: 32
+  sessions: 64
+  lifetime_seconds: 900
+strategy:
+  beta: 1.0
+  discount: 1.0
+  observations: 3
+  window: 8

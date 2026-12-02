@@ -257,6 +257,10 @@ agent_factory:
         module_path: src.agents.observability_agent
         class_name: ObservabilityAgent
         capabilities: [observability, telemetry, monitoring]
+      negotiation:
+        module_path: src.agents.negotiation_agent
+        class_name: NegotiationAgent
+        capabilities: [create_session, get_status, evaluate_offer, step, mediate, evaluate_coalition, analyze_outcome, close_session]
       optimization:
         module_path: src.agents.optimization_agent
         class_name: OptimizationAgent
@@ -1812,6 +1816,10 @@ verification_agent:
     min_confidence: 0.0
     required_gates: [verification, safety, execution, evaluation]
 
+
+negotiation_agent:
+  enabled: true
+  max_sessions: 64
 
 governance_agent:
   # NOTE: 'enabled: false' is ignored by design - regulatory enforcement cannot be switched off.
