@@ -13,7 +13,7 @@ The kept side is the positive side of ``normal`` (the same convention as the axi
 """
 from __future__ import annotations
 
-from math import atan2, sqrt
+from math import atan2, hypot, isfinite, sqrt
 from typing import Sequence
 
 from ..common.errors import GeometryValidationError
@@ -47,7 +47,12 @@ def _faces() -> list[list[int]]:
 
 def split_box(box: dict, normal: Sequence[float], origin: Sequence[float], *, tolerance: float | None = None) -> tuple[dict | None, str, dict]:
     """``(geometry, outcome, info)``: ``geometry`` is the closed triangle mesh of the part on the positive side, the box itself (``unchanged``), or ``None`` (``empty``)."""
-    length = sqrt(sum(v * v for v in normal))
+    for label, value in (("normal", normal), ("origin", origin)):
+        if len(value) != 3 or not all(isfinite(v) for v in value):      # a NaN compares false with everything: it would silently keep the whole box
+            raise GeometryValidationError(f"split plane {label} must be three finite numbers")
+    if tolerance is not None and not (isfinite(tolerance) and tolerance >= 0):
+        raise GeometryValidationError("split tolerance must be a finite number that is not negative")
+    length = hypot(*normal)
     if not length:
         raise GeometryValidationError("split plane normal must be nonzero")
     n = [v / length for v in normal]
@@ -111,7 +116,13 @@ def split_box(box: dict, normal: Sequence[float], origin: Sequence[float], *, to
 
     result = {"kind": "mesh", "vertices": points, "faces": triangles}
     _verify(result, info)
-    return validate_geometry(result), "cut", info
+    try:
+        return validate_geometry(result), "cut", info
+    except GeometryValidationError as exc:                                 # past the on-plane tolerance, yet the sliver's faces are below what SGEO stores
+        depth = min(abs(d) for d in dist if d)
+        raise GeometryValidationError(                                     # the leading phrase is what callers classify the refusal by
+            f"degenerate or overflowing mesh triangle: the split plane passes {depth:.2g} length units from a corner of the box, which leaves faces too small to store: "
+            "move the plane farther from that corner (1e-7 is enough) or exactly onto it", context={"depth": depth, "tolerance": eps}) from exc
 
 
 def _verify(mesh: dict, info: dict) -> None:
