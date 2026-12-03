@@ -125,6 +125,7 @@ agent_factory:
       observability_agent: observability
       optimization_agent: optimization
       negotiation_agent: negotiation
+      experimentation_agent: experimentation
       reasoning_agent: reasoning
       evaluation_agent: evaluation
       simulation_agent: simulation
@@ -172,6 +173,9 @@ agent_factory:
       negotiation:
         torch_required: false
         notes: "NegotiationAgent is a torch-free façade; strategy, protocol and agreement logic are owned by the Negotiation subsystem."
+      experimentation:
+        torch_required: false
+        notes: "ExperimentationAgent is a torch-free façade; design, statistics, validity and evidence logic are owned by the Experimentation subsystem."
       network:
         torch_required: false
         notes: "Network transport/routing/reliability stack is torch-free."
@@ -265,6 +269,10 @@ agent_factory:
         module_path: src.agents.negotiation_agent
         class_name: NegotiationAgent
         capabilities: [negotiation, bargaining, mediation, coalition_analysis]
+      experimentation:
+        module_path: src.agents.experimentation_agent
+        class_name: ExperimentationAgent
+        capabilities: [experimentation, experimental_design, power_analysis, randomization, hypothesis_testing, replication, evidence_synthesis]
       optimization:
         module_path: src.agents.optimization_agent
         class_name: OptimizationAgent
@@ -1766,6 +1774,7 @@ stem_agent:
     - computing
     - parametric
     - engineering_analysis
+    - domain_models
   default_domain: numerical_methods
 
   # Dual-memory orchestration policy. SharedMemory remains BaseAgent-owned;
@@ -1860,6 +1869,54 @@ negotiation_agent:
   max_lifetime_seconds: null
   max_message_bytes: null
   timeout_seconds: 30
+  metrics_enabled: true
+
+experimentation_agent:
+  enabled: true
+  strict_validation: true
+  allowed_operations:
+    - formulate_hypothesis
+    - design_experiment
+    - estimate_sample_size
+    - plan_information_gain
+    - register_protocol
+    - amend_protocol
+    - authorize
+    - randomize
+    - execute_run
+    - submit_observations
+    - check_validity
+    - assess_causal
+    - evaluate_stopping
+    - analyze
+    - reproduce
+    - compare_replication
+    - synthesize_evidence
+    - get_report
+    - get_status
+    - list_experiments
+    - cancel
+    - delete_experiment
+    - handoff
+  default_tenant_id: "default"
+
+  # Only scoped summaries (ids, status, revision, counts) are published; never observations, unit identifiers, seeds or covariates.
+  shared_memory_enabled: true
+  publish_shared_summaries: true
+  shared_summary_key_prefix: "experimentation_agent.experiment"
+  shared_latest_key: "experimentation_agent.latest"
+  shared_event_topic: "experimentation.events"
+  shared_memory_ttl_seconds: 86400
+
+  # Agent-level runtime caps. They can only narrow, never widen, the subsystem's own limits; the engine enforces the stricter of the two.
+  # Methods, defaults and statistical settings live exclusively in src/agents/experimentation/configs/experimentation_config.yaml.
+  max_sessions: null
+  max_units: null
+  max_runs: null
+  max_concurrency: null
+  max_lifetime_seconds: null
+  max_message_bytes: null
+  timeout_seconds: 60
   metrics_enabled: true
 
 governance_agent:
