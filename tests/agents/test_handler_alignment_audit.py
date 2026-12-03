@@ -123,6 +123,26 @@ def test_exported_trajectory_cannot_mutate_live_state():
     assert assessor.tracker.export_state()["history"][0]["scores"]["constraint"] == 1
 
 
+def test_facade_component_replacement_preserves_aliases_and_memory():
+    from types import SimpleNamespace
+    from src.agents.alignment_agent import AlignmentAgent
+    first = SimpleNamespace(alignment_memory=None)
+    agent = AlignmentAgent(None, None, bias_detector=first, config={
+        "enable_ethics_check": False, "runtime": {"run_statistical_diagnostics": False,
+        "memory_logging_enabled": False}, "shared_memory": {"enabled": False}})
+    replacement = SimpleNamespace(alignment_memory=None)
+    agent.bias_detector = replacement
+    assert agent.bias_detector is replacement
+    assert replacement.alignment_memory is first.alignment_memory
+    model = SimpleNamespace(memory=None, alignment_evidence_ready=False)
+    agent.value_model = model
+    agent.subsystem.mark_value_model_ready(provenance="test-only")
+    assert agent.subsystem.value_model_ready
+    agent.value_embedding_model = SimpleNamespace(memory=None, alignment_evidence_ready=False)
+    assert not agent.subsystem.value_model_ready
+    assert agent.value_model is agent.value_embedding_model
+
+
 def test_invalid_required_evidence_and_unavailable_constraints_cannot_approve():
     payload = {"intent_alignment_score": 1, "task_alignment_score": 1, "constraint_alignment_score": 1,
                "alignment_evidence": [{"dimension": "constraint", "score": "invalid", "required": True}]}
@@ -195,6 +215,36 @@ def test_expired_recovery_deadline_does_not_invoke_target():
         with pytest.raises(Exception, match="deadline"):
             handler._invoke_task(probe, {})
     assert probe.calls == 0
+
+
+def test_reentrant_recovery_cannot_reset_an_exhausted_budget():
+    handler, probe = IssueHandler(), Probe()
+    with handler.recovery_scope(probe, {}):
+        handler._invoke_task(probe, {})
+        with pytest.raises(Exception, match="Nested recovery"):
+            with handler.recovery_scope(probe, {}):
+                handler._invoke_task(probe, {})
+    assert probe.calls == 1
+
+
+def test_scoped_invocation_preserves_the_delegating_handler_identity():
+    from src.agents.governance import delegation_guard
+    previous = delegation_guard._authorizer
+    observed = []
+
+    def authorize(caller, target, action):
+        observed.append(caller)
+        if caller != "HandlerAgent":
+            raise PermissionError("unknown recovery owner")
+
+    handler, probe = IssueHandler(), Probe()
+    delegation_guard.install_authorizer(authorize)
+    try:
+        with handler.recovery_scope(probe, {}):
+            assert handler._invoke_task(probe, {})["status"] == "ok"
+        assert observed == ["HandlerAgent", "HandlerAgent"]
+    finally:
+        delegation_guard.install_authorizer(previous)
 
 
 @pytest.mark.parametrize("authorized,expected", [(False, 0), (True, 1)])

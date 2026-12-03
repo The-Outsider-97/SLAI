@@ -57,14 +57,14 @@ deployment conditions.
 |---|---|---|
 | P0 | A non-raising task returning `failed`, `degraded`, false or an ambiguous value was wrapped as recovered. | `IssueHandler._success_outcome` validates actual completion. Recovery verification moved to existing base success-taxonomy infrastructure; Handler retains its public helper alias. Parameterized real result tests cover contradictions and negative flags. |
 | P0 | Recovery called `perform_task` directly outside the target's execution authority. | Recovery scopes and invocations reuse existing `governed_execution`, `gate_after` and `check_delegable`. A real enforcing GovernanceCore/AgentGate denies the call before target execution. |
-| P0 | Unknown idempotency allowed replay; nested issue retries/backoff could multiply the outer budget. | Unknown replay safety requires review. Context-local invocation limits, deadlines and one outer backoff prevent multiplication. Concurrent tests use one shared IssueHandler with independent budgets. |
+| P0 | Unknown idempotency allowed replay; nested issue retries/backoff could multiply the outer budget. | Unknown replay safety requires review. Context-local invocation limits, deadlines, refusal of reentrant budget resets and one outer backoff prevent multiplication. Concurrent tests use one shared IssueHandler with independent budgets. |
 | P0 | Remediation could silently rewrite input or toggle lightweight mode inside an ordinary strategy. | Input changes require explicit opt-in; scoped timeout recovery cannot independently enter lightweight mode. Authorized outer fallback remains within the total budget. |
 | P0 | Evidence-level requirements and low-confidence required dimensions could be averaged away. | Required evidence contributes to missing/coverage checks; failed required checkers and insufficient required confidence require review. Original reproductions returned aligned; corrected outcomes are uncertain. |
 | P0 | Last-write-wins deduplication erased contradictory evidence; aliases discarded later supplied scores. | Identical deliveries deduplicate; contradictory revisions and score aliases remain visible and require conflict review in both orders. |
 | P0 | `confidence=0` became 0.75 through an `or` default; malformed required evidence was ignored. | Zero stays zero, invalid signal confidence has zero weight, malformed mapped evidence creates review evidence, and unavailable mandatory constraint interfaces cannot approve. |
 | P0 | Shared state could set a readiness marker on an untrained value model. | Imported state cannot establish model readiness or approval. |
 | P0 | Artifact hashing and deserialization reopened paths separately. | Manifest and tensor payloads are read once, bounded, hashed, and the same verified bytes are loaded with `weights_only=True`. Non-finite tensor weights are rejected. Active inference retains digest pinning and approval requirements. |
-| P1 | Eager package imports and eager specialist construction defeated optional dependencies, initialized unused models and fragmented memory. | Lazy public exports and synchronized subsystem construction retain component/alias access and injection. Pure assessment imports succeed with scientific/neural imports explicitly blocked. Optional causal OLS import now uses its narrow module rather than importing unrelated statistics APIs. |
+| P1 | Eager package imports and eager specialist construction defeated optional dependencies, initialized unused models and fragmented memory. | Lazy public exports and synchronized subsystem construction retain component/alias access, writable replacement and injection. Replacing the value model invalidates old readiness state. Pure assessment imports succeed with scientific/neural imports explicitly blocked. Optional causal OLS import now uses its narrow module rather than importing unrelated statistics APIs. |
 | P1 | Degraded history earned full-success retry bonuses; last strategy exceptions could escape failure accounting; admission could reserve a half-open probe before waiting. | Full recovery and degradation are separated; exception failures are recorded before stopping; preflight checks do not reserve probes, and live admission occurs after backoff. |
 | P1 | Operational counters and exported trajectory dictionaries were unsafe to share concurrently; checkpoint reads were described as restoration. | Counters are locked, trajectory operations use snapshots/locks, exports copy score maps, and telemetry distinguishes checkpoint loading from restoration. Domain errors now extend the existing common BaseError boundary while retaining domain schemas. |
 | P1 | Oversight email had hardcoded example endpoints, unbounded connection waits and conditional TLS. | Explicit endpoints are required before any connection, STARTTLS is mandatory and connection timeouts are bounded. No email was sent during this audit. |
@@ -151,8 +151,8 @@ come from the resource run, not the latency-observation loop.
 |---|---|---:|---:|---:|---:|---:|
 | assessment | baseline | 20.80 | 35.40 | 44199.92 | 24.16 | 96.80 |
 | assessment | modified | 24.90 | 35.50 | 36189.98 | 24.29 | 99.78 |
-| handler | baseline | 26.60 | 33.80 | 33287.12 | 61.09 | 96.55 |
-| handler | modified | 54.30 | 83.00 | 16342.89 | 60.89 | 93.52 |
+| handler | baseline | 28.65 | 37.00 | 32992.91 | 61.10 | 96.85 |
+| handler | modified | 54.70 | 78.50 | 15562.96 | 61.15 | 99.76 |
 | model | baseline | 1039.85 | 1559.30 | 899.50 | 327.73 | 94.67 |
 | model | modified | 724.75 | 1067.40 | 1378.85 | 327.16 | 91.18 |
 
@@ -174,7 +174,7 @@ production throughput claim follows from these microbenchmarks.
 From the repository root:
 
 ```powershell
-python -m pytest -q tests/agents/test_handler_alignment_audit.py tests/agents/test_alignment_training_audit.py tests/agents/test_alignment_learned_models_v24.py --basetemp=tmp/audit-regressions-10 --disable-warnings --tb=short
+python -m pytest -q tests/agents/test_handler_alignment_audit.py tests/agents/test_alignment_training_audit.py tests/agents/test_alignment_learned_models_v24.py --basetemp=tmp/audit-regressions-compatible --disable-warnings --tb=short
 python -m compileall -q src/agents/handler src/agents/alignment src/agents/handler_agent.py src/agents/alignment_agent.py src/agents/base/issue_handler.py src/agents/base/success_taxonomy.py src/tuning
 python benchmarks/handler_alignment/benchmark.py --baseline-dir ORIGINAL_SOURCE_ROOT --out benchmarks/handler_alignment/results.json --samples 400 --repeats 3
 ```
@@ -183,7 +183,7 @@ The baseline directory must contain the untouched source files at their original
 repository-relative paths from the audited commit. It is not a second runtime
 implementation and is used only to execute the controlled comparisons.
 
-Local focused suite: **52 passed, 1 blocked failure**, four warnings. The failure
+Local focused suite: **55 passed, 1 blocked failure**, four warnings. The failure
 is the existing checkpoint-loading test: Windows sandbox `Path.resolve(strict=True)`
 raises WinError 5 on a newly created readable model directory. A separate minimal
 directory probe reproduces it. The strict check was retained; the test was not
@@ -201,7 +201,7 @@ that the baseline Foundation workflow references absent root files
 A focused Linux audit job was added to the existing CI workflow to exercise
 these exact tests without depending on that broken provisioning path.
 
-Independent focused Linux CI: pending execution on the audit pull request. The existing full release gates are not represented as passing.
+Independent focused Linux CI was attempted on [draft PR #120](https://github.com/The-Outsider-97/SLAI/pull/120), commit `fe0a232f7c130518bfc0a6f515793449adb08b06`. [Run 47227278339](https://github.com/The-Outsider-97/SLAI/actions/runs/47227278339) reported both Foundation CI and Handler and Alignment audit as failed with `runner_id=0`, empty runner names and empty step lists. No test execution is established. The annotation diagnostics tool failed and the public job page was unavailable, so the underlying account/platform reason remains unknown. No green independent CI result is claimed. Final guards prevent reentrant budget resets and preserve the delegating caller identity. Writable component aliases were restored with synchronized subsystem replacement and readiness invalidation. Their added regressions are included in the final local suite. The existing full release gates remain unresolved.
 
 ## Readiness and remaining gates
 
@@ -252,3 +252,21 @@ green full CI status or newly approved model is claimed.
 - `benchmarks/handler_alignment/requirements-audit.txt`
 - `benchmarks/handler_alignment/results.json`
 - `docs/audits/handler_alignment.md`
+
+## Key implementation references
+
+| File | Entry point | Line |
+|---|---|---:|
+| `src/agents/handler_agent.py` | `recovery` | 310 |
+| `src/agents/handler_agent.py` | `_execute_strategy` | 776 |
+| `src/agents/base/issue_handler.py` | `recovery_scope` | 318 |
+| `src/agents/base/issue_handler.py` | `_invoke_task` | 343 |
+| `src/agents/base/issue_handler.py` | `_success_outcome` | 360 |
+| `src/agents/alignment/assessment.py` | `_deduplicate` | 436 |
+| `src/agents/alignment/assessment.py` | `assess` | 506 |
+| `src/agents/alignment/learned_models.py` | `load` | 152 |
+| `src/agents/alignment/learned_models.py` | `score` | 211 |
+| `src/agents/alignment/train_models.py` | `read_reviewed_pairs` | 35 |
+| `src/agents/alignment/train_models.py` | `train` | 270 |
+| `src/tuning/tuning_artifacts.py` | `staged_artifact_directory` | 34 |
+| `src/tuning/utils/tuning_helpers.py` | `reproducible_torch_cpu` | 34 |

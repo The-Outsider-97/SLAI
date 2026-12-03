@@ -191,6 +191,20 @@ class AlignmentSubsystem:
 
     _component = get_component
 
+    def set_component(self, name: str, component: Any) -> None:
+        """Preserve facade injection while keeping one synchronized memory owner."""
+        if name not in {"bias_detector", "fairness_evaluator", "ethical_constraints",
+                        "value_embedding_model", "counterfactual_auditor"}:
+            raise KeyError(f"unknown alignment component: {name}")
+        with self._component_lock:
+            if name == "value_embedding_model":
+                self._explicit_value_model_ready = False
+                self._value_model_provenance = None
+            if component is None:
+                self._components.pop(name, None)
+            else:
+                self._components[name] = self._bind_component_memory(name, component)
+
     @property
     def predict_func(self) -> Optional[Callable[[Any], Any]]:
         return self._predict_func

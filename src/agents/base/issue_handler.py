@@ -322,6 +322,8 @@ class IssueHandler:
         Handler owns the outer backoff and retry budget. Context-local state
         prevents nested IssueHandler retries from multiplying that budget.
         """
+        if _active_recovery.get() is not None:
+            raise IssueHandlerRuntimeError("Nested recovery scopes cannot reset an active retry budget.")
         name = self._safe_agent_name(agent)
         check_delegable(agent, target_name=name, action="perform_task", caller="HandlerAgent")
         scope = {"agent": agent, "remaining": max_invocations, "deadline": deadline,
@@ -349,7 +351,8 @@ class IssueHandler:
                 raise IssueHandlerRuntimeError("Recovery input change requires explicit authorization.")
             scope["remaining"] -= 1
         name = self._safe_agent_name(agent)
-        perform_task = check_delegable(agent, target_name=name, action="perform_task", caller="IssueHandler")
+        perform_task = check_delegable(agent, target_name=name, action="perform_task",
+                                       caller="HandlerAgent" if scope is not None else name)
         with governed_execution(name, task_data) as decision:
             result = perform_task(task_data)
             return gate_after(name, task_data, result, decision) if is_verified_recovery(result) else result

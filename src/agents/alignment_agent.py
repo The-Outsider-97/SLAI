@@ -252,11 +252,16 @@ class AlignmentAgent(BaseAgent):
     # ------------------------------------------------------------------
     # Preserve the public component/alias API while the subsystem owns lazy,
     # synchronized construction and one authoritative AlignmentMemory.
-    bias_detector = property(lambda self: self.subsystem.get_component("bias_detector"))
-    fairness_evaluator = property(lambda self: self.subsystem.get_component("fairness_evaluator"))
-    ethical_constraints = property(lambda self: self.subsystem.get_component("ethical_constraints"))
-    value_embedding_model = property(lambda self: self.subsystem.get_component("value_embedding_model"))
-    counterfactual_auditor = property(lambda self: self.subsystem.get_component("counterfactual_auditor"))
+    bias_detector = property(lambda self: self.subsystem.get_component("bias_detector"),
+                             lambda self, value: self.subsystem.set_component("bias_detector", value))
+    fairness_evaluator = property(lambda self: self.subsystem.get_component("fairness_evaluator"),
+                                  lambda self, value: self.subsystem.set_component("fairness_evaluator", value))
+    ethical_constraints = property(lambda self: self.subsystem.get_component("ethical_constraints"),
+                                    lambda self, value: self.subsystem.set_component("ethical_constraints", value))
+    value_embedding_model = property(lambda self: self.subsystem.get_component("value_embedding_model"),
+                                      lambda self, value: self.subsystem.set_component("value_embedding_model", value))
+    counterfactual_auditor = property(lambda self: self.subsystem.get_component("counterfactual_auditor"),
+                                      lambda self, value: self.subsystem.set_component("counterfactual_auditor", value))
     fairness = fairness_evaluator
     ethics = ethical_constraints
     auditor = counterfactual_auditor

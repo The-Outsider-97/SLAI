@@ -8,6 +8,7 @@ variant/workload/repetition runs in a fresh process. No network request is made.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import math
@@ -173,10 +174,15 @@ def main():
                 results.append(row)
     signature = [row["evidence"]["prediction_signature"] for row in results if row["workload"] == "model"]
     assert all(value == signature[0] for value in signature), "Model outputs changed"
+    for row in results:
+        if row["workload"] == "model":
+            values = row["evidence"].pop("prediction_signature")
+            row["evidence"]["prediction_sha256"] = hashlib.sha256(
+                json.dumps(values, sort_keys=True).encode("utf-8")).hexdigest()
     report = {"methodology": "Fresh process per variant/workload; 50 warmups; alternating order; synthetic microbenchmarks.",
               "environment": {"python": platform.python_version(), "platform": platform.platform(),
                               "processor": platform.processor(), "logical_cpus": os.cpu_count()},
-              "model_predictions_equal": True, "runs": results}
+              "model_predictions_equal": True, "model_prediction_signature": signature[0], "runs": results}
     if args.out is None:
         raise ValueError("An --out result path is required")
     args.out.parent.mkdir(parents=True, exist_ok=True)
