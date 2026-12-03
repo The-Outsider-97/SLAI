@@ -232,6 +232,12 @@ class STEMAgent(BaseAgent):
             "kinetic_energy",
             "beam_response",
         ),
+        # Advisory approximations of registered references.  Disabled by default
+        # in stem_config.yaml, in which case only the reference is evaluated.
+        "domain_models": (
+            "estimate",
+            "status",
+        ),
     }
 
     _CONFIG_ATTRS: Mapping[str, str] = {
@@ -319,6 +325,9 @@ class STEMAgent(BaseAgent):
         self.parametric = ParametricMath(units=self.units, numerical_methods=self.numerical_methods)
         self.engineering_analysis = EngineeringAnalysis(units=self.units, engineering=self.engineering, physics=self.physics)
 
+        # Constructed on first use so agents that never request an approximation
+        # read no model configuration and load no artifact.
+        self._domain_advisor: Optional[Any] = None
         self._dispatch = self._build_dispatch_registry()
         self._requests_total = 0
         self._requests_success = 0
@@ -414,7 +423,10 @@ class STEMAgent(BaseAgent):
             "monte_carlo_propagation": monte_carlo_propagation,
             "numerical_error_budget": numerical_error_budget,
         }
-        registry: Dict[str, Dict[str, Callable[..., Any]]] = {"uncertainty": dict(uncertainty_ops)}
+        registry: Dict[str, Dict[str, Callable[..., Any]]] = {
+            "uncertainty": dict(uncertainty_ops),
+            "domain_models": {"estimate": self._domain_model_estimate, "status": self._domain_model_status},
+        }
         for domain, component in components.items():
             operations: Dict[str, Callable[..., Any]] = {}
             for name in self._DOMAIN_OPERATIONS[domain]:
@@ -428,6 +440,36 @@ class STEMAgent(BaseAgent):
                 operations[name] = candidate
             registry[domain] = operations
         return registry
+
+    # ------------------------------------------------------------------
+    # Advisory domain approximations
+    # ------------------------------------------------------------------
+    def _get_domain_advisor(self) -> Any:
+        with self._stem_lock:
+            if self._domain_advisor is None:
+                from .stem.modules.domain_runtime import DomainModelAdvisor
+
+                self._domain_advisor = DomainModelAdvisor.from_stem_config()
+            return self._domain_advisor
+
+    def _domain_model_estimate(
+        self,
+        target_id: str,
+        features: Mapping[str, Any],
+        use: str = "exploratory",
+        *,
+        tolerance: Optional[Mapping[str, Any]] = None,
+        relative_tolerance: Optional[float] = None,
+        threshold: Optional[Mapping[str, Any]] = None,
+        require_reference: bool = False,
+    ) -> Dict[str, Any]:
+        return self._get_domain_advisor().estimate(
+            target_id, features, use, tolerance=tolerance, relative_tolerance=relative_tolerance,
+            threshold=threshold, require_reference=require_reference,
+        ).to_dict()
+
+    def _domain_model_status(self) -> Dict[str, Any]:
+        return self._get_domain_advisor().status()
 
     def available_operations(self, domain: Optional[str] = None) -> Mapping[str, Tuple[str, ...]] | Tuple[str, ...]:
         if domain is None:
@@ -525,6 +567,8 @@ class STEMAgent(BaseAgent):
         return value
 
     def _component_for_domain(self, domain: str) -> Any:
+        if domain == "domain_models":
+            return self._get_domain_advisor()
         return {
             "algebra": self.algebra,
             "calculus": self.calculus,
@@ -577,7 +621,9 @@ class STEMAgent(BaseAgent):
         seed: Optional[int],
     ) -> Tuple[Dict[str, Any], bool]:
         execution_kwargs = dict(kwargs)
-        deterministic_cache = True
+        # Approval, revocation and drift state can change between identical
+        # requests, so these results are never memoized by the agent.
+        deterministic_cache = domain != "domain_models"
         if domain == "statistics" and operation in self._STOCHASTIC_STATISTICS:
             if "rng" in execution_kwargs:
                 if seed is not None:
