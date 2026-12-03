@@ -1,0 +1,127 @@
+# Offline training of DomainSurrogate / DomainUncertaintyModel pairs.
+#
+# STATUS: EXPERIMENTAL.  Both targets below wrap closed-form STEM analyses.
+# They exist to exercise the pipeline end to end; they are not expensive, they
+# are registered as `analytical_fixture` and `promote` refuses them.
+#
+# Tolerances and release gates are intentionally null.  They are engineering
+# decisions that must be declared by the owner of a real target BEFORE its test
+# split is evaluated.  With null values a candidate is reported "inconclusive"
+# and the runtime accepts no estimate unless a request supplies a tolerance.
+domain_models_training:
+  schema_version: slai.domain.training/1
+  status: experimental
+
+  budgets:
+    max_samples: 200000
+    max_input_bytes: 200000000
+    timeout_seconds: 3600
+    max_workers: 8
+    max_versions_per_target: 20
+
+  split:
+    strategy: group              # or chronological (coverage becomes empirical_only)
+    fractions: {train: 0.60, validation: 0.15, calibration: 0.15, test: 0.10}
+    seed: 20261203
+    near_duplicate_resolution: 1.0e-4
+
+  sampling:
+    interior: 6000               # seeded Latin hypercube, constraint-rejected
+    boundary: 200                # corners and faces; used for training only
+    stress: 200                  # outside the supported domain; never fitted
+    stress_margin: 0.2
+    repeat_checks: 20            # minimum labels recomputed for determinism
+
+  ingestion:
+    max_rejected_fraction: 0.0
+    reference_check_fraction: 0.02
+    reference_check_rtol: 1.0e-9
+
+  surrogate:
+    tree_grid:
+      - {trees: 600, depth: 3, learning_rate: 0.10, min_leaf: 5}
+      - {trees: 600, depth: 5, learning_rate: 0.08, min_leaf: 5}
+      - {trees: 800, depth: 6, learning_rate: 0.05, min_leaf: 10}
+    linear_l2: [1.0e-8, 1.0e-2, 1.0]
+    parsimony: 0.02              # prefer the simplest model within 2% of the best
+    tail_weight: 0.25            # validation score = MAE + weight * p95 error
+    max_bins: 128
+
+  uncertainty:
+    alpha: 0.1
+    folds: 5                     # group-aware out-of-fold residuals
+    tree_grid:
+      - {trees: 300, depth: 2, learning_rate: 0.05, min_leaf: 50}
+      - {trees: 300, depth: 4, learning_rate: 0.05, min_leaf: 30}
+    min_method_improvement: 0.02 # learned intervals must beat the baseline by 2%
+
+  support:
+    max_points: 1500
+    quantile: 0.995
+    inflation: 1.5
+
+  benchmark:
+    repeats: 3
+    max_cases: 200
+    shadow_every: 20
+
+  targets:
+    stem.heat_conduction_1d:
+      description: Integration fixture over EngineeringAnalysis.heat_conduction_1d
+      adapter_id: engineering_analysis.heat_conduction_1d
+      features:
+        - {name: conductivity, unit: "W/(m*K)", lower: 0.5, upper: 2.0}
+        - {name: area, unit: "m**2", lower: 5.0, upper: 20.0}
+        - {name: delta_temperature, unit: K, lower: 5.0, upper: 30.0}
+        - {name: length, unit: m, lower: 0.1, upper: 0.4}
+      constraints: []
+      target: {name: heat_rate, unit: W, lower: 0.0}
+      preprocessing:
+        feature_transforms: [identity, identity, identity, identity]
+        target_transform: identity
+        missing_values: reject
+      fidelity: analytical_closed_form
+      tolerance: {absolute: null, relative: null, relative_floor: 1.0}
+      uses:
+        eligible: [exploratory]
+        mandatory_reference: [compliance, safety, structural_adequacy, legal_interpretation, financial_decision, exact_geometry]
+      loss: squared
+      gates: &undeclared_gates
+        min_train_count: null
+        min_calibration_count: null
+        min_test_count: null
+        max_mae: null
+        max_p99_absolute_error: null
+        max_tolerance_violation_rate: null
+        min_coverage_lower_confidence: null
+        max_median_interval_width: null
+        max_unsafe_acceptance_upper_confidence: null
+        min_acceptance_rate: null
+        min_baseline_mae_improvement: null
+        min_net_speedup: null
+        allow_baseline_interval: null
+
+    stem.beam_deflection_ss_udl:
+      description: Integration fixture over EngineeringAnalysis.beam_response (never a structural check)
+      adapter_id: engineering_analysis.beam_deflection_ss_udl
+      features:
+        - {name: span, unit: m, lower: 1.0, upper: 12.0}
+        - {name: load, unit: "N/m", lower: 100.0, upper: 50000.0}
+        - {name: second_moment, unit: "m**4", lower: 1.0e-6, upper: 1.0e-3}
+        - {name: youngs_modulus, unit: Pa, lower: 8.0e+9, upper: 2.1e+11}
+      constraints:
+        - name: small-deflection
+          exponents: {load: 1.0, span: 3.0, youngs_modulus: -1.0, second_moment: -1.0}
+          maximum: 1.5
+      target: {name: max_deflection, unit: m, lower: 0.0}
+      preprocessing:
+        feature_transforms: [log, log, log, log]
+        target_transform: log
+        missing_values: reject
+      fidelity: analytical_closed_form
+      tolerance: {absolute: null, relative: null, relative_floor: 1.0e-6}
+      uses:
+        eligible: [exploratory]
+        mandatory_reference: [compliance, safety, structural_adequacy, legal_interpretation, financial_decision, exact_geometry]
+      loss: squared
+      gates: *undeclared_gates

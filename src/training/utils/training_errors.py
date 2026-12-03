@@ -57,6 +57,52 @@ class LLMProviderResponseError(LLMProviderError):
     pass
 
 
+class DomainModelTrainingError(BaseError):
+    """Domain surrogate / uncertainty training pipeline failure."""
+
+    error_type = BaseErrorType.RUNTIME
+    default_code = "domain_model_training_error"
+    default_severity = "medium"
+    default_retryable = False
+    default_category = "training.domain_models"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str | None = None,
+        context: Mapping[str, Any] | None = None,
+        cause: BaseException | None = None,
+    ) -> None:
+        super().__init__(
+            message,
+            code=code or self.default_code,
+            context=dict(context or {}),
+            cause=cause,
+        )
+
+
+class DomainDatasetError(DomainModelTrainingError):
+    """Records, splits or dataset manifests failed validation."""
+
+    error_type = BaseErrorType.VALIDATION
+    default_code = "domain_dataset_error"
+
+
+class DomainPromotionError(DomainModelTrainingError):
+    """A candidate did not satisfy the explicit promotion requirements."""
+
+    error_type = BaseErrorType.VALIDATION
+    default_code = "domain_promotion_error"
+
+
+class DomainBudgetError(DomainModelTrainingError):
+    """A declared time or resource budget was exhausted."""
+
+    error_type = BaseErrorType.RESOURCE
+    default_code = "domain_budget_error"
+
+
 __all__ = [
     "LLMProviderError",
     "LLMProviderUnavailable",
@@ -65,4 +111,8 @@ __all__ = [
     "LLMProviderQuotaError",
     "LLMProviderRequestError",
     "LLMProviderResponseError",
+    "DomainModelTrainingError",
+    "DomainDatasetError",
+    "DomainPromotionError",
+    "DomainBudgetError",
 ]

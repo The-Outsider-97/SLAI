@@ -198,3 +198,10 @@ and no-repeat n-grams, and the NLG engine rejects looping, echoing or repeated c
 
 Tests: `py -m unittest tests.test_lantra_dialogue_teacher tests.test_lantra_supervised_teacher tests.test_lantra_objectives tests.test_lantra_corpus_streaming -v`
 (no torch needed) and `py -m unittest tests.test_lantra_training_smoke -v` (torch; tiny model, seconds on CPU).
+
+## Domain surrogate and uncertainty models
+
+Offline training for the STEM DomainSurrogate / DomainUncertaintyModel pairs is
+separate from the LANTRA pipeline above: run `train_domain_models.py` and see
+[`domain_models/README.md`](domain_models/README.md). It is experimental and
+releases nothing automatically.
