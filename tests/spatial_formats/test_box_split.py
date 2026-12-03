@@ -46,6 +46,36 @@ def box_volume(box):
     return box["size"][0] * box["size"][1] * box["size"][2]
 
 
+class RefusedBoxSplit(unittest.TestCase):
+    CUBE = {"kind": "box", "center": [0.0, 0.0, 0.0], "size": [2.0, 2.0, 2.0]}
+
+    def test_a_cut_too_close_to_a_corner_says_how_close_and_what_to_do(self):
+        n = [1.0, 1.0, 1.0]
+        for depth in (2.5e-9, 1e-8, 2e-8):                                  # past the on-plane tolerance, but the corner left over cannot be stored
+            with self.subTest(depth=depth), self.assertRaises(GeometryValidationError) as caught:
+                split_box(self.CUBE, n, [1 - depth / 3 ** 0.5] * 3)
+            self.assertTrue(str(caught.exception).startswith("degenerate or overflowing mesh triangle"))   # SPADRA classifies by this phrase
+            self.assertIn("from a corner", str(caught.exception))
+            self.assertAlmostEqual(caught.exception.context["depth"], depth, delta=depth * 1e-3)
+        for depth, outcome in ((1e-9, "empty"), (1e-7, "cut")):             # the two ways out the message offers
+            self.assertEqual(split_box(self.CUBE, n, [1 - depth / 3 ** 0.5] * 3)[1], outcome)
+
+    def test_a_plane_that_is_not_made_of_finite_numbers_is_refused_instead_of_keeping_or_dropping_the_box(self):
+        nan, inf = float("nan"), float("inf")
+        for normal, origin in (([nan, 0, 0], [0, 0, 0]), ([inf, 0, 0], [0, 0, 0]), ([1, 0, 0], [nan, 0, 0]), ([1, 0, 0], [inf, 0, 0]), ([1, 0], [0, 0, 0]),
+                               ([1, 0, 0], [0, 0])):
+            with self.subTest(normal=normal, origin=origin), self.assertRaises(GeometryValidationError):
+                split_box(self.CUBE, normal, origin)
+        for tolerance in (nan, -1.0, inf):
+            with self.subTest(tolerance=tolerance), self.assertRaises(GeometryValidationError):
+                split_box(self.CUBE, [1, 0, 0], [0, 0, 0], tolerance=tolerance)
+
+    def test_a_very_long_normal_does_not_overflow(self):
+        kept, outcome, _ = split_box(self.CUBE, [1e200, 1e200, 0.0], [0.0, 0.0, 0.0])
+        self.assertEqual(outcome, "cut")
+        self.assertAlmostEqual(signed_volume(kept), 4.0, delta=1e-9)
+
+
 class ObliqueBoxSplit(unittest.TestCase):
     def check(self, box, normal, origin, *, expect=None):
         kept, outcome, info = split_box(box, normal, origin)
