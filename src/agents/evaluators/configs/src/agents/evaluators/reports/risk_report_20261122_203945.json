@@ -1,0 +1,232 @@
+{
+  "timestamp": "2026-11-22T20:39:45.663806+00:00",
+  "system_summary": {
+    "timestamp": "2026-11-22T20:39:45.663832+00:00",
+    "hazard_count": 3,
+    "aggregate_mean_rate": 0.000111,
+    "max_hazard_mean_rate": 0.0001,
+    "max_incident_probability_24h": 0.0023971223026182376,
+    "average_uncertainty": 1.0,
+    "degrading_hazards": 0,
+    "high_risk_hazards": 3,
+    "system_risk_band": "critical",
+    "operational_hours": 0.0
+  },
+  "current_risks": [
+    {
+      "hazard_id": "system_failure",
+      "posterior": {
+        "alpha": 0.001,
+        "beta": 1000.0
+      },
+      "risk_metrics": {
+        "prior_rate": 1e-06,
+        "current_mean": 1e-06,
+        "variance": 1e-09,
+        "standard_deviation": 3.1622776601683795e-05,
+        "coefficient_of_variation": 31.622776601683796,
+        "expected_events_per_1000h": 0.001,
+        "incident_probability_1h": 9.999994999843054e-07,
+        "incident_probability_24h": 2.3999712002287232e-05,
+        "credible_intervals": {
+          "90%": [
+            0.0,
+            5.301946750976984e-05
+          ],
+          "95%": [
+            0.0,
+            6.298064213930024e-05
+          ],
+          "99%": [
+            0.0,
+            8.246027252593745e-05
+          ]
+        }
+      },
+      "trend_analysis": {
+        "historical_data_points": 0,
+        "slope": 0.0,
+        "stability": "stable"
+      },
+      "sotif": {
+        "uncertainty_score": 1.0,
+        "known_performance_limitation": false,
+        "safety_margin": 0.0,
+        "attention_required": true
+      },
+      "risk_band": "high",
+      "total_occurrences": 0,
+      "total_operational_time": 0.0,
+      "last_updated": "2026-11-22T20:39:45.661863+00:00"
+    },
+    {
+      "hazard_id": "sensor_failure",
+      "posterior": {
+        "alpha": 0.01,
+        "beta": 1000.0
+      },
+      "risk_metrics": {
+        "prior_rate": 1e-05,
+        "current_mean": 1e-05,
+        "variance": 1e-08,
+        "standard_deviation": 0.0001,
+        "coefficient_of_variation": 10.0,
+        "expected_events_per_1000h": 0.01,
+        "incident_probability_1h": 9.999950000172397e-06,
+        "incident_probability_24h": 0.00023997120230390134,
+        "credible_intervals": {
+          "90%": [
+            0.0,
+            0.0001745
+          ],
+          "95%": [
+            0.0,
+            0.000206
+          ],
+          "99%": [
+            0.0,
+            0.00026760000000000005
+          ]
+        }
+      },
+      "trend_analysis": {
+        "historical_data_points": 0,
+        "slope": 0.0,
+        "stability": "stable"
+      },
+      "sotif": {
+        "uncertainty_score": 1.0,
+        "known_performance_limitation": false,
+        "safety_margin": 0.0,
+        "attention_required": true
+      },
+      "risk_band": "high",
+      "total_occurrences": 0,
+      "total_operational_time": 0.0,
+      "last_updated": "2026-11-22T20:39:45.661874+00:00"
+    },
+    {
+      "hazard_id": "unexpected_behavior",
+      "posterior": {
+        "alpha": 0.1,
+        "beta": 1000.0
+      },
+      "risk_metrics": {
+        "prior_rate": 0.0001,
+        "current_mean": 0.0001,
+        "variance": 1.0000000000000001e-07,
+        "standard_deviation": 0.00031622776601683794,
+        "coefficient_of_variation": 3.162277660168379,
+        "expected_events_per_1000h": 0.1,
+        "incident_probability_1h": 9.999500016666385e-05,
+        "incident_probability_24h": 0.0023971223026182376,
+        "credible_intervals": {
+          "90%": [
+            0.0,
+            0.0006201946750976985
+          ],
+          "95%": [
+            0.0,
+            0.0007198064213930024
+          ],
+          "99%": [
+            0.0,
+            0.0009146027252593746
+          ]
+        }
+      },
+      "trend_analysis": {
+        "historical_data_points": 0,
+        "slope": 0.0,
+        "stability": "stable"
+      },
+      "sotif": {
+        "uncertainty_score": 1.0,
+        "known_performance_limitation": false,
+        "safety_margin": 0.0,
+        "attention_required": true
+      },
+      "risk_band": "high",
+      "total_occurrences": 0,
+      "total_operational_time": 0.0,
+      "last_updated": "2026-11-22T20:39:45.661876+00:00"
+    }
+  ],
+  "recent_safety_cases": [],
+  "scheduler": [
+    {
+      "name": "adaptive_risk_daily_report",
+      "interval_seconds": 86400.0,
+      "next_run": "2026-11-22T20:39:45.663202+00:00",
+      "run_count": 0,
+      "last_run": null
+    }
+  ],
+  "memory_usage": {
+    "total_entries": 0,
+    "capacity": {
+      "max_size": 5000,
+      "utilization_ratio": 0.0,
+      "eviction_policy": "LRU"
+    },
+    "tag_distribution": {},
+    "category_distribution": {},
+    "priority_distribution": {},
+    "memory_usage_bytes": 0,
+    "expired_entries": 0,
+    "counters": {
+      "access_counter": 0,
+      "operation_counter": 0
+    },
+    "checkpoint_info": {
+      "last_checkpoint": null,
+      "checkpoint_dir": "G:\\GAIA\\AI\\SLAI\\src\\agents\\evaluators\\checkpoints",
+      "available_checkpoints": []
+    },
+    "stats": {
+      "hits": 0,
+      "misses": 0,
+      "writes": 0,
+      "updates": 0,
+      "deletes": 0,
+      "evictions": 0,
+      "queries": 0,
+      "searches": 0,
+      "checkpoints_created": 0,
+      "checkpoints_loaded": 0
+    }
+  },
+  "stpa": {
+    "unsafe_control_actions": [],
+    "control_constraints": [
+      "Controllers shall escalate mitigation when posterior risk exceeds configured tolerance.",
+      "Controllers shall preserve traceability for each adaptive update.",
+      "Controllers shall prevent stale hazard priors from masking new operational evidence."
+    ],
+    "status": "nominal"
+  },
+  "sotif": {
+    "known_performance_limitations": [],
+    "emerging_uncertainties": [
+      {
+        "hazard": "system_failure",
+        "issue": "Model uncertainty or trend suggests an emerging SOTIF concern.",
+        "uncertainty_score": 1.0,
+        "trend": "stable"
+      },
+      {
+        "hazard": "sensor_failure",
+        "issue": "Model uncertainty or trend suggests an emerging SOTIF concern.",
+        "uncertainty_score": 1.0,
+        "trend": "stable"
+      },
+      {
+        "hazard": "unexpected_behavior",
+        "issue": "Model uncertainty or trend suggests an emerging SOTIF concern.",
+        "uncertainty_score": 1.0,
+        "trend": "stable"
+      }
+    ],
+    "status": "attention_required"
+  }
+}

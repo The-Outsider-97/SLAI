@@ -1,0 +1,126 @@
+# Experimentation subsystem configuration.
+#
+# Owned exclusively by src/agents/experimentation. It is read only through
+# src/agents/experimentation/utils/config_loader.py by the subsystem engine; ExperimentationAgent never opens it.
+# Agent enablement, dispatch, publication and runtime caps live in the `experimentation_agent` section of
+# src/agents/base/configs/agents_config.yaml. Runtime caps can only NARROW the limits below.
+#
+# Every key is required and validated (type, finite value, range, cross-field compatibility) when the engine is
+# built; unknown keys are rejected. Each experiment pins the validated settings revision (fingerprint) it was
+# preregistered under, so a reload cannot silently change the semantics of a running study.
+#
+# IMPORTANT: values under `defaults` are conveniences for exploratory work and for sample-size *what-if* requests.
+# They are NOT scientific justification. A confirmatory protocol must declare alpha, power, confidence level,
+# method, multiplicity family and effect threshold itself; the engine rejects a confirmatory protocol that relies
+# on a default and records `defaulted_fields` for exploratory ones.
+# No credentials, personal data or secrets belong in this file.
+
+schema_version: 1
+
+protocol:
+  max_text_chars: 2000                 # any free-text field (question, rationale, description)
+  max_arms: 8                          # arms (or factorial cells) per two-arm/blocked/cluster/paired comparison family
+  max_endpoints: 16                    # primary + secondary endpoints per protocol
+  max_units: 100000                    # experimental units per run (also bounded by the agent's runtime cap)
+  max_revisions: 32                    # preserved protocol revisions per experiment (amendments create new revisions)
+  max_message_bytes: 16777216          # canonical JSON size of one inbound request, incl. observation batches (16 MiB)
+  max_artifacts: 64                    # artifact references per run manifest
+
+designs:
+  supported: [two_arm, paired, blocked, cluster, factorial]
+  max_factors: 5                       # factorial: 2-level factors (2^k full or 2^(k-p) regular fractions)
+  max_factorial_cells: 64              # 2^k cells at most
+  max_strata: 64                       # stratum/block levels used by stratified/blocked allocation
+  max_block_size: 64                   # permuted-block size
+  assignment_algorithms: [hash_simple, permuted_block, stratified_permuted_block]
+  min_replicates_per_cell: 2           # factorial analysis needs a pure-error estimate
+
+methods:
+  supported: [welch_t, paired_t, blocked_paired_t, cluster_mean_t, two_proportion_newcombe, mcnemar_exact, factorial_ols]
+  min_units_per_arm: 2                 # hard floor for any variance-based estimate
+  min_pairs: 2
+  min_clusters_per_arm: 2
+  paired_binary_min_pairs: 30          # paired binary difference uses a normal approximation (see README)
+  max_confidence_level: 0.999
+  min_confidence_level: 0.5
+
+defaults:
+  alpha: 0.05                          # exploratory / what-if only (see header)
+  power: 0.8
+  confidence_level: 0.95
+  multiplicity: holm                   # FWER control, no dependence assumption
+  alpha_min: 0.000001
+  alpha_max: 0.2
+  power_min: 0.5
+  power_max: 0.999
+  multiplicity_methods: [holm, bonferroni, benjamini_hochberg]   # BH only with a declared FDR intent and dependence assumption
+
+power:
+  max_n_per_arm: 10000000              # search ceiling for sample-size solving
+  min_effect_ratio: 1.0e-9               # smallest accepted effect relative to the declared SD (rejects degenerate inputs)
+  sensitivity_max_points: 25           # grid points of a sensitivity (assumed-SD) table
+  icc_max: 0.999
+
+sequential:
+  supported: [sprt_bernoulli, sprt_normal_known_variance, confidence_sequence_bounded]
+  alpha_min: 0.0001
+  alpha_max: 0.2
+  beta_min: 0.0001
+  beta_max: 0.5
+  max_samples_cap: 1000000             # prespecified maximum sample (truncation) per sequential experiment
+  min_samples_before_decision: 1
+  max_rho_ratio: 1000.0                # mixture-boundary tuning sample size relative to max_samples (validity holds for any rho > 0)
+
+information_gain:
+  max_candidates: 16                   # exhaustive subset search is 2^n; bounded here
+  max_prior_scenarios: 8               # alternative priors used for sensitivity of the ranking
+  max_sample_size: 10000000
+  max_selected: 16
+  epsilon: 1.0e-12
+
+validity:
+  srm_alpha: 0.001                     # sample-ratio-mismatch diagnostic threshold (a flag, not an inferential test)
+  smd_imbalance_threshold: 0.1         # standardized mean difference above which a covariate is flagged
+  missing_warning_fraction: 0.05
+  missing_major_fraction: 0.2
+  differential_attrition_threshold: 0.1
+  drift_alpha: 0.01                    # instrumentation-drift trend diagnostic on control-arm outcomes
+  drift_min_points: 20
+  duplicate_unit_policies: [reject, aggregate_mean]
+  non_compliance_warning_fraction: 0.05
+
+evidence:
+  max_report_bytes: 4194304
+  require_provenance: false            # true makes run completion fail closed when no provenance port is bound
+  numeric_tolerance: 1.0e-9              # reproduction: maximum absolute difference of re-derived statistics
+
+runs:
+  max_runs: 50                         # runs per experiment (reproductions and replications included)
+  max_concurrency: 4                   # worker threads for one dispatch
+  max_active_runs: 1                   # simultaneously running runs per experiment
+  unit_timeout_seconds: 30.0
+  run_timeout_seconds: 3600.0
+  max_retries: 0                       # retries only for runners that declare themselves idempotent
+  max_cost: 1000000.0                  # ceiling for a declared cost budget (currency units of the adapter)
+  max_compute_seconds: 86400.0
+
+sessions:
+  max_active: 256
+  max_tenant_active: 128
+  max_lifetime_seconds: 2592000        # 30 days
+  idempotency_window: 512              # remembered idempotency keys per experiment
+  history_limit: 256                   # retained lifecycle events per experiment
+
+memory:
+  owner: experimentation_agent
+  classification: confidential
+  session_tag: experimentation.session
+  session_purpose: experimentation_session_recovery
+  observation_tag: experimentation.observations
+  observation_purpose: experimentation_observation_store
+  evidence_tag: experimentation.evidence
+  evidence_purpose: experimentation_evidence
+  session_ttl_seconds: 2592000
+  observation_ttl_seconds: 2592000
+  evidence_ttl_seconds: 31536000
+  max_evidence_records: 1000

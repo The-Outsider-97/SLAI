@@ -1,0 +1,28 @@
+{
+  "name": "shadow-sovereignty-client",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Shadow Sovereignty web client (strict TypeScript on the shared SLAI UI kit, no bundler, no framework)",
+  "type": "module",
+  "scripts": {
+    "start": "python -m applications.shadow_sovereignty",
+    "start:dev": "python -m applications.shadow_sovereignty --dev",
+    "check": "python -m applications.shadow_sovereignty --check",
+    "build": "node ../tools/build/build-static.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "tsx --test tests_ts/*.test.ts",
+    "test:py": "python -m unittest discover -s tests -t ../.. -v",
+    "test:all": "npm run typecheck && npm test && npm run test:py",
+    "engine": "python ../tools/build/freeze_launcher.py --app .",
+    "tauri": "tauri",
+    "app:dev": "npm run build && npm run splash && tauri dev",
+    "app:build:windows": "npm run build && npm run splash && python ../tools/build/freeze_launcher.py --app . && tauri build",
+    "splash": "node ../tools/build/publish-startup.mjs src-tauri/splash"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0",
+    "@tauri-apps/cli": "^2.0.0"
+  }
+}

@@ -151,3 +151,9 @@ def classify_sqlite(exc: sqlite3.Error, operation: str = "database") -> StorageE
         reason = "unexpected"
     return StorageError(f"{operation} failed: {STORAGE_REASONS[reason][1]}", reason=reason,
                         details={"operation": operation, "type": type(exc).__name__})
+
+
+class StartupError(AppError):
+    """The application cannot start (or cannot rebuild its client) in this installation. ``hint`` says what to do about it."""
+
+    status, code = 500, "startup_error"

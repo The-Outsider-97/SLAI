@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from ...base.utils.base_errors import BaseError
+
 __version__ = "2.2.0"
 
 import hashlib
@@ -385,7 +387,7 @@ THandlerError = TypeVar("THandlerError", bound="HandlerError")
 
 
 @dataclass
-class HandlerError(Exception):
+class HandlerError(BaseError):
     """
     Production-grade Handler exception.
 
@@ -443,6 +445,10 @@ class HandlerError(Exception):
 
     def __str__(self) -> str:
         return self.policy.sanitize_message(self.message)
+
+    def summary(self) -> str:
+        """Support the common error logger while preserving Handler's schema."""
+        return f"{self.code}::{self.error_type}::{self.policy.sanitize_message(self.message)}"
 
     @property
     def severity_value(self) -> str:

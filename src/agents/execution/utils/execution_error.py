@@ -415,6 +415,8 @@ class CommandRejected(ExecutionError):
     ) -> None:
         reason_code = str(reason_code or "unknown")
         stage = str(stage or "gateway")
+        self.reason_code = reason_code
+        self.stage = stage
 
         context: Dict[str, Any] = {
             "reason_code": reason_code,
@@ -445,8 +447,6 @@ class CommandRejected(ExecutionError):
                 or self._default_remediation(reason_code, retryable)
             ),
         )
-        self.reason_code = reason_code
-        self.stage = stage
         self.operation = operation
         self.resource = resource
         self.command_id = command_id

@@ -1,0 +1,40 @@
+# Template: paired benchmark of two systems on the SAME task set (offline replay).
+# Each task is the experimental unit and receives BOTH systems in randomized order, so the analysis is on within-task
+# differences. The tasks are the replicate: running one task many times is NOT more replicates (pseudoreplication).
+title: "Benchmark: candidate system vs baseline on a fixed task set"
+mode: exploratory              # switch to confirmatory only after declaring every analysis element and a sample-size basis
+hypothesis:
+  question: "Does the candidate answer more tasks correctly than the baseline?"
+  "null": "The paired difference in accuracy is zero."
+  alternative: "The paired difference in accuracy is positive."
+  type: superiority
+  population: "Tasks from the benchmark suite"
+  unit: task
+  intervention: treatment
+  comparator: control
+  endpoint: correct
+  direction: greater
+  smallest_effect: 0.0
+  smallest_effect_unit: fraction
+endpoints:
+  - {name: correct, type: binary, unit: fraction, direction: greater, role: primary}
+design: {type: paired, arms: [control, treatment]}
+assignment: {algorithm: permuted_block, seed: 11}
+analysis:
+  method: mcnemar_exact        # exact test on discordant pairs; paired_t needs at least paired_binary_min_pairs pairs
+  alpha: 0.05
+  confidence_level: 0.95
+  multiplicity: {method: holm}
+  duplicate_unit_policy: reject
+stopping: {kind: fixed_horizon}
+sample_size: {planned_units: 120, basis: resource_constraint}
+environment:
+  kind: offline_replay
+  risk_class: offline_sandbox
+  runner_id: benchmark_runner
+  code_version: "git:REPLACE_WITH_COMMIT"
+  data_version: "suite:REPLACE"
+  model_version: "candidate:REPLACE / baseline:REPLACE"
+  description: "Replay of logged tasks; results do not establish live-system effects"
+causal: {interference: none}
+notes: ["Leakage warning: tasks used for tuning or selection must not appear in this benchmark run."]

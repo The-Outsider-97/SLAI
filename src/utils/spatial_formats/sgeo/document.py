@@ -101,7 +101,6 @@ class SceneDocument(SpatialDocument):
         ``evaluated=True`` includes generated subfaces and reports a missing
         face after a topology edit, rather than silently remapping by mesh index.
         """
-        from .face_modifiers import _face_world_frame, _lineage, face_catalog
         from ..common.ids import require_id
         ident = require_id(object_id)
         with self._model._mutation_lock:
@@ -112,15 +111,54 @@ class SceneDocument(SpatialDocument):
                 for item in self.evaluate_modifiers():
                     if item["item_id"] == ident and item["status"] == "ok":
                         source = item["result"]
-            faces = deepcopy(face_catalog(source))
-            if faces:
-                lineage = _lineage(source)
-                for face in faces.values():
-                    center, u, v, normal, thickness = _face_world_frame(lineage, face)
-                    face["center"] = center
-                    face["normal"] = normal
-                    face["physical_thickness"] = thickness
-            return faces
+            return self._face_rows(source)
+
+    def face_references_many(self, object_ids, *, evaluated: bool = True) -> dict:
+        """``face_references`` for several objects with **one** evaluation of the modifier graph.
+
+        Calling :meth:`face_references` once per object evaluates every modifier of the scene each time, so n objects cost n scene evaluations. This does the same work once.
+        The result maps each requested id to what ``face_references`` returns for it, or to ``None`` where that call would raise (the id is malformed, the object is missing, or SGEO has no faces
+        for it). Ids are returned in the order given; duplicates are answered once.
+        """
+        from ..common.ids import require_id
+        out: dict = {}
+        idents = []
+        for object_id in object_ids:
+            try:
+                ident = require_id(object_id)
+            except Exception:                                                      # noqa: BLE001 - a malformed id has no faces; it must not spoil the others
+                out[object_id] = None
+                continue
+            if ident not in idents:
+                idents.append(ident)
+        with self._model._mutation_lock:
+            items = self._modifier_items()
+            results = {}
+            if evaluated and idents:
+                results = {item["item_id"]: item["result"] for item in self.evaluate_modifiers() if item["status"] == "ok"}
+            for ident in idents:
+                source = items.get(ident)
+                if source is None:
+                    out[ident] = None
+                    continue
+                try:
+                    out[ident] = self._face_rows(results.get(ident, source))
+                except Exception:                                                  # noqa: BLE001 - the same objects ``face_references`` would refuse
+                    out[ident] = None
+        return out
+
+    @staticmethod
+    def _face_rows(source) -> dict:
+        from .face_modifiers import _face_world_frame, _lineage, face_catalog
+        faces = deepcopy(face_catalog(source))
+        if faces:
+            lineage = _lineage(source)
+            for face in faces.values():
+                center, u, v, normal, thickness = _face_world_frame(lineage, face)
+                face["center"] = center
+                face["normal"] = normal
+                face["physical_thickness"] = thickness
+        return faces
 
     def pick_face(self, object_id: str, local_position, local_normal, *, tolerance=1e-7):
         """Resolve an actual viewport surface hit to a stable face UUID."""

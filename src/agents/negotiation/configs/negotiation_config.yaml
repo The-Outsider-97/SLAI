@@ -1,0 +1,114 @@
+# Negotiation subsystem configuration.
+#
+# Owned exclusively by src/agents/negotiation. It is read only through
+# src/agents/negotiation/utils/config_loader.py by the subsystem engine; NegotiationAgent never opens it.
+# Agent enablement, dispatch, publication and runtime caps live in the `negotiation_agent` section of
+# src/agents/base/configs/agents_config.yaml. Runtime caps can only NARROW the limits below.
+#
+# Every key is required and validated (type, finite value, range, cross-field compatibility) when the engine is
+# built; unknown keys are rejected. Each session pins the validated revision it was created under.
+
+schema_version: 1
+
+protocol:
+  max_parties: 8                       # participants per session (mediator not counted)
+  default_rounds: 32                   # offers per session when the creator does not choose
+  max_rounds: 256
+  default_lifetime_seconds: 3600
+  max_lifetime_seconds: 86400
+  max_offer_ttl_seconds: 900           # an offer may expire earlier than the session, never later
+  max_message_bytes: 16384             # canonical JSON size of one inbound event
+  max_events_per_party_per_minute: 120
+  idempotency_window: 512              # remembered idempotency keys per session (duplicate/replay rejection)
+  history_limit: 256                   # retained events per session (bounded history)
+  max_conditions: 8                    # opaque condition identifiers per offer
+
+sessions:
+  max_active: 64
+  max_tenant_active: 32
+
+domain:
+  max_issues: 16
+  max_values_per_issue: 128            # also the maximum grid size of a discretised numeric issue
+  max_constraints: 64
+
+preferences:
+  max_interactions: 32                 # bounded non-additive interaction terms per profile
+  max_elicitation_questions: 3         # incremental own-user elicitation: questions asked per request
+  unconfirmed_blocks_acceptance: true  # estimated own preferences can never support an accept recommendation
+
+strategy:
+  bidding:
+    default: boulware
+    beta_linear: 1.0                   # time-dependent concession target r + (u_max - r) * (1 - t ** (1 / beta))
+    beta_boulware: 0.2                 # beta < 1: holds firm, concedes near the deadline
+    beta_conceder: 5.0                 # beta > 1: concedes early
+    beta_time_dependent: 0.5           # caller-selectable intermediate profile
+    tradeoff: true                     # multi-issue trade-off: among near-equal-utility bids prefer the likelier acceptable one
+    tradeoff_band: 0.02                # utility half-width around the target inside which bids count as equally good for me
+    max_candidates: 2048               # bounded feasible search budget (indices scanned per decision)
+    refinement_steps: 32               # bounded local search steps around the best sampled bids
+  acceptance:
+    default: ac_next
+    respect_batna: true                # never recommend accepting below the party's outside alternative
+    time_threshold: 0.95               # ac_time / ac_combi: normalised time from which a floor-feasible offer is accepted
+    constant_threshold: 0.9            # ac_const: accept at or above this fraction of the best feasible utility
+
+opponent:
+  window: 16                           # retained counterpart offers (nonstationarity: old evidence ages out)
+  min_observations: 3                  # below this the model abstains and bidding uses no counterpart estimate
+  assumed_concession_rate: 0.5         # hypothesised drop of the counterpart's own utility over the whole session
+  likelihood_sigma: 0.15
+  probability_floor: 1.0e-12           # zero-likelihood guard before normalisation
+  drift_threshold: 0.4                 # total-variation distance between old and recent offers that flags drift
+  uniform_prior_mass: 0.5              # prior mass on "all issues equally weighted"; the rest is split over dominant-issue types
+  dominant_weight: 0.5                 # weight of the dominant issue in a dominant-issue hypothesis
+  value_smoothing: 1.0                 # additive smoothing of value frequencies
+  min_confidence: 0.2                  # below this posterior confidence the estimate is not used
+  max_hypotheses: 32                   # upper bound on caller-declared hypotheses
+
+bargaining:
+  zero_gain_tolerance: 1.0e-12
+  max_candidates: 4096
+  frontier_limit: 512                  # distinct utility vectors passed to the O(n^2) Pareto dominance check
+
+mediation:
+  max_candidates: 4096
+  max_package_iterations: 6            # coordinate-ascent sweeps over issue packages when the domain exceeds the budget
+  max_package_size: 3                  # interacting issues solved jointly in one package
+  require_consent: true                # each party must consent to disclosure before its profile is used
+
+coalition:
+  max_parties: 12
+  exact_limit: 12                      # exact dynamic programming is attempted up to this many parties
+  max_nodes: 2000000
+  default_rule: equal_surplus
+
+memory:
+  session_ttl_seconds: 86400
+  experience_ttl_seconds: 2592000
+  max_experience_records: 512
+  classification: restricted
+  owner: negotiation
+  session_purpose: negotiation_session_recovery
+  experience_purpose: negotiation_experience
+  session_tag: negotiation.session
+  experience_tag: negotiation.experience
+
+external:
+  enabled: false                       # external negotiation stays off until trusted integration is proven
+  require_governance_boundary: true    # a Governance effect boundary must be installed for any external send
+  offer_kind: request                  # communication kinds used on the wire
+  response_kind: response
+  classification: confidential
+
+agreement:
+  approval_ttl_seconds: 900
+  require_human_approval: true         # cannot be disabled
+  allow_delegated_mandate: false       # a host-verified delegated mandate may substitute for human approval when true
+  commit_operation: negotiation.commit # CommandGateway capability that performs the external commitment
+
+analysis:
+  utility_bucket_width: 0.1            # learning/evaluation records contain bucketed, never exact, utilities
+  explanation_limit: 8
+  emit_learning_records: true

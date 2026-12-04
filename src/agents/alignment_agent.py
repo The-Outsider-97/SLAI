@@ -1,10 +1,8 @@
 
-"""
-Constitutional Alignment Agent (CAA)
-Implements:
-- Continuous value alignment (Bai et al., 2022)
-- Safe interruptibility (Orseau & Armstrong, 2016)
-- Emergent goal detection (Christiano et al., 2021)
+"""Alignment evidence assessment and review recommendations.
+
+This facade does not implement a policy authorization authority or establish
+formal safe-interruptibility guarantees. Governance remains the enforcement owner.
 """
 from __future__ import annotations
 
@@ -15,18 +13,19 @@ import time as _time
 
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Callable, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .base_agent import BaseAgent
 from .base.utils.config_contract import assert_valid_config_contract
 from .base.utils.main_config_loader import get_config_section, load_global_config
 from .alignment.assessment import *
-from .alignment.bias_detection import BiasDetector
-from .alignment.counterfactual_auditor import CounterfactualAuditor
-from .alignment.ethical_constraints import EthicalConstraints
-from .alignment.fairness_evaluator import FairnessEvaluator
 from .alignment.runtime import AlignmentSubsystem
-from .alignment.value_embedding_model import ValueEmbeddingModel
+if TYPE_CHECKING:
+    from .alignment.bias_detection import BiasDetector
+    from .alignment.counterfactual_auditor import CounterfactualAuditor
+    from .alignment.ethical_constraints import EthicalConstraints
+    from .alignment.fairness_evaluator import FairnessEvaluator
+    from .alignment.value_embedding_model import ValueEmbeddingModel
 from .alignment.utils.alignment_errors import *
 from .alignment.utils.alignment_helpers import *
 from logs.logger import PrettyPrinter, get_logger  # pyright: ignore[reportMissingImports]
@@ -117,7 +116,7 @@ class RiskAssessment:
 
 
 class AlignmentAgent(BaseAgent):
-    """Application-facing alignment orchestration boundary for SLAI v2.4."""
+    """Application-facing alignment assessment and review boundary."""
 
     AGENT_KEY = "alignment_agent"
 
@@ -201,26 +200,14 @@ class AlignmentAgent(BaseAgent):
         # Explicit subsystem composition mirrors the established SLAI agent
         # pattern. These subsystem objects own their own private configuration
         # and private alignment-memory behavior.
-        self.bias_detector = bias_detector or BiasDetector()
-        self.fairness_evaluator = fairness_evaluator or FairnessEvaluator()
-        self.ethical_constraints = ethical_constraints or EthicalConstraints()
-        self.value_embedding_model = value_embedding_model or ValueEmbeddingModel()
-        self.counterfactual_auditor = counterfactual_auditor or CounterfactualAuditor()
-
-        # Compatibility aliases retained from the v2.3 AlignmentAgent public
-        # surface.  They reference the same subsystem instances; no duplicate
-        # component or memory object is created.
-        self.fairness = self.fairness_evaluator
-        self.ethics = self.ethical_constraints
-        self.auditor = self.counterfactual_auditor
-        self.value_model = self.value_embedding_model
-
         components = {
-            "bias_detector": self.bias_detector,
-            "fairness_evaluator": self.fairness_evaluator,
-            "ethical_constraints": self.ethical_constraints,
-            "value_embedding_model": self.value_embedding_model,
-            "counterfactual_auditor": self.counterfactual_auditor,
+            name: component for name, component in {
+                "bias_detector": bias_detector,
+                "fairness_evaluator": fairness_evaluator,
+                "ethical_constraints": ethical_constraints,
+                "value_embedding_model": value_embedding_model,
+                "counterfactual_auditor": counterfactual_auditor,
+            }.items() if component is not None
         }
         # Configuration, not untrusted task data, determines whether the
         # Alignment-owned dynamic constraint registry is enforced.
@@ -263,6 +250,23 @@ class AlignmentAgent(BaseAgent):
     # ------------------------------------------------------------------
     # Central agent configuration
     # ------------------------------------------------------------------
+    # Preserve the public component/alias API while the subsystem owns lazy,
+    # synchronized construction and one authoritative AlignmentMemory.
+    bias_detector = property(lambda self: self.subsystem.get_component("bias_detector"),
+                             lambda self, value: self.subsystem.set_component("bias_detector", value))
+    fairness_evaluator = property(lambda self: self.subsystem.get_component("fairness_evaluator"),
+                                  lambda self, value: self.subsystem.set_component("fairness_evaluator", value))
+    ethical_constraints = property(lambda self: self.subsystem.get_component("ethical_constraints"),
+                                    lambda self, value: self.subsystem.set_component("ethical_constraints", value))
+    value_embedding_model = property(lambda self: self.subsystem.get_component("value_embedding_model"),
+                                      lambda self, value: self.subsystem.set_component("value_embedding_model", value))
+    counterfactual_auditor = property(lambda self: self.subsystem.get_component("counterfactual_auditor"),
+                                      lambda self, value: self.subsystem.set_component("counterfactual_auditor", value))
+    fairness = fairness_evaluator
+    ethics = ethical_constraints
+    auditor = counterfactual_auditor
+    value_model = value_embedding_model
+
     def _load_agent_configuration(self) -> None:
         cfg = self.agent_config
 
@@ -722,9 +726,6 @@ class AlignmentAgent(BaseAgent):
     @predict_func.setter
     def predict_func(self, func: Optional[Callable[[Any], Any]]) -> None:
         self.subsystem.predict_func = func
-        setter = getattr(self.counterfactual_auditor, "set_model_predict_func", None)
-        if callable(setter) and func is not None:
-            setter(func)
 
     def verify_alignment(self, task_data: Mapping[str, Any]) -> Dict[str, Any]:
         try:

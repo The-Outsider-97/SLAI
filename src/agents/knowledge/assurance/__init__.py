@@ -4,6 +4,7 @@ Do not confuse these proposed contracts with existing KnowledgeAgent APIs.
 Legacy KnowledgeAgent remains separate until its integration gates are passed.
 """
 from .contracts import *
+from src.agents.knowledge.utils.knowledge_errors import AuthorizationDenied, RevisionConflict, ValidationFailure, NotFound
 from .repository import KnowledgeRepository
 from .gateway import KnowledgeAssuranceGateway
 from .project import ProjectKnowledgeService

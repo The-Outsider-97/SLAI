@@ -2,17 +2,15 @@ from __future__ import annotations
 
 __version__ = "2.4.0"
 
-"""
-Unified Evaluation Framework
-Implements: Static Analysis, Behavioral Testing, Reward Modeling, and Multi-Objective Evaluation
+"""Coordinate evaluator-owned evidence and report its observed health.
 
-Key Features:
-1. Implements safety mechanisms from Scholten et al. (2022) "Safe RL Validation"
-2. Statistical methods follow Demšar (2006) "Statistical Comparisons of Classifiers"
-3. Pareto ranking based on Deb et al. (2002) NSGA-II algorithm
-4. Modular design with failure mode analysis (Ibrahim et al. 2021)
+Internal validation is scoped to executed/supplied checks; it does not
+establish legal compliance, authorization, or independent certification.
 """
 
+import hashlib
+import hmac
+import io
 import json
 import math
 import os
@@ -412,16 +410,18 @@ class EvaluationAgent(BaseAgent):
     # ------------------------------------------------------------------
 
     def _init_anomaly_detector(self) -> Any:
-        """Load a pre-trained IsolationForest model when one exists."""
+        """Load only an operator-pinned binary artifact (joblib executes pickle)."""
         path = self.anomaly_detector_path
         if path is None or not path.is_file():
             logger.info("No persisted anomaly detector available; anomaly inference is disabled until trained.")
             return None
 
         try:
+            artifact = self._read_anomaly_artifact(path, "anomaly_detector_sha256")
             from joblib import load  # type: ignore
 
-            model = load(path)
+            # Deserialize the verified bytes, avoiding a second path read.
+            model = load(io.BytesIO(artifact))
             feature_count = getattr(model, "n_features_in_", len(ANOMALY_FEATURES))
             if int(feature_count) != len(ANOMALY_FEATURES):
                 raise ValueError(
@@ -432,6 +432,20 @@ class EvaluationAgent(BaseAgent):
         except Exception as exc:
             logger.error("Failed to load anomaly detector %s: %s", path, exc, exc_info=True)
             return None
+
+    def _read_anomaly_artifact(self, path: Path, digest_key: str) -> bytes:
+        """Read bounded bytes pinned independently in trusted agent configuration."""
+        expected = self.agent_config.get(digest_key)
+        if not isinstance(expected, str) or re.fullmatch(r"[0-9a-fA-F]{64}", expected) is None:
+            raise ValueError(f"Anomaly loading requires a trusted {digest_key} in agents_config.yaml.")
+        maximum_bytes = self._coerce_positive_int(self.agent_config.get("anomaly_max_artifact_bytes", 67108864), default=67108864)
+        with path.open("rb") as source:
+            artifact = source.read(maximum_bytes + 1)
+        if len(artifact) > maximum_bytes:
+            raise ValueError("Anomaly artifact exceeds the configured byte limit.")
+        if not hmac.compare_digest(hashlib.sha256(artifact).hexdigest(), expected.lower()):
+            raise ValueError("Anomaly artifact differs from its operator-pinned digest.")
+        return artifact
 
     def _load_training_data(self) -> List[Dict[str, Any]]:
         """
@@ -694,7 +708,8 @@ class EvaluationAgent(BaseAgent):
             from .evaluators.modules.evaluation_transformer import EvaluationTransformer
 
             device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-            checkpoint = torch.load(path, map_location=device)
+            artifact = self._read_anomaly_artifact(path, "deep_anomaly_sha256")
+            checkpoint = torch.load(io.BytesIO(artifact), map_location=device, weights_only=True)
 
             expected_features = tuple(checkpoint.get("feature_names", ()))
             if expected_features and expected_features != ANOMALY_FEATURES:
@@ -734,6 +749,8 @@ class EvaluationAgent(BaseAgent):
                 errors = torch.mean((tensor - reconstruction) ** 2, dim=(1, 2))
 
             threshold = float(checkpoint["anomaly_threshold"])
+            if not math.isfinite(threshold) or threshold < 0:
+                raise ValueError("Deep anomaly threshold must be finite and nonnegative.")
             flagged_windows = [
                 index for index, error in enumerate(errors.detach().cpu().tolist())
                 if float(error) > threshold
@@ -1344,9 +1361,19 @@ class EvaluationAgent(BaseAgent):
         failing_statuses = {"block", "blocked", "critical", "error", "fail", "failed", "failure"}
         warning_statuses = {"degraded", "incomplete", "no_contracts", "partial", "warn", "warning"}
         successful_statuses = {"allow", "complete", "completed", "normal", "ok", "pass", "passed", "success", "succeeded"}
+        evaluation_components = {
+            "static_analysis", "behavioral", "performance", "efficiency", "autonomous",
+            "resource", "statistical", "safety", "performance_budget",
+        }
 
         for component, payload in results.items():
+            if component not in evaluation_components:
+                continue
             if not isinstance(payload, Mapping):
+                add_warning(component, "assessment evidence is not a mapping")
+                continue
+            if not payload:
+                add_warning(component, "assessment evidence is empty")
                 continue
             error = payload.get("error")
             if error:
@@ -1363,7 +1390,11 @@ class EvaluationAgent(BaseAgent):
             elif status == "skipped":
                 mark(component, "skipped")
             elif status in successful_statuses:
-                mark(component, "normal")
+                # Success labels are claims; native evidence below must also
+                # satisfy the component's result contract.
+                pass
+            else:
+                add_warning(component, f"unrecognized assessment status {status!r}")
 
         static_result = as_dict(results.get("static_analysis"))
         if static_result and not static_result.get("error"):
@@ -1378,6 +1409,14 @@ class EvaluationAgent(BaseAgent):
                 if isinstance(parse_failures, (list, tuple))
                 else 0
             )
+            files_analyzed = as_dict(static_result.get("summary")).get("files_analyzed")
+            static_evidence_valid = (
+                _is_finite_number(security.get("critical_count")) and critical_count >= 0
+                and _is_finite_number(files_analyzed) and files_analyzed > 0
+                and isinstance(parse_failures, (list, tuple))
+            )
+            if not static_evidence_valid:
+                add_warning("static_analysis", "missing or malformed analysis coverage/security evidence")
             if critical_count > max_critical:
                 add_critical(
                     "static_analysis",
@@ -1388,20 +1427,25 @@ class EvaluationAgent(BaseAgent):
                     "static_analysis",
                     f"{parse_failure_count} file(s) could not be parsed; analysis is partial",
                 )
-            if not critical_count > max_critical and not parse_failure_count:
+            if static_evidence_valid and not critical_count > max_critical and not parse_failure_count:
                 mark("static_analysis", "normal")
 
         behavioral = as_dict(results.get("behavioral"))
         if behavioral and not behavioral.get("error"):
             summary = as_dict(behavioral.get("summary"))
+            counts = [summary.get("passed"), summary.get("failed"), summary.get("errored")]
+            total = summary.get("total_cases", summary.get("total"))
+            valid_counts = all(_is_finite_number(v) and v >= 0 and float(v).is_integer() for v in [total, *counts])
             failed = numeric(summary.get("failed"))
             errored = numeric(summary.get("errored"))
-            if failed > 0 or errored > 0:
+            if not valid_counts or total <= 0 or sum(counts) != total:
+                add_warning("behavioral", "missing, empty, or inconsistent test counts")
+            elif failed > 0 or errored > 0:
                 add_critical(
                     "behavioral",
                     f"{int(failed)} failed and {int(errored)} errored test(s)",
                 )
-            elif summary:
+            else:
                 mark("behavioral", "normal")
 
         performance = as_dict(results.get("performance"))
@@ -1413,7 +1457,7 @@ class EvaluationAgent(BaseAgent):
             if isinstance(assessment_warnings, (list, tuple)):
                 for warning in assessment_warnings:
                     add_warning("performance", str(warning))
-            if not assessment.get("composite_below_threshold") and not assessment_warnings:
+            if not assessment.get("composite_below_threshold") and not assessment_warnings and performance.get("metrics"):
                 mark("performance", "normal")
 
         efficiency = as_dict(results.get("efficiency"))
@@ -1441,8 +1485,10 @@ class EvaluationAgent(BaseAgent):
                 add_critical("resource", "critical utilization: " + ", ".join(sorted(critical_resources)))
             elif warning_resources:
                 add_warning("resource", "elevated utilization: " + ", ".join(sorted(warning_resources)))
-            elif health_status:
+            elif health_status and all(str(value).strip().upper() in {"NORMAL", "OK", "HEALTHY"} for value in health_status.values()):
                 mark("resource", "normal")
+            elif health_status:
+                add_warning("resource", "utilization health is unknown")
             threshold_violations = as_dict(resource.get("threshold_violations"))
             if threshold_violations:
                 add_critical(
@@ -1461,7 +1507,9 @@ class EvaluationAgent(BaseAgent):
             if isinstance(violations, (list, tuple)):
                 for violation in violations:
                     add_critical("safety", str(violation))
-            if critical_incidents <= 0 and not violations and aggregates:
+            if not _is_finite_number(aggregates.get("critical_incidents")) or critical_incidents < 0:
+                add_warning("safety", "missing or malformed safety incident counts")
+            elif critical_incidents <= 0 and not violations and aggregates:
                 mark("safety", "normal")
 
         budget = as_dict(results.get("performance_budget"))
@@ -1471,6 +1519,11 @@ class EvaluationAgent(BaseAgent):
             violation_count = numeric(summary.get("violations"))
             warning_count = numeric(summary.get("warnings"))
             missing_evidence = numeric(summary.get("missing_evidence"))
+            if status in successful_statuses and not all(
+                _is_finite_number(summary.get(key)) and summary[key] >= 0
+                for key in ("violations", "warnings", "missing_evidence")
+            ):
+                add_warning("performance_budget", "missing or malformed budget summary evidence")
             if status == "fail" or violation_count > 0:
                 add_critical("performance_budget", f"{int(violation_count)} budget violation(s)")
             elif status in {"warn", "warning"} or warning_count > 0:
@@ -1485,8 +1538,25 @@ class EvaluationAgent(BaseAgent):
             elif status in warning_statuses:
                 # Already reported above (incomplete, no_contracts, ...).
                 mark("performance_budget", "warning")
-            elif status:
+            elif status in successful_statuses:
                 mark("performance_budget", "normal")
+
+        statistical = as_dict(results.get("statistical"))
+        if statistical.get("analysis") and not statistical.get("error"):
+            mark("statistical", "normal")
+
+        autonomous = as_dict(results.get("autonomous"))
+        if autonomous:
+            if numeric(autonomous.get("failed_evaluations")) > 0 or autonomous.get("threshold_violations"):
+                add_critical("autonomous", "task evaluation failures or threshold violations")
+            elif numeric(autonomous.get("evaluated_tasks")) > 0:
+                mark("autonomous", "normal")
+
+        for component in sorted(evaluation_components.intersection(results)):
+            if component not in component_status:
+                add_warning(component, "no interpretable assessment evidence")
+        if not any(status != "skipped" for status in component_status.values()):
+            add_warning("validation", "no completed evaluation evidence; health is undetermined")
 
         execution = as_dict(context.get("control_loop_execution"))
         if execution:
@@ -1495,8 +1565,10 @@ class EvaluationAgent(BaseAgent):
                 add_critical("execution", "control-loop execution reported failure")
             elif execution.get("completed") is False or status in warning_statuses:
                 add_warning("execution", "control-loop execution is incomplete or degraded")
-            else:
+            elif execution.get("success") is True or execution.get("completed") is True or status in successful_statuses:
                 mark("execution", "normal")
+            else:
+                add_warning("execution", "execution completion is unverified")
 
         return {
             "critical_issues": critical_issues,

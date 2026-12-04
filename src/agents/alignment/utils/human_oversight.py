@@ -20,6 +20,7 @@ import asyncio
 import hashlib
 import json
 import smtplib
+import ssl
 import sqlite3
 import sys
 import threading
@@ -299,16 +300,24 @@ class EmailAdapter(ChannelAdapter):
         username: Optional[str] = None,
         password: Optional[str] = None,
         from_addr: Optional[str] = None,
+        to_addr: Optional[str] = None,
+        timeout: float = 10.0,
     ):
         self.smtp_server = smtp_server
         self.smtp_port = smtp_port
         self.username = username
         self.password = password
-        self.from_addr = from_addr or "oversight@alignment.ai"
+        self.from_addr = from_addr
+        self.to_addr = to_addr
+        self.timeout = max(0.1, min(float(timeout), 60.0))
 
     def send(self, request: OversightRequest) -> OversightChannelResult:
-        # Use a default recipient; in production this should come from config
-        to_addr = "human-reviewer@example.com"
+        if not all(isinstance(value, str) and "@" in value and "\n" not in value and "\r" not in value
+                   for value in (self.from_addr, self.to_addr)):
+            return OversightChannelResult(channel="email", status="failed",
+                delivered_at=datetime.now().isoformat(),
+                metadata={"error": "explicit_sender_and_recipient_required"})
+        to_addr = self.to_addr
         subject = f"[{request.urgency.upper()}] Human Intervention Required: {request.request_id}"
         body = f"""
 Request ID: {request.request_id}
@@ -326,9 +335,9 @@ Please respond via the dashboard or use the CLI with request ID {request.request
         msg.attach(MIMEText(body, "plain"))
 
         try:
-            with smtplib.SMTP(self.smtp_server, self.smtp_port) as server:
+            with smtplib.SMTP(self.smtp_server, self.smtp_port, timeout=self.timeout) as server:
+                server.starttls(context=ssl.create_default_context())
                 if self.username and self.password:
-                    server.starttls()
                     server.login(self.username, self.password)
                 server.send_message(msg)
             return OversightChannelResult(
@@ -468,6 +477,8 @@ class HumanOversightInterface:
                     username=email_cfg.get("username"),
                     password=email_cfg.get("password"),
                     from_addr=email_cfg.get("from_addr"),
+                    to_addr=email_cfg.get("to_addr"),
+                    timeout=email_cfg.get("timeout_seconds", 10.0),
                 )
         # Console and dashboard always available
         self.channel_adapters["console"] = ConsoleAdapter()

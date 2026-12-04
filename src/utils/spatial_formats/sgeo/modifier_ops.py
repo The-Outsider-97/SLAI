@@ -13,6 +13,7 @@ from ..common.errors import (DependencyUnavailableError, GeometryValidationError
                              ResourceLimitError, UnsupportedFeatureError)
 from ..common.transforms import IDENTITY
 from .box_boolean import boolean_boxes
+from .box_split import split_box
 from .geometry import MAX_TRIANGLES, MAX_VERTICES, validate_geometry
 
 
@@ -32,6 +33,32 @@ def _manifold():
     except ImportError as exc:
         raise DependencyUnavailableError("general 3D Boolean requires manifold3d") from exc
     return np, trimesh
+
+
+def manifold_boolean(first, second, operation):
+    """``union``, ``intersection`` or ``difference`` of two closed meshes through manifold3d, in double precision.
+
+    trimesh's own manifold adapter hands the vertices over as float32. That moves corners by about 6e-8 of their distance
+    from the origin (3 mm at 100 km) and can fold a thin result triangle flat, so every SGEO mesh Boolean goes through here.
+    """
+    np, trimesh = _manifold()
+    import manifold3d
+    if not (first.is_volume and second.is_volume):
+        raise ValueError("mesh Boolean requires watertight positive-volume operands")
+
+    def solid(mesh):
+        built = manifold3d.Manifold(manifold3d.Mesh64(vert_properties=np.asarray(mesh.vertices, dtype=np.float64),
+                                                      tri_verts=np.asarray(mesh.faces, dtype=np.uint64)))
+        if built.status() != manifold3d.Error.NoError:
+            raise ValueError(f"manifold rejected a mesh: {built.status()}")
+        return built
+
+    a, b = solid(first), solid(second)
+    result = a + b if operation == "union" else a ^ b if operation == "intersection" else a - b
+    if result.status() != manifold3d.Error.NoError:
+        raise ValueError(f"manifold Boolean failed: {result.status()}")
+    out = result.to_mesh64()
+    return trimesh.Trimesh(vertices=out.vert_properties[:, :3], faces=out.tri_verts, process=False)
 
 
 def _as_mesh(record, *, tessellate_analytic=True):
@@ -86,7 +113,7 @@ def _boolean(source, operands, modifier, source_world, operand_worlds):
                           "empty": geometry is None}
 
     _policy(modifier, {"tolerance_controlled", "display_only"})
-    np, trimesh = _manifold()
+    np, _ = _manifold()
     target = np.asarray(source_world, dtype=float).reshape(4, 4)
     other = np.asarray(operand_worlds[0], dtype=float).reshape(4, 4)
     try:
@@ -99,12 +126,7 @@ def _boolean(source, operands, modifier, source_world, operand_worlds):
     if not first_mesh.is_volume or not second_mesh.is_volume:
         raise GeometryValidationError("general mesh Boolean requires watertight positive-volume operands")
     try:
-        if op == "union":
-            result = trimesh.boolean.union([first_mesh, second_mesh], engine="manifold")
-        elif op == "intersection":
-            result = trimesh.boolean.intersection([first_mesh, second_mesh], engine="manifold")
-        else:
-            result = trimesh.boolean.difference([first_mesh, second_mesh], engine="manifold")
+        result = manifold_boolean(first_mesh, second_mesh, op)
     except (ValueError, RuntimeError) as exc:
         raise GeometryValidationError("manifold Boolean could not construct a valid result") from exc
     geometry = _from_trimesh(result)
@@ -138,6 +160,12 @@ def _split(source, modifier):
         result["center"][axis] = (lo + hi) / 2
         result["size"][axis] = hi - lo
         return validate_geometry(result), {"backend": "analytic-box-split", "approximate": False, "empty": False}
+    # A box cut by any other plane is still exact: it is convex, so the kept part is the clipped polyhedron (no numerical mesh library involved).
+    if geometry is not None and geometry["kind"] == "box":
+        _policy(modifier, {"exact", "tolerance_controlled", "display_only"})
+        kept, outcome, info = split_box(geometry, normal, origin)
+        return (deepcopy(kept) if outcome == "unchanged" else kept), {"backend": "analytic-box-plane-split", "approximate": False, "empty": kept is None,
+                                                                    "outcome": outcome, "tolerance": info["tolerance"]}
     _policy(modifier, {"tolerance_controlled", "display_only"})
     np, trimesh = _dependencies()
     mesh, tessellated = _to_trimesh(source)
@@ -145,8 +173,11 @@ def _split(source, modifier):
         raise GeometryValidationError("solid split requires a watertight positive-volume input")
     try:
         result = mesh.slice_plane(plane_origin=origin, plane_normal=normal, cap=True)
-    except (ValueError, RuntimeError, ImportError) as exc:
-        raise GeometryValidationError("mesh split and cap failed") from exc
+    except ImportError as exc:                                              # a missing module is a missing dependency, not an invalid solid
+        raise DependencyUnavailableError(f"capping a split solid needs the optional module '{exc.name or exc}', which is not installed",
+                                         context={"module": exc.name}) from exc
+    except (ValueError, RuntimeError) as exc:
+        raise GeometryValidationError("mesh split and cap failed", context={"error": f"{type(exc).__name__}: {exc}"[:300]}) from exc
     geometry = _from_trimesh(result)
     return geometry, {"backend": "mesh-plane-split", "approximate": True,
                       "tessellated_input": tessellated, "error_bound": None,
