@@ -7,13 +7,11 @@ Python (this package)
     database      SQLite with WAL, explicit transactions, versioned migrations and coherent backups
     config        typed ``config.yaml`` settings read through SLAI's ``ConfigRepository``
     slai          finding the SLAI checkout; the canonical SLDC module; the shared assets folder
-    agents        ``AgentHub``: building, requiring, calling and measuring real SLAI agents (no fallback behind it)
-    startup       the checks behind ``--check``: Python, environment, dependencies, SLAI, agents and the built client
     server        the loopback HTTP server (token handshake, Host/Origin checks, CSP), router and start-up scaffolding
 
 Web (``tools/web``)
     slai-ui.css   one stylesheet: colour tokens for light, dark and high-contrast themes, and the shared controls
-    src/*.ts      strict TypeScript: DOM builder, API client, dialogs and toasts, icons, appearance, utilities, 3D camera maths
+    src/*.ts      strict TypeScript: DOM builder, API client, dialogs and toasts, icons, appearance, utilities
 
 Rules: nothing application-specific lives here, and an application never re-implements what is here. See ``README.md``.
 """

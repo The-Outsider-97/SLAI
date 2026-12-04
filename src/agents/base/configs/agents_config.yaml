@@ -124,8 +124,6 @@ agent_factory:
       safety_agent: safety
       observability_agent: observability
       optimization_agent: optimization
-      negotiation_agent: negotiation
-      experimentation_agent: experimentation
       reasoning_agent: reasoning
       evaluation_agent: evaluation
       simulation_agent: simulation
@@ -170,12 +168,6 @@ agent_factory:
       optimization:
         torch_required: false
         notes: "OptimizationAgent orchestration is torch-free; numerical backends are owned by the Optimization subsystem."
-      negotiation:
-        torch_required: false
-        notes: "NegotiationAgent is a torch-free façade; strategy, protocol and agreement logic are owned by the Negotiation subsystem."
-      experimentation:
-        torch_required: false
-        notes: "ExperimentationAgent is a torch-free façade; design, statistics, validity and evidence logic are owned by the Experimentation subsystem."
       network:
         torch_required: false
         notes: "Network transport/routing/reliability stack is torch-free."
@@ -265,14 +257,6 @@ agent_factory:
         module_path: src.agents.observability_agent
         class_name: ObservabilityAgent
         capabilities: [observability, telemetry, monitoring]
-      negotiation:
-        module_path: src.agents.negotiation_agent
-        class_name: NegotiationAgent
-        capabilities: [negotiation, bargaining, mediation, coalition_analysis]
-      experimentation:
-        module_path: src.agents.experimentation_agent
-        class_name: ExperimentationAgent
-        capabilities: [experimentation, experimental_design, power_analysis, randomization, hypothesis_testing, replication, evidence_synthesis]
       optimization:
         module_path: src.agents.optimization_agent
         class_name: OptimizationAgent
@@ -1774,7 +1758,6 @@ stem_agent:
     - computing
     - parametric
     - engineering_analysis
-    - domain_models
   default_domain: numerical_methods
 
   # Dual-memory orchestration policy. SharedMemory remains BaseAgent-owned;
@@ -1828,138 +1811,3 @@ verification_agent:
     max_unresolved_sites: 0
     min_confidence: 0.0
     required_gates: [verification, safety, execution, evaluation]
-
-
-negotiation_agent:
-  enabled: true
-  strict_validation: true
-  allowed_operations:
-    - create_session
-    - get_status
-    - set_preferences
-    - evaluate_offer
-    - step
-    - mediate
-    - evaluate_coalition
-    - analyze_bargaining
-    - propose_agreement
-    - satisfy_condition
-    - request_authorization
-    - authorize_agreement
-    - commit_agreement
-    - reconcile_agreement
-    - close_session
-    - analyze_outcome
-    - delete_session
-  default_tenant_id: "default"
-
-  # Only scoped summaries (ids, status, revision, counts) are published; never terms, preferences or beliefs.
-  shared_memory_enabled: true
-  publish_shared_summaries: true
-  shared_summary_key_prefix: "negotiation_agent.session"
-  shared_latest_key: "negotiation_agent.latest"
-  shared_event_topic: "negotiation.events"
-  shared_memory_ttl_seconds: 86400
-
-  # Agent-level runtime caps. They can only narrow, never widen, the subsystem's own limits
-  # (strategy parameters live exclusively in src/agents/negotiation/configs/negotiation_config.yaml).
-  max_sessions: null
-  max_candidates: null
-  max_rounds: null
-  max_lifetime_seconds: null
-  max_message_bytes: null
-  timeout_seconds: 30
-  metrics_enabled: true
-
-experimentation_agent:
-  enabled: true
-  strict_validation: true
-  allowed_operations:
-    - formulate_hypothesis
-    - design_experiment
-    - estimate_sample_size
-    - plan_information_gain
-    - register_protocol
-    - amend_protocol
-    - authorize
-    - randomize
-    - execute_run
-    - submit_observations
-    - check_validity
-    - assess_causal
-    - evaluate_stopping
-    - analyze
-    - reproduce
-    - compare_replication
-    - synthesize_evidence
-    - get_report
-    - get_status
-    - list_experiments
-    - cancel
-    - delete_experiment
-    - handoff
-  default_tenant_id: "default"
-
-  # Only scoped summaries (ids, status, revision, counts) are published; never observations, unit identifiers, seeds or covariates.
-  shared_memory_enabled: true
-  publish_shared_summaries: true
-  shared_summary_key_prefix: "experimentation_agent.experiment"
-  shared_latest_key: "experimentation_agent.latest"
-  shared_event_topic: "experimentation.events"
-  shared_memory_ttl_seconds: 86400
-
-  # Agent-level runtime caps. They can only narrow, never widen, the subsystem's own limits; the engine enforces the stricter of the two.
-  # Methods, defaults and statistical settings live exclusively in src/agents/experimentation/configs/experimentation_config.yaml.
-  max_sessions: null
-  max_units: null
-  max_runs: null
-  max_concurrency: null
-  max_lifetime_seconds: null
-  max_message_bytes: null
-  timeout_seconds: 60
-  metrics_enabled: true
-
-governance_agent:
-  # NOTE: 'enabled: false' is ignored by design - regulatory enforcement cannot be switched off.
-  enabled: true
-  state_dir: "data/governance"
-  # The master key is NEVER stored here. Provide it via the environment:
-  #   SLAI_GOVERNANCE_MASTER_KEY or SLAI_GOVERNANCE_MASTER_KEY_FILE (>= 32 characters).
-  qualified_roles: [oversight_reviewer, dpo, governance_admin]
-  emergency_roles: [safety_officer, governance_admin]
-  authorised_reporter_roles: [dpo, authorised_reporter]
-  independent_evidence_producers: [verification_agent, ci_pipeline]
-  min_review_seconds: 5.0
-  max_approval_ttl_seconds: 3600.0
-  grant_ttl_seconds: 900.0
-  max_delegation_depth: 2
-  # true = deny delegations to unregistered capabilities; audit (default) = allow but count+log what would be denied; false = off.
-  enforce_capability_registry: audit
-  sanitize_logs: true   # central PII/secret sanitising filter on all root log handlers (audit 4.9)
-  # Central gate every BaseAgent.execute() passes through (see governance/agent_gate.py).
-  #   observe = evaluate + durably record, never block (default; NOT enforcement)
-  #   enforce = non-permitting decision raises GovernanceDenied before the agent runs
-  # Calls carrying an explicit 'governance_context' and agents in enforce_agents are always enforced.
-  agent_gate:
-    mode: observe
-    enforce_agents: []
-    default_purpose: agent_execution
-    default_purposes: {}
-    default_tenant_id: null
-    learning_agents: [learning]
-    learn_modes: [train, auto, fine_tune, finetune]
-    # Art. 50 marking of Mapping results of generative agents (string results cannot carry a marking; counted, reported)
-    marking_agents:
-      language:
-        system_id: slai-language
-        name: SLAI Language Agent
-        model: slai-lantra
-        interacts_with_natural_persons: true
-        generates_synthetic_content: true
-  # Runtime registration of erasure adapters / access providers (governance/registrations.py)
-  privacy_memory_tenant_id: null   # PrivacyMemory is not tenant-aware: name the deployment's tenant to cover it
-  file_store_roots: []             # directories holding files named by subject_tag(...)
-  portable_stores: []              # stores whose data is subject-provided + consent/contract based (Art. 20); never inferred
-  shared_memory_persist_path: null # sealed SharedMemory state file to rewrite after erasure
-  auto_start: true                 # AgentFactory instantiates the Governance Agent before any other agent
-  require_for_agent_creation: false # true: agent creation fails when governance cannot start

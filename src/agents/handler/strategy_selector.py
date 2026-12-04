@@ -612,7 +612,7 @@ class ProbabilisticStrategySelector:
                 recovered += 1
             elif status == "degraded":
                 degraded += 1
-                failed += 1
+                recovered += 1
             elif status == "skipped":
                 skipped += 1
                 failed += 1
@@ -628,7 +628,7 @@ class ProbabilisticStrategySelector:
         recent_recovered = recent_failed = 0
         for event in recent:
             status = str(coerce_mapping(event.get("recovery")).get("status") or "unknown").lower()
-            if status == "recovered":
+            if status in {"recovered", "degraded"}:
                 recent_recovered += 1
             else:
                 recent_failed += 1

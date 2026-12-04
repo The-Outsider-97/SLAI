@@ -29,7 +29,7 @@ export function inputFiles(appDir) {
 
 export function recordBuild(appDir, dist) {
   const files = {};
-  for (const [key, f] of inputFiles(appDir)) files[key] = createHash('sha256').update(Buffer.from(readFileSync(f).toString('latin1').replace(/\r\n/g, '\n'), 'latin1')).digest('hex');
+  for (const [key, f] of inputFiles(appDir)) files[key] = createHash('sha256').update(readFileSync(f)).digest('hex');
   writeFileSync(join(dist, 'build.json'), JSON.stringify({ format: 1, built: new Date().toISOString().replace(/\.\d+Z$/, '+00:00'), files }, null, 1) + '\n');
   return basename(appDir);
 }

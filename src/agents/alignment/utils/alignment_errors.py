@@ -24,7 +24,6 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, Mapping, MutableMapping, Optional, Sequence, Tuple, Type, TypeVar, Union
 
 from .config_loader import load_global_config, get_config_section
-from ...base.utils.base_errors import BaseError
 from logs.logger import get_logger, PrettyPrinter  # type: ignore
 
 logger = get_logger("Alignment Error")
@@ -205,7 +204,7 @@ def _default_remediation(error_type: AlignmentErrorType) -> Optional[str]:
     return fallback_map.get(error_type)
 
 
-class AlignmentError(BaseError):
+class AlignmentError(Exception):
     """
     Base exception for the alignment subsystem.
 

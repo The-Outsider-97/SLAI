@@ -30,12 +30,7 @@ if TYPE_CHECKING:
 
 try:
     import colorama # type: ignore
-    # just_fix_windows_console() exists from colorama 0.4.6; older releases only offer init().
-    _fix_console = getattr(colorama, "just_fix_windows_console", None)
-    if _fix_console is not None:
-        _fix_console()  # enables ANSI on Windows without changing stdout
-    elif os.name == "nt":
-        colorama.init()
+    colorama.just_fix_windows_console()  # enables ANSI on Windows without changing stdout
     _COLOR_SUPPORT = True
 except ImportError:
     _COLOR_SUPPORT = sys.stdout.isatty() and (os.name != 'nt' or os.getenv('TERM') or os.getenv('ANSICON'))

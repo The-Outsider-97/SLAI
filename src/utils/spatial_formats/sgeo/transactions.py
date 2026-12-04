@@ -128,15 +128,11 @@ def _apply_scene_operations_locked(scene, operations: list[dict], *, expected_re
                         if missing:
                             raise ValidationError("cannot remove family type '%s': %d instance(s) use it"%(missing[0],len(users[missing[0]])),
                                                   context={"type":missing[0],"instances":users[missing[0]][:20]})
-                        made={}                                     # instances that agree on type and parameters are generated once
                         for obj in objects.values():
                             if obj.get("family_id")==fid:
                                 if obj.get("family_type") in renames:
                                     obj["family_type"]=renames[obj["family_type"]]
-                                key=(obj.get("family_type"),repr(obj.get("parameters",{})))
-                                if key not in made:
-                                    made[key]=generate_geometry(replacement,obj.get("parameters",{}),obj.get("family_type"))
-                                obj["geometry"]=deepcopy(made[key])
+                                obj["geometry"]=generate_geometry(replacement,obj.get("parameters",{}),obj.get("family_type"))
             results.append(fid)
             continue
         if kind in {"add_material","update_material","remove_material","add_image","remove_image"}:

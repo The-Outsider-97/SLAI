@@ -1,23 +1,5 @@
 # Handler Agent Subsystem (`src/agents/handler`)
 
-## Audited recovery contract
-
-Recovery requires either `target.execution_is_idempotent is True` or an explicit
-`context.idempotent: true` assertion from a trusted caller. Missing information
-requires review. Governance and the shared delegation guard remain authoritative.
-Each outer strategy has one actual task invocation; internal IssueHandler retries
-cannot multiply Handler's budget or add a second backoff schedule. Changing
-recovery inputs requires `context.allow_recovery_input_changes: true`.
-Lightweight fallback remains opt-in and shares the same total budget.
-Arbitrary synchronous targets must enforce their own interruptible timeouts;
-Handler prevents additional calls after a deadline but cannot preempt Python code.
-
-Only affirmative full completion counts as recovery. Degraded history cannot earn
-a full-success retry bonus. Checkpoint loading does not claim that the target's
-application state was restored.
-
-See [audit and verification](../../../docs/audits/handler_alignment.md).
-
 ## Purpose
 The Handler subsystem provides a production-oriented resilience layer for SLAI orchestration. It helps the Handler Agent and peer agents make consistent decisions around retries, safeguards, escalation, and postmortem memory while keeping behavior configurable and explainable.
 
@@ -271,4 +253,3 @@ To keep coupling low, this package does **not**:
 - replace upstream orchestration governance.
 
 It provides the reliability primitives that higher-level agents can compose.
-

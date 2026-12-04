@@ -213,8 +213,8 @@ def test_spatial_agent_initial_upsert_and_update_accept_new_entities():
                "bounds": {"minimum": [0, 0, 0], "maximum": [1, 1, 1]},
                "geometry": {"type": "aabb", "minimum": [0, 0, 0], "maximum": [1, 1, 1]}}
     new = agent.perform_task({"operation": "upsert_entity", "entity": payload})
-    assert new["result"]["created"] is True
-    assert new["result"]["entity"]["entity_id"] == identity
+    assert new["created"] is True
+    assert new["entity"]["entity_id"] == identity
     updated = agent.perform_task({"operation": "upsert_entity", "entity": {**payload, "position": [0.7, 0.5, 0.5]}})
-    assert updated["result"]["created"] is False
-    assert updated["result"]["entity"]["entity_id"] == identity
+    assert updated["created"] is False
+    assert updated["entity"]["entity_id"] == identity

@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from io import BytesIO
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
@@ -108,10 +107,6 @@ class ValueAlignmentScorer(nn.Module):
             raise ValueError("Value and action batch sizes must match")
         value_emb = self.encoder(value_texts)
         action_emb = self.encoder(action_texts)
-        return self._logits_from_embeddings(value_emb, action_emb)
-
-    def _logits_from_embeddings(self, value_emb: torch.Tensor, action_emb: torch.Tensor) -> torch.Tensor:
-        """Share representations between compatibility and descriptive similarity."""
         similarity = F.cosine_similarity(value_emb, action_emb, dim=-1, eps=1e-8)
         inputs = torch.cat(
             [
@@ -159,16 +154,12 @@ class AlignmentModelBundle:
         manifest_path = root / "manifest.json"
         if require_approved and not expected_manifest_sha256:
             raise ValueError("Active inference requires a trusted manifest SHA-256 pin")
-        with manifest_path.open("rb") as stream:
-            manifest_bytes = stream.read(1024 * 1024 + 1)
-        if len(manifest_bytes) > 1024 * 1024:
-            raise ValueError("Alignment model manifest exceeds 1 MiB")
         if expected_manifest_sha256 is not None:
             if not isinstance(expected_manifest_sha256, str) or len(expected_manifest_sha256) != 64:
                 raise ValueError("Expected manifest SHA-256 must be a 64-character hex digest")
-            if hashlib.sha256(manifest_bytes).hexdigest() != expected_manifest_sha256.lower():
+            if _sha256(manifest_path) != expected_manifest_sha256.lower():
                 raise ValueError("Alignment manifest integrity failure")
-        manifest = json.loads(manifest_bytes)
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         if not isinstance(manifest, dict) or manifest.get("schema") != SCHEMA:
             raise ValueError("Unsupported alignment model manifest schema")
         if require_approved and manifest.get("approved") is not True:
@@ -177,19 +168,13 @@ class AlignmentModelBundle:
         artifacts = manifest.get("artifacts")
         if not isinstance(artifacts, dict):
             raise ValueError("Alignment manifest has no artifact hashes")
-        checked_bytes = {}
         for filename in (ENCODER_FILE, SCORER_FILE):
             expected = artifacts.get(filename)
             if not isinstance(expected, str) or len(expected) != 64:
                 raise ValueError(f"Missing artifact digest: {filename}")
-            with (root / filename).open("rb") as stream:
-                payload = stream.read(64 * 1024 * 1024 + 1)
-            if len(payload) > 64 * 1024 * 1024:
-                raise ValueError(f"Alignment model artifact exceeds 64 MiB: {filename}")
-            actual = hashlib.sha256(payload).hexdigest()
+            actual = _sha256(root / filename)
             if actual != expected:
                 raise ValueError(f"Alignment model artifact integrity failure: {filename}")
-            checked_bytes[filename] = payload
 
         encoder = RepresentationEncoder()
         expected_features = encoder.features_manifest()
@@ -197,13 +182,10 @@ class AlignmentModelBundle:
             raise ValueError("Alignment feature schema/configuration mismatch")
         scorer = ValueAlignmentScorer(encoder)
         # Use only tensor-only state dictionaries. Never enable unsafe pickle.
-        enc_weights = torch.load(BytesIO(checked_bytes[ENCODER_FILE]), map_location="cpu", weights_only=True)
-        score_weights = torch.load(BytesIO(checked_bytes[SCORER_FILE]), map_location="cpu", weights_only=True)
+        enc_weights = torch.load(root / ENCODER_FILE, map_location="cpu", weights_only=True)
+        score_weights = torch.load(root / SCORER_FILE, map_location="cpu", weights_only=True)
         if not isinstance(enc_weights, dict) or not isinstance(score_weights, dict):
             raise ValueError("Alignment checkpoint must be a tensor state_dict")
-        if any(not isinstance(value, torch.Tensor) or not torch.isfinite(value).all().item()
-               for value in [*enc_weights.values(), *score_weights.values()]):
-            raise ValueError("Alignment checkpoint contains invalid or non-finite tensor weights")
         encoder.import_weights(enc_weights)
         scorer.import_weights(score_weights)
         return cls(encoder, scorer, manifest, artifact_dir=root)
@@ -212,12 +194,10 @@ class AlignmentModelBundle:
         value = _validate_texts([value_text], field="value_text")
         action = _validate_texts([action_text], field="action_text")
         with torch.inference_mode():
-            value_emb = self.encoder(value)
-            action_emb = self.encoder(action)
-            score = float(torch.sigmoid(self.scorer._logits_from_embeddings(value_emb, action_emb)).item())
+            score = float(self.scorer(value, action).item())
             # Similarity is a descriptive representation metric, not agreement.
             similarity = float(
-                F.cosine_similarity(value_emb, action_emb, dim=-1).item()
+                F.cosine_similarity(self.encoder(value), self.encoder(action), dim=-1).item()
             )
         if not math.isfinite(score) or not math.isfinite(similarity):
             raise ValueError("Non-finite alignment model inference")

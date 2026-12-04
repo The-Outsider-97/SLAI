@@ -12,7 +12,6 @@ import hashlib
 import os
 import shutil
 import tempfile
-from contextlib import contextmanager
 
 from collections import Counter
 from collections.abc import Mapping
@@ -28,36 +27,6 @@ from logs.logger import get_logger, PrettyPrinter  # pyright: ignore[reportMissi
 
 logger = get_logger("Tuning Artifact")
 printer = PrettyPrinter()
-
-
-@contextmanager
-def staged_artifact_directory(target: Path):
-    """Publish a versioned tensor/JSON bundle only after its writer succeeds.
-
-    This extends the tuning writer's staging contract to model-specific files.
-    Existing bundles are never overwritten by cooperating writers.
-    """
-    target = Path(target).absolute()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if target.exists() or target.is_symlink():
-        raise FileExistsError("Output model directory exists; choose a new versioned directory")
-    claim = target.parent / f".{target.name}.publish.lock"
-    descriptor = os.open(claim, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    stage = None
-    try:
-        stage = Path(tempfile.mkdtemp(prefix=f".{target.name}.", suffix=".staging", dir=target.parent))
-        yield stage
-        if target.exists() or target.is_symlink():
-            raise FileExistsError("Output model directory appeared during training")
-        os.rename(stage, target)
-        stage = None
-    finally:
-        os.close(descriptor)
-        claim.unlink()
-        if stage is not None:
-            # Only the unique directory created above is eligible for cleanup.
-            assert stage.parent == target.parent and stage.name.endswith('.staging')
-            shutil.rmtree(stage)
 
 
 
@@ -323,7 +292,7 @@ class TuningArtifactWriter:
             os.close(descriptor)
 
 
-__all__ = ["TuningArtifactConfig", "TuningArtifactWriter", "staged_artifact_directory"]
+__all__ = ["TuningArtifactConfig", "TuningArtifactWriter"]
 
 if __name__ == "__main__":
     import json

@@ -154,8 +154,6 @@ export function promptDialog(options: { title: string; label: string; value?: st
 export interface MenuItem {
   label: string;
   icon?: string;
-  /** A tooltip for the item (what it does, beyond its label). */
-  title?: string;
   danger?: boolean;
   disabled?: boolean;
   run: () => void;
@@ -171,7 +169,7 @@ export function openMenu(anchor: HTMLElement, entries: MenuEntry[], options: { l
   const items: HTMLButtonElement[] = [];
   for (const entry of entries) {
     if (entry === "separator") { menu.appendChild(h("div", { class: "menu-sep", attrs: { role: "separator" } })); continue; }
-    const button = h("button", { class: `menu-item${entry.danger ? " danger" : ""}`, type: "button", disabled: entry.disabled === true, attrs: { role: "menuitem", tabindex: "-1", ...(entry.title ? { title: entry.title } : {}) },
+    const button = h("button", { class: `menu-item${entry.danger ? " danger" : ""}`, type: "button", disabled: entry.disabled === true, attrs: { role: "menuitem", tabindex: "-1" },
       on: { click: () => { close(); entry.run(); } } }, entry.icon ? glyph(entry.icon) : null, h("span", { text: entry.label }));
     items.push(button);
     menu.appendChild(button);

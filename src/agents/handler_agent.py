@@ -201,9 +201,7 @@ class HandlerAgent(BaseAgent):
     def perform_task(self, task_data: Mapping[str, Any]) -> Dict[str, Any]:
         """Execute the full Handler recovery pipeline."""
         started = monotonic_timestamp()
-        with self._lock:
-            self.calls += 1
-            call_number = self.calls
+        self.calls += 1
         context: Dict[str, Any] = {}
 
         try:
@@ -218,7 +216,7 @@ class HandlerAgent(BaseAgent):
             task = coerce_mapping(task_data)
             context = extract_task_context(task, default=task.get("context"))
             context.setdefault("correlation_id", generate_correlation_id("handler-agent"))
-            context.setdefault("handler_call", call_number)
+            context.setdefault("handler_call", self.calls)
 
             normalized = self.failure_normalization(
                 error=task.get("error"),
@@ -254,7 +252,7 @@ class HandlerAgent(BaseAgent):
                 postmortem=postmortem,
                 correlation_id=str(context.get("correlation_id")),
                 duration_seconds=elapsed_seconds(started),
-                calls=call_number,
+                calls=self.calls,
                 metadata={
                     "target_agent": context.get("agent"),
                     "task_id": context.get("task_id"),
@@ -280,8 +278,7 @@ class HandlerAgent(BaseAgent):
             return self._error_execution(handler_error, context=context, started=started)
 
     def reset_calls(self) -> None:
-        with self._lock:
-            self.calls = 0
+        self.calls = 0
 
     def failure_normalization(
         self,
@@ -343,10 +340,7 @@ class HandlerAgent(BaseAgent):
 
         # Handler must not infer that re-running a side-effecting operation is
         # safe. Reject before probing a circuit breaker or changing its state.
-        if context_map.get("idempotent") is False or (
-            context_map.get("idempotent") is not True
-            and getattr(target_agent, "execution_is_idempotent", False) is not True
-        ):
+        if context_map.get("idempotent") is False:
             return self._failed_recovery(
                 normalized_failure=failure,
                 context=context_map,
@@ -366,7 +360,6 @@ class HandlerAgent(BaseAgent):
             normalized_failure=failure,
             context=context_map,
             attempted_retries=0,
-            reserve_probe=False,
         )
         policy_payload = self._payload(policy_decision)
         self._profile_hot_path("handler.policy.evaluate_attempt", policy_started, target_agent=target_agent_name, allowed=policy_payload.get("allowed"))
@@ -426,7 +419,18 @@ class HandlerAgent(BaseAgent):
         last_result: Dict[str, Any] = {"status": "failed", "reason": "unattempted"}
         executed_strategies: List[str] = []
 
-        while attempts < primary_attempt_limit and self._has_recovery_time_left(sla, recovery_started):
+        while attempts < primary_attempt_limit and self._has_recovery_time_left(sla, recovery_started) and (
+            # The initial policy decision is already evaluated above. Calling
+            # it twice would consume two half-open circuit-breaker probes.
+            attempts == 0 or self._can_continue_recovery(
+                target_agent_name=target_agent_name,
+                attempts=attempts,
+                max_retries=max_retries,
+                normalized_failure=failure,
+                context=context_map,
+                sla=sla,
+            )
+        ):
             if not coerce_bool(sla.get("can_retry"), default=False):
                 break
             if self.honor_retry_delay:
@@ -441,23 +445,12 @@ class HandlerAgent(BaseAgent):
                 if not self._has_recovery_time_left(sla, recovery_started):
                     break
 
-            # Reserve a half-open probe only after backoff and budget checks.
-            # Reassess the live breaker immediately before each actual attempt.
-            policy_decision = self.policy.evaluate_attempt(target_agent_name,
-                normalized_failure=failure, context=context_map,
-                attempted_retries=attempts, max_retries=max_retries)
-            policy_payload = self._payload(policy_decision)
-            if not coerce_bool(policy_payload.get("allowed"), default=False):
-                break
-
             raw_result = self._execute_strategy(
                 strategy_key=strategy_key,
                 strategy_handler=strategy_handler,
                 target_agent=target_agent,
                 task_data=task_data,
                 error_info=error_info,
-                deadline=time.monotonic() + max(0.0, coerce_float(sla.get("remaining_seconds"), 0.0) - elapsed_seconds(recovery_started)),
-                allow_input_changes=context_map.get("allow_recovery_input_changes") is True,
             )
             attempts += 1
             executed_strategies.append(strategy_key)
@@ -484,6 +477,8 @@ class HandlerAgent(BaseAgent):
 
             if raw_result.get("exception"):
                 strategy_exceptions += 1
+                if strategy_exceptions >= self.max_strategy_exceptions:
+                    break
 
             self.policy.record_failure(
                 target_agent_name,
@@ -491,8 +486,6 @@ class HandlerAgent(BaseAgent):
                 context=context_map,
                 reason=raw_result.get("reason", "strategy_failed"),
             )
-            if strategy_exceptions >= self.max_strategy_exceptions:
-                break
 
             if raw_result.get("not_applicable") and strategy_key != self.fallback_strategy and self.fallback_strategy in self.recovery_strategies:
                 strategy_key = self.fallback_strategy
@@ -542,8 +535,7 @@ class HandlerAgent(BaseAgent):
                 "retry_decision": retry_payload,
                 "policy_decision": policy_payload,
                 "strategy_selection": selection,
-                "checkpoint_loaded": restored_state is not None,
-                "checkpoint_restored": False,
+                "checkpoint_restored": restored_state is not None,
                 "restored_state": restored_state if self.include_failed_checkpoint_state else None,
                 "executed_strategies": executed_strategies,
             },
@@ -781,15 +773,9 @@ class HandlerAgent(BaseAgent):
         target_agent: Any,
         task_data: Any,
         error_info: Mapping[str, Any],
-        deadline: Optional[float] = None,
-        allow_input_changes: bool = False,
     ) -> Dict[str, Any]:
         try:
-            with self.issue_handler.recovery_scope(
-                target_agent, task_data, max_invocations=1, deadline=deadline,
-                allow_input_changes=allow_input_changes,
-            ):
-                raw_result = strategy_handler(target_agent, task_data, error_info, self.issue_handler)
+            raw_result = strategy_handler(target_agent, task_data, error_info, self.issue_handler)
             payload = self._payload(raw_result)
             recovered = self._is_recovered(payload)
             status = "recovered" if recovered else str(payload.get("status") or "failed").lower()
@@ -863,13 +849,9 @@ class HandlerAgent(BaseAgent):
 
         enabled = False
         try:
-            with self.issue_handler.recovery_scope(
-                target_agent, task_data, max_invocations=1,
-                deadline=time.monotonic() + max(0.0, coerce_float(sla.get("remaining_seconds"), 0.0) - elapsed_seconds(recovery_started)),
-            ):
-                enabled = True
-                target_agent.use_lightweight_mode(True)
-                fallback = self.issue_handler._invoke_task(target_agent, task_data)
+            enabled = True
+            target_agent.use_lightweight_mode(True)
+            fallback = target_agent.perform_task(task_data)
             if not self._is_recovered(fallback):
                 self.policy.record_failure(
                     target_agent_name,
@@ -883,7 +865,7 @@ class HandlerAgent(BaseAgent):
                 status="recovered",
                 strategy=f"{strategy_key}+fallback_mode",
                 attempts=attempts + 1,
-                max_retries=max_retries,
+                max_retries=attempts + 1,
                 result=fallback,
                 checkpoint_id=checkpoint_id,
                 sla=sla,

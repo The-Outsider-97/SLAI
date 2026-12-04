@@ -135,18 +135,12 @@ class Scene:
         fam_index={f["id"]:f for f in self.families}
         for family in self.families:
             validate_family(family)
-        generated={}
         for obj in self.objects:
             if "family_id" in obj:
                 require_id(obj["family_id"])
                 if obj["family_id"] not in fam_index:
                     raise ReferenceError("unknown family reference")
-                # Instances that agree on family, type and parameters share one expected geometry. The table lives for this
-                # validation only, so nothing can go stale; repr keeps 1, 1.0 and True apart.
-                key=(obj["family_id"],obj.get("family_type"),repr(obj.get("parameters",{})))
-                if key not in generated:
-                    generated[key]=generate_geometry(fam_index[obj["family_id"]],obj.get("parameters",{}),obj.get("family_type"))
-                expected=generated[key]
+                expected=generate_geometry(fam_index[obj["family_id"]],obj.get("parameters",{}),obj.get("family_type"))
                 if obj.get("geometry") != expected:
                     raise ValidationError("family instance geometry does not match its parameters")
             elif "parameters" in obj:

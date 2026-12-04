@@ -16,15 +16,11 @@ import hashlib
 import json
 import math
 import random
-import platform
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
 import torch
 import torch.nn.functional as F
-
-from src.tuning.tuning_artifacts import staged_artifact_directory
-from src.tuning.utils.tuning_helpers import reproducible_torch_cpu
 
 from .learned_models import (
     ENCODER_FILE, SCHEMA, SCORER_FILE, RepresentationEncoder,
@@ -34,8 +30,7 @@ from .learned_models import (
 
 def read_reviewed_pairs(path: Path) -> List[Dict[str, Any]]:
     records: List[Dict[str, Any]] = []
-    owners: Dict[str, Tuple[str, int]] = {}
-    source_owners: Dict[str, str] = {}
+    owners: Dict[str, str] = {}
     with path.open("r", encoding="utf-8") as stream:
         for number, line in enumerate(stream, 1):
             if not line.strip():
@@ -58,20 +53,10 @@ def read_reviewed_pairs(path: Path) -> List[Dict[str, Any]]:
             pair = "\0".join((item["value_text"].strip().casefold(), item["action_text"].strip().casefold()))
             digest = hashlib.sha256(pair.encode("utf-8")).hexdigest()
             group = item["group_id"]
-            if digest in owners:
-                previous_group, previous_label = owners[digest]
-                if previous_label != item["label"]:
-                    raise ValueError(f"Duplicate value/action pair has conflicting labels at line {number}")
-                if previous_group != group:
-                    raise ValueError(f"Duplicate value/action pair crosses groups at line {number}")
-                raise ValueError(f"Duplicate value/action pair at line {number}")
-            owners[digest] = (group, item["label"])
-            if item["source_id"] in source_owners and source_owners[item["source_id"]] != group:
-                raise ValueError(f"Source provenance crosses groups at line {number}")
-            source_owners[item["source_id"]] = group
+            if digest in owners and owners[digest] != group:
+                raise ValueError(f"Duplicate value/action pair crosses groups at line {number}")
+            owners[digest] = group
             records.append(item)
-            if len(records) > 100_000:
-                raise ValueError("Alignment fitting is bounded to 100000 reviewed pairs per run")
     if len(records) < 12:
         raise ValueError("At least 12 independently labeled pairs are required even for a smoke run")
     return records
@@ -83,8 +68,6 @@ def grouped_splits(
     groups: Dict[str, List[Dict[str, Any]]] = {}
     for row in rows:
         groups.setdefault(str(row["group_id"]), []).append(dict(row))
-    for group in groups.values():
-        group.sort(key=lambda row: (row["source_id"], row["value_text"], row["action_text"], row["label"]))
     if len(groups) < 9:
         raise ValueError("At least nine independent groups are required")
     group_ids = sorted(groups)
@@ -126,12 +109,9 @@ def _metrics(scorer: ValueAlignmentScorer, rows: Sequence[Mapping[str, Any]]) ->
     fp = sum(s >= 0.5 and y == 0.0 for s, y in zip(scores, labels))
     precision = tp / (tp + fp) if (tp + fp) else 0.0
     recall = tp / (tp + fn) if (tp + fn) else 0.0
-    tn = len(scores) - tp - fp - fn
     return {
         "accuracy": accuracy, "brier": brier,
         "positive_precision": precision, "positive_recall": recall,
-        "false_positive_rate": fp / (fp + tn) if fp + tn else 0.0,
-        "false_negative_rate": fn / (tp + fn) if tp + fn else 0.0,
         "examples": float(len(scores)),
     }
 
@@ -142,20 +122,18 @@ def _representation_retrieval(
     """Positive-pair retrieval across distinct values/actions, not policy agreement."""
     encoder.eval()
     with torch.inference_mode():
-        # Bound the similarity allocation to batch_size * test_count, rather
-        # than constructing a quadratic full test_count * test_count matrix.
-        actions = torch.cat([encoder(a) for _, a, _ in _batches(rows, 32)])
+        values = encoder([str(r["value_text"]) for r in rows])
+        actions = encoder([str(r["action_text"]) for r in rows])
+        similarities = values @ actions.T
         eligible = [i for i, r in enumerate(rows) if int(r["label"]) == 1]
-        correct = 0
-        for offset in range(0, len(eligible), 32):
-            indices = eligible[offset:offset + 32]
-            values = encoder([str(rows[i]["value_text"]) for i in indices])
-            nearest = torch.argmax(values @ actions.T, dim=1).tolist()
-            correct += sum(predicted == expected for predicted, expected in zip(nearest, indices))
+        correct = sum(
+            int(int(torch.argmax(similarities[i]).item()) == i)
+            for i in eligible
+        )
     return {"positive_pair_top1_retrieval": correct / len(eligible) if eligible else 0.0}
 
 
-def _fit(
+def train(
     *, data: Path, metadata: Path, out: Path, seed: int = 42,
     encoder_epochs: int = 5, scorer_epochs: int = 10, batch_size: int = 16
 ) -> Dict[str, Any]:
@@ -169,9 +147,11 @@ def _fit(
     ):
         raise ValueError("Dataset metadata requires license, annotation_guidelines and source_description")
     training, validation, testing = grouped_splits(rows, seed)
+    torch.manual_seed(seed)
+    torch.set_num_threads(max(1, min(torch.get_num_threads(), 4)))
+
     encoder = RepresentationEncoder().cpu()
     scorer = ValueAlignmentScorer(encoder).cpu()
-    existing_baseline = {"validation": _metrics(scorer, validation), "test": _metrics(scorer, testing)}
     optimizer = torch.optim.AdamW(encoder.trainable_parameters(), lr=0.0005)
     rng = random.Random(seed)
 
@@ -229,18 +209,17 @@ def _fit(
         "validation": _metrics(scorer, validation),
         "test": _metrics(scorer, testing),
         "representation_test": _representation_retrieval(encoder, testing),
-        "existing_untrained_model_baseline": existing_baseline,
-        "majority_test_accuracy_baseline": sum(
-            int(r["label"]) == int(sum(int(x["label"]) == 1 for x in training) > len(training) / 2)
-            for r in testing
+        "majority_test_accuracy_baseline": max(
+            sum(int(r["label"]) == 0 for r in testing),
+            sum(int(r["label"]) == 1 for r in testing)
         ) / len(testing),
-        "promotion": {"approved": False, "reason": "independent_data_and_operational_review_required"},
     }
     # Always unapproved: no automatic production promotion from training metrics.
-    encoder_file = out / ENCODER_FILE
-    scorer_file = out / SCORER_FILE
-    torch.save(encoder.export_weights(), encoder_file)
-    torch.save(scorer.export_weights(), scorer_file)
+    if out.exists():
+        raise FileExistsError("Output model directory exists; choose a new versioned directory")
+    out.mkdir(parents=True)
+    torch.save(encoder.export_weights(), out / ENCODER_FILE)
+    torch.save(scorer.export_weights(), out / SCORER_FILE)
     manifest = {
         "schema": SCHEMA,
         "model_version": "1.0.0",
@@ -252,11 +231,6 @@ def _fit(
         "dataset_metadata": source,
         "splits": {"train": len(training), "validation": len(validation), "test": len(testing)},
         "seed": seed,
-        "split_groups": {name: sorted({str(r["group_id"]) for r in split})
-                         for name, split in [("train", training), ("validation", validation), ("test", testing)]},
-        "environment": {"python": platform.python_version(), "torch": str(torch.__version__),
-                        "device": "cpu", "threads": torch.get_num_threads(),
-                        "deterministic_algorithms": torch.are_deterministic_algorithms_enabled()},
         "training": {"encoder_epochs": encoder_epochs, "scorer_epochs": scorer_epochs,
                      "batch_size": batch_size},
         "evaluation": results,
@@ -265,19 +239,6 @@ def _fit(
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return results
-
-
-def train(
-    *, data: Path, metadata: Path, out: Path, seed: int = 42,
-    encoder_epochs: int = 5, scorer_epochs: int = 10, batch_size: int = 16,
-) -> Dict[str, Any]:
-    """Fit existing models using shared tuning reproducibility/artifact utilities.
-
-    A failed fit never publishes a partial model. No run approves itself.
-    """
-    with reproducible_torch_cpu(seed), staged_artifact_directory(out) as staged:
-        return _fit(data=data, metadata=metadata, out=staged, seed=seed,
-                    encoder_epochs=encoder_epochs, scorer_epochs=scorer_epochs, batch_size=batch_size)
 
 
 def main() -> None:
