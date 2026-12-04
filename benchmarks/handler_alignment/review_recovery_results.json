@@ -182,5 +182,11 @@
       "cpu_one_core_percent": 97.16320821188809,
       "peak_process_bytes": 69386240
     }
-  }
+  },
+  "published_shared_dependency_sha256": {
+    "src/agents/governance/delegation_guard.py": "e4877930d1e1758d9c8fdf27dd38ca37e56bd0d1ccafaed319aabcf3eba6508a",
+    "src/agents/governance/agent_gate.py": "96ec0c96e1ca5eb07332b29d76076b97a0b050d6919d0eda97f01f136a3965ad",
+    "src/agents/collaborative/shared_memory.py": "7f727d4a13a28a1d0bd99085c6c52f6f09d718053a9be86695754545cbe40952"
+  },
+  "source_equivalence_note": "Original LF convention restored in the delegation guard after measurement; parsed AST is identical. Measured component hashes are unchanged; both shared dependency hash sets are retained."
 }

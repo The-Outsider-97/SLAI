@@ -9,6 +9,10 @@ The maintained branch is `SLAI-v.2.5`, base commit
 `c60223451e009e4a7238a87d60d755b1dd3783fe`, tree
 `c88d47e8549714895b3faabf2958192235a9e891`.
 This is the repaired implementation reviewed by Claude, including the merged #124.
+Final implemented code: `bd58149e3b1071b0e3326880497eb1c2e00fbddc` on
+`codex/agent-review-followup-v2.5`, [draft PR #125](https://github.com/The-Outsider-97/SLAI/pull/125).
+Initial implementation commit: `21cc04c9fd26dbd23f9be00441d96ffaf93bafa3`.
+Subsequent evidence-only changes do not alter this tested code.
 The earlier audit's failure to investigate the wider revert damage was a process
 error. Its incomplete source tree is not the baseline for this follow-up.
 
@@ -48,6 +52,8 @@ does not authorize resetting or rewriting that history.
 | P1 | Collaboration and Safety returned shallow copies of cached nested configuration. Collaboration could also serve cached policy after deletion and return an empty first load with TTL zero. | Detach nested values/defaults and recognize missing/changed files. Four original-behavior regressions failed; Evaluation's existing deep-copy implementation already passed. |
 | P1 | `recent_telemetry(limit)` returned the oldest window. Profiling events could occupy the bounded window used for recovery decisions. | Select the latest matching recovery window, retaining chronological output. Reproduced oldest-window and profiler-contamination failures. |
 | P1 | Full Handler recovery repeatedly deep-copied large historical evidence bodies that its decision algorithms never inspect. | Add an optional detached decision view to existing memory queries. It preserves current retry, strategy and failure-intelligence facts; ordinary queries retain full records. Equivalence and mutation-isolation tests pass. |
+| P1 | Safety text formatting eagerly read and copied the 45 KB configuration even when an explicit bound made the default irrelevant. A marker could also exceed a small requested limit. | Parse explicit bounds without an unused configuration read; retain live default/failure behavior for absent or invalid bounds, and cap long markers. A no-I/O regression and three short-bound cases failed before correction; all final follow-up tests pass. |
+| P1 | The condition-expiry test deferred closing its GovernanceCore until after temporary-directory deletion, leaving SQLite open on Windows. | Close the real core before cleanup with `contextlib.closing`; retain all approval/expiry assertions. The isolated test failed before the lifecycle fix. |
 | P1 | Eager package imports made unrelated functions require the phone SDK, and basic Safety/Evaluation infrastructure require ML frameworks. | Follow the existing `src.agents` lazy-export pattern. Keep declared public names and last-module-wins resolution. Missing optional SDKs still fail explicitly when requested. |
 | P1 | `train_domain_models.py` was absent although documented and tested. | Add a thin entrypoint to `src.training.domain_models.trainer.main`; no duplicate trainer or model. Existing CLI tests verify it. |
 | P1 | An Experimentation fault-injection test permanently replaced the shared singleton write method, causing order-dependent failures in Handler, Negotiation, Software, Verification and incident registration. | Scope the injected failure with `patch.object` and assert that real publication resumes afterward. The same ordered 13 cases changed from 11 failed/2 passed to 13 passed. |
@@ -145,33 +151,79 @@ python benchmarks/handler_alignment/benchmark.py --baseline-dir ../SLAI-review-b
 The benchmark reuses original component files inside the candidate dependency
 environment. It is not a comparison of complete independent deployments.
 
+The existing benchmark also gained a `safety_bound` workload. It compares the
+original helper against the candidate while keeping the hardened configuration
+loader common. Three fresh-process repetitions per variant, 50 warmups and
+1,000 timed calls use four fixed strings and a 64-character bound. All recorded
+outputs match. Median helper latency changed from 1,198.7 to 3.9 microseconds;
+P95 from 1,633.2 to 22.0 microseconds. This isolates an unnecessary configuration
+read and copy; it is **not** an overall Safety/SLAI speed or quality claim.
+CPU, memory, throughput, exact outputs and source hashes are in
+`benchmarks/handler_alignment/review_safety_bound_results.json`. Short-bound
+behavior intentionally changes to respect the requested limit and is tested
+separately. No configuration defaults are cached or silently ignored.
+
 ## Verification and remaining acceptance gates
 
-Final verification results and remaining failures are recorded in the accompanying
-machine-readable evidence. No counts from overlapping test runs should be added.
+Actual counts, exact pytest argument lists, result-file hashes, source hashes and
+failure identifiers are recorded in
+`benchmarks/review_followup/verification_results.json`. Runs overlap; their pass
+counts must not be added.
 
-Verified so far:
+| Verification | Result | Interpretation |
+| --- | --- | --- |
+| Consolidated changed-agent/integration scope, 22 selectors | 326 passed, one failed | The failure is Windows denying private artifact-directory resolution; this run preceded the final bounded-text and database-cleanup extension. |
+| Final Safety, evaluation evidence, optional imports and condition lifecycle | 109 passed | Covers the final helper/boundary changes and real condition-expiry behavior. |
+| Guard/Handler/coordination integration | 117 passed | Real GovernanceCore and existing concurrency/contract coverage. |
+| Ordered singleton-fault reproducer | Before: 11 failed, two passed; after: 13 passed | Same 13 nodes in the same order; no assertions removed. |
+| Claude's exact 40 nodes | Before: 12 passed/28 failed; after: 17 passed/23 failed | Remaining: 16 geometry dependency cases and seven missing legacy-trainer cases. |
+| Latest collection | 3,025 collected, one collection error | `train_vqc` is absent. Collection is not test execution. |
 
-- Latest guard/Handler/coordination integration: 117 passed.
-- Coordination/project/workflow/execution boundaries: 96 passed.
-- Handler regression and history contracts: 40 passed.
-- A broader order probe across Coordination, Handler, Software, Verification and
-  incident registration: 129 passed. The subsequently identified singleton fault
-  injection reproduced 11 failures in 13 ordered cases; after scoped cleanup,
-  that identical sequence passed all 13 cases.
-- Windows dictionary/CWD regression: one passed, with all original semantic assertions.
-- Evaluation/Safety/Alignment/Negotiation/import run: 164 passed, one Windows
-  access-denied artifact-path failure. Integrity/pin checks were retained.
-- Claude's exact 40 nodes: baseline 12 passed/28 failed; modified 17 passed/23
-  failed. Remaining: 16 missing geometry-package cases and seven legacy-trainer
-  cases. This is a fixed-node comparison, not the entire repository suite.
-
-The unfiltered initial `python -m pytest -q` stopped on three collection errors:
+The initial unfiltered `python -m pytest -q` stopped on three collection errors:
 optional phone SDK coupling, uninitialized pinned Splanner source, and missing
-`train_vqc`. The first two were addressed. Diagnostic continuation retains the
-remaining collection error explicitly. One diagnostic attempt stalled at 86%
-for more than 12 minutes and was interrupted; it has no completed-suite result.
-The instrumented rerun records individual failures and timeout traces.
+`train_vqc`. The first two were addressed. Diagnostic continuation retained the
+remaining collection error explicitly.
+
+The instrumented broad run did **not** finish: its last recorder snapshot shows
+2,499 passed, 83 failed, 24 skipped and one setup/teardown error among 2,607
+cases with completed reports. At that phase 3,013 cases were collected, leaving
+406 without completed reports. These are partial observations, **not** a final
+candidate suite result. That run had compiled the subsequently fixed singleton
+fault-injection and Windows fixture code. Additional persistence, communication,
+Reader and file-access failures were observed; not every remaining failure was
+individually diagnosed.
+
+The blocking trace identifies `ReaderAgent._run_coroutine_sync -> asyncio.run ->
+ProactorEventLoop._make_self_pipe -> socket._fallback_socketpair -> socket.accept`.
+The local Windows event loop could not finish initialization. An earlier attempt
+was also interrupted after its line-buffered output stopped advancing; that
+observation alone did not establish an application deadlock.
+
+An independent, stdlib-only filesystem probe created a private temporary directory,
+wrote/read its JSON file, and attempted strict directory resolution before and
+after rename. Both directory resolutions raised Windows error 5 while the file
+remained readable. This reproduces the artifact-path restriction without SLAI
+model code. Integrity, hash-pin and private-directory checks were kept intact.
+
+To reproduce the targeted checks from the repository root in PowerShell:
+
+```powershell
+$env:OMP_NUM_THREADS='1'; $env:MKL_NUM_THREADS='1'
+$env:SLAI_MODEL_SOURCE='local'; $env:SLAI_MODEL_OFFLINE='1'
+$env:TEMP=Join-Path (Get-Location) 'tmp/review-tests'; $env:TMP=$env:TEMP
+New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
+$selectors=Get-Content benchmarks/review_followup/target_selectors.json -Raw | ConvertFrom-Json
+python -m pytest -q @selectors --tb=short -o faulthandler_timeout=45
+$selectors=Get-Content benchmarks/review_followup/safety_followup_selectors.json -Raw | ConvertFrom-Json
+python -m pytest -q @selectors --tb=short
+$nodes=Get-Content benchmarks/review_followup/singleton_order_nodes.json -Raw | ConvertFrom-Json
+python -m pytest -q @nodes --tb=short
+python -m pytest -q
+```
+
+The final command currently encounters the genuine missing-VQC collection error.
+For diagnostic continuation only, use `--continue-on-collection-errors -o
+faulthandler_timeout=60`; it does not turn collection errors into a passing run.
 
 The environment lacks `trimesh`, `manifold3d`, `shapely` and `phonenumbers`.
 Installing them failed because PyPI DNS was unavailable. A separate writable-root
@@ -179,14 +231,16 @@ attempt at `C:\workspace` was denied by Windows. Native PyArrow imports also
 emitted access-violation diagnostics in early eager-import runs. These facts do
 not justify weakening geometry assertions or artifact checks.
 
-GitHub CI on the repaired base assigned runner ID 0 and executed zero steps.
+GitHub CI on the repaired base and the initial PR implementation assigned runner
+ID 0 and executed zero steps; all 14 recorded initial-PR jobs were unstarted.
 Claude reports account billing as the cause; the connector did not expose the
 annotation needed to independently confirm that cause. No CI verification is
 claimed. The foundation workflow also requires `uv.lock`, which is absent from
 the pinned tree and its path history; `uv` is unavailable locally. Dependency
 resolution and a valid lock must be completed in a network-enabled environment.
 
-Remaining work includes a completed whole-suite rerun after fixture cleanup, the absent VQC
+Remaining work includes a completed whole-suite rerun after fixture cleanup in an
+environment permitting its filesystem and event-loop operations, the absent VQC
 trainer contract, legacy LANTRA test migration, environment/dependency setup,
 successful remote CI, pinned reviewed anomaly artifacts, realistic independently
 labeled Safety/Evaluation traffic, and default-agent/remote-worker operational
