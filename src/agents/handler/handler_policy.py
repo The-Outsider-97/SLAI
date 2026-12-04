@@ -309,7 +309,7 @@ class HandlerPolicy:
 
     def evaluate_attempt(self, agent_name: str, *, normalized_failure: Optional[Mapping[str, Any]] = None,
                          context: Optional[Mapping[str, Any]] = None, attempted_retries: int = 0,
-                         max_retries: Optional[int] = None) -> PolicyDecision:
+                         max_retries: Optional[int] = None, reserve_probe: bool = True) -> PolicyDecision:
         """Return a full policy decision for an agent attempt."""
         agent = self._normalize_agent_name(agent_name)
         context_map = coerce_mapping(context)
@@ -423,7 +423,8 @@ class HandlerPolicy:
                         action=action,
                         correlation_id=correlation_id,
                     )
-                self._half_open_probes[agent] += 1
+                if reserve_probe:
+                    self._half_open_probes[agent] += 1
                 snapshot = self._snapshot_locked(agent)
                 return self._build_decision(
                     agent=agent,

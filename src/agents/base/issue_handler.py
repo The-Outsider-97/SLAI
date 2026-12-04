@@ -29,6 +29,8 @@ import difflib
 import traceback
 import inspect
 import importlib
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -40,10 +42,15 @@ from typing import Any, Deque, Dict, List, Optional, Tuple
 from .utils.config_loader import load_global_config, get_config_section
 from .utils.base_errors import *
 from .utils.base_helpers import *
+from .success_taxonomy import is_verified_recovery
+from ..governance.agent_gate import gate_after, governed_execution
+from ..governance.delegation_guard import check_delegable
 from logs.logger import get_logger, PrettyPrinter  # pyright: ignore[reportMissingImports]
 
 logger = get_logger("Issue Handler")
 printer = PrettyPrinter()
+
+_active_recovery: ContextVar[Optional[Dict[str, Any]]] = ContextVar("slai_recovery", default=None)
 
 IssueHandlerError = BaseError
 IssueHandlerConfigurationError = BaseConfigurationError
@@ -307,16 +314,48 @@ class IssueHandler:
         haystack = f"{ensure_text(error_info.get('error_type', ''))} {ensure_text(error_info.get('error_message', ''))}".lower()
         return any(token in haystack for token in ("timeout", "connection", "network", "busy", "temporary", "resource"))
 
+    @contextmanager
+    def recovery_scope(self, agent: Any, task_data: Any, *, max_invocations: int = 1,
+                       deadline: Optional[float] = None, allow_input_changes: bool = False):
+        """Bound a strategy's actual calls and reuse the Governance authority.
+
+        Handler owns the outer backoff and retry budget. Context-local state
+        prevents nested IssueHandler retries from multiplying that budget.
+        """
+        if _active_recovery.get() is not None:
+            raise IssueHandlerRuntimeError("Nested recovery scopes cannot reset an active retry budget.")
+        name = self._safe_agent_name(agent)
+        check_delegable(agent, target_name=name, action="perform_task", caller="HandlerAgent")
+        scope = {"agent": agent, "remaining": max_invocations, "deadline": deadline,
+                 "input_digest": stable_fingerprint(task_data), "allow_input_changes": allow_input_changes}
+        with governed_execution(name, task_data):
+            token = _active_recovery.set(scope)
+            try:
+                yield
+            finally:
+                _active_recovery.reset(token)
+
+    def _wait_before_retry(self, delay: float) -> None:
+        # A Handler-managed strategy must not add another hidden backoff.
+        if _active_recovery.get() is None and delay > 0:
+            time.sleep(delay)
+
     def _invoke_task(self, agent: Any, task_data: Any) -> Any:
-        perform_task = getattr(agent, "perform_task", None)
-        if not callable(perform_task):
-            raise IssueHandlerValidationError(
-                "Agent does not expose a callable 'perform_task' method.",
-                self.issue_config,
-                operation="perform_task",
-                context={"agent_type": type(agent).__name__},
-            )
-        return perform_task(task_data)
+        scope = _active_recovery.get()
+        if scope is not None:
+            if scope["agent"] is not agent or scope["remaining"] <= 0:
+                raise IssueHandlerRuntimeError("Recovery invocation budget exhausted.")
+            if scope["deadline"] is not None and time.monotonic() >= scope["deadline"]:
+                raise IssueHandlerRuntimeError("Recovery deadline exhausted.")
+            if not scope["allow_input_changes"] and stable_fingerprint(task_data) != scope["input_digest"]:
+                raise IssueHandlerRuntimeError("Recovery input change requires explicit authorization.")
+            scope["remaining"] -= 1
+        name = self._safe_agent_name(agent)
+        perform_task = check_delegable(agent, target_name=name, action="perform_task",
+                                       caller="HandlerAgent" if scope is not None else name)
+        with governed_execution(name, task_data) as decision:
+            result = perform_task(task_data)
+            return gate_after(name, task_data, result, decision) if is_verified_recovery(result) else result
 
     def _success_outcome(
         self,
@@ -329,6 +368,14 @@ class IssueHandler:
         metadata: Optional[Mapping[str, Any]] = None,
         handler_name: Optional[str] = None,
     ) -> IssueOutcome:
+        if not is_verified_recovery(result):
+            return self._failure_outcome(
+                strategy=strategy, reason="Recovery result did not affirm successful completion.",
+                error_info=error_info, result=result, handler_name=handler_name,
+                attempts=[RecoveryAttempt(strategy=strategy, success=False,
+                                          message="Returned result failed recovery verification.")],
+                metadata=metadata,
+            )
         return IssueOutcome(
             handled=True,
             recovered=True,
@@ -351,6 +398,7 @@ class IssueHandler:
         strategy: str,
         reason: str,
         error_info: Mapping[str, Any],
+        result: Any = None,
         handled: bool = True,
         attempts: Optional[List[RecoveryAttempt]] = None,
         metadata: Optional[Mapping[str, Any]] = None,
@@ -362,6 +410,7 @@ class IssueHandler:
             strategy=strategy,
             status="failed" if handled else "ignored",
             reason=reason,
+            result=result,
             handler_name=handler_name,
             error_type=ensure_text(error_info.get("error_type", "Exception")),
             error_message=ensure_text(error_info.get("error_message", "")),
@@ -622,7 +671,7 @@ def handle_network_error(agent: Any, task_data: Any, error_info: Mapping[str, An
     for attempt_number in range(1, handler.max_retry_attempts + 1):
         delay = handler.network_backoff_policy.compute_delay(attempt_number)
         if delay > 0:
-            time.sleep(delay)
+            handler._wait_before_retry(delay)
         try:
             result = handler._invoke_task(agent, task_data)
             attempts.append(RecoveryAttempt(strategy=strategy, success=True, message=f"Recovered after retry attempt {attempt_number}.", details={"attempt": attempt_number, "delay_seconds": delay}))
@@ -689,7 +738,7 @@ def handle_timeout_error(agent: Any, task_data: Any, error_info: Mapping[str, An
         except Exception as exc:
             attempts.append(RecoveryAttempt(strategy=strategy, success=False, message="Simplified input retry failed.", details={"kept_items": len(simplified)}, exception_type=type(exc).__name__))
 
-    if callable(getattr(agent, "use_lightweight_mode", None)):
+    if _active_recovery.get() is None and callable(getattr(agent, "use_lightweight_mode", None)):
         enabled = False
         try:
             agent.use_lightweight_mode(True)
@@ -728,7 +777,7 @@ def handle_runtime_error(agent: Any, task_data: Any, error_info: Mapping[str, An
             attempts.append(RecoveryAttempt(strategy=strategy, success=False, message="Reshape-based recovery failed.", details={"hook": "reshape_input_for_model"}, exception_type=type(exc).__name__))
 
     if handler.runtime_retry_delay_seconds > 0:
-        time.sleep(handler.runtime_retry_delay_seconds)
+        handler._wait_before_retry(handler.runtime_retry_delay_seconds)
 
     try:
         result = handler._invoke_task(agent, task_data)
@@ -795,7 +844,7 @@ def handle_resource_constraint(agent: Any, task_data: Any, error_info: Mapping[s
     attempts: List[RecoveryAttempt] = []
     for wait_time in handler.resource_wait_schedule[: handler.max_retry_attempts]:
         if wait_time > 0:
-            time.sleep(wait_time)
+            handler._wait_before_retry(wait_time)
         try:
             result = handler._invoke_task(agent, task_data)
             attempts.append(RecoveryAttempt(strategy=strategy, success=True, message="Recovered after waiting for resource availability.", details={"wait_seconds": wait_time}))

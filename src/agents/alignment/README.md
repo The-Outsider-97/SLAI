@@ -1,5 +1,29 @@
 # Alignment Agent Subsystem (`src/agents/alignment`)
 
+## Audited assessment and training contract
+
+Missing or low-confidence required evidence, failed required checks, contradictory
+evidence revisions and conflicting score aliases require review. Optional scores
+cannot certify authorization. Shared runtime state cannot mark a value model ready.
+Specialists are constructed on demand by the subsystem and share its private memory.
+The pure assessor can be imported without neural or scientific dependencies.
+
+The existing offline trainer uses shared tuning utilities for scoped deterministic
+CPU fitting and atomic immutable publication. It rejects duplicate pairs, conflicting
+labels and source leakage across groups. It records split IDs, runtime versions and
+both the existing untrained model and training-selected majority baseline. Synthetic
+test fixtures do not establish alignment quality. Every resulting bundle remains
+unapproved until independent data and operational review.
+
+```powershell
+python -m src.agents.alignment.train_models --data reviewed_pairs.jsonl --metadata dataset_metadata.json --out data/models/alignment/review_001 --seed 42
+```
+
+Oversight email requires explicit `from_addr` and `to_addr` configuration, uses TLS
+and a bounded timeout. No example recipient is used as a fallback.
+
+See [audit and verification](../../../docs/audits/handler_alignment.md).
+
 This directory contains SLAI’s alignment and governance subsystem: reusable components for bias/fairness auditing, ethical rule enforcement, causal counterfactual checks, value-model auditing, intervention reporting, and human-oversight orchestration.
 
 Unlike a single monolithic `AlignmentAgent` class, this package is organized as composable modules that can be orchestrated by a higher-level runtime.

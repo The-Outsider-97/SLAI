@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Mapping, MutableMapping, MutableSequence, Optional, Sequence, Tuple, Union
 
 from .handler_error import *
+from ...base.success_taxonomy import is_verified_recovery as is_recovered_result
 from logs.logger import get_logger, PrettyPrinter  # pyright: ignore[reportMissingImports]
 
 logger = get_logger("Handler Helpers")
@@ -722,25 +723,6 @@ def normalize_recovery_result(recovery_result: Optional[Mapping[str, Any]]) -> D
         },
         drop_none=True,
     )
-
-
-def is_recovered_result(result: Any) -> bool:
-    """Require affirmative recovery evidence, never mere presence of a result.
-
-    A failed/negative result takes precedence over contradictory success flags.
-    Degraded and unknown outcomes are not verified full recoveries.
-    """
-    if isinstance(result, Mapping):
-        status = str(result.get("status") or "").strip().lower()
-        if status in {"failed", "error", "cancelled", "canceled", "skipped", "not_applicable", "quarantined", "unknown", "degraded"}:
-            return False
-        if any(result.get(key) is False for key in ("ok", "success", "recovered", "handled")):
-            return False
-        return (
-            status in {"recovered", "ok", "success"}
-            or any(result.get(key) is True for key in ("ok", "success", "recovered"))
-        )
-    return result is True
 
 
 def build_telemetry_event(

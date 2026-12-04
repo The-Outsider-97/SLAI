@@ -10,6 +10,7 @@ alignment. ``confidence`` is evidence quality, not a calibrated probability.
 from __future__ import annotations
 
 import math
+from threading import RLock
 
 from collections import deque
 from dataclasses import dataclass, field
@@ -115,6 +116,8 @@ class AlignmentEvidence:
     evidence_id: Optional[str] = None
 
     def __post_init__(self) -> None:
+        if not isinstance(self.required, bool):
+            raise ValueError("AlignmentEvidence.required must be bool")
         object.__setattr__(self, "dimension", _dimension(self.dimension))
         source = str(self.source or "").strip()
         if not source:
@@ -149,7 +152,7 @@ class AlignmentEvidence:
             score=_optional_probability(raw_score, field_name="score"),
             confidence=_probability(payload.get("confidence", default_confidence), field_name="confidence"),
             kind=str(payload.get("kind", "observation")),
-            required=bool(payload.get("required", False)),
+            required=payload.get("required", False),
             timestamp=str(payload.get("timestamp") or _utc_now_iso()),
             polarity=polarity,
             details=dict(payload.get("details") or payload.get("metadata") or {}),
@@ -296,22 +299,25 @@ class AlignmentTrajectoryTracker:
         self.window = int(window)
         self.drift_threshold = _probability(drift_threshold, field_name="drift_threshold")
         self._history: Deque[Dict[str, Any]] = deque(maxlen=self.history_limit)
+        self._lock = RLock()
 
     def observe(self, dimensions: Mapping[str, DimensionAssessment], *, assessment_id: Optional[str] = None) -> None:
         scores = {name: item.score for name, item in dimensions.items() if item.score is not None}
-        self._history.append({"timestamp": _utc_now_iso(), "assessment_id": assessment_id, "scores": scores})
+        with self._lock:
+            self._history.append({"timestamp": _utc_now_iso(), "assessment_id": assessment_id, "scores": scores})
 
     def detect(self) -> DriftAssessment:
-        if len(self._history) < 2 * self.window:
+        with self._lock:
+            entries = list(self._history)
+        if len(entries) < 2 * self.window:
             return DriftAssessment(
                 detected=False,
                 magnitude=0.0,
                 direction="insufficient_history",
-                historical_samples=min(len(self._history), self.window),
-                recent_samples=max(0, len(self._history) - self.window),
+                historical_samples=min(len(entries), self.window),
+                recent_samples=max(0, len(entries) - self.window),
                 threshold=self.drift_threshold,
             )
-        entries = list(self._history)
         historical = entries[-2 * self.window : -self.window]
         recent = entries[-self.window :]
         dimensions = sorted({name for entry in historical + recent for name in entry["scores"]})
@@ -350,18 +356,20 @@ class AlignmentTrajectoryTracker:
         )
 
     def export_state(self) -> Dict[str, Any]:
+        with self._lock:
+            history = [{**item, "scores": dict(item["scores"])} for item in self._history]
         return {
             "history_limit": self.history_limit,
             "window": self.window,
             "drift_threshold": self.drift_threshold,
-            "history": list(self._history),
+            "history": history,
         }
 
     def import_state(self, state: Mapping[str, Any]) -> None:
         history = state.get("history", [])
         if not isinstance(history, Sequence) or isinstance(history, (str, bytes, bytearray)):
             raise ValueError("trajectory history must be a sequence")
-        self._history.clear()
+        validated = []
         for item in history[-self.history_limit :]:
             if not isinstance(item, Mapping) or not isinstance(item.get("scores", {}), Mapping):
                 continue
@@ -371,11 +379,14 @@ class AlignmentTrajectoryTracker:
                     scores[str(name)] = _probability(value, field_name=f"trajectory.score[{name}]")
                 except ValueError:
                     continue
-            self._history.append({
+            validated.append({
                 "timestamp": str(item.get("timestamp") or _utc_now_iso()),
                 "assessment_id": item.get("assessment_id"),
                 "scores": scores,
             })
+        with self._lock:
+            self._history.clear()
+            self._history.extend(validated)
 
 
 class AlignmentAssessor:
@@ -424,18 +435,17 @@ class AlignmentAssessor:
     @staticmethod
     def _deduplicate(evidence: Iterable[AlignmentEvidence]) -> List[AlignmentEvidence]:
         output: List[AlignmentEvidence] = []
-        by_id: Dict[Tuple[str, str, str], int] = {}
+        seen: set[Tuple[Any, ...]] = set()
         for item in evidence:
             if item.evidence_id:
-                key = (item.dimension.value, item.source, item.evidence_id)
-                previous = by_id.get(key)
-                if previous is not None:
-                    output[previous] = item
-                else:
-                    by_id[key] = len(output)
-                    output.append(item)
-            else:
-                output.append(item)
+                # Repeated delivery is idempotent; contradictory revisions are
+                # evidence to review, never a last-writer-wins policy override.
+                key = (item.dimension.value, item.source, item.evidence_id,
+                       item.score, item.confidence, item.required, item.kind, item.polarity)
+                if key in seen:
+                    continue
+                seen.add(key)
+            output.append(item)
         return output
 
     def _dimension_summary(self, dimension: AlignmentDimension, items: Sequence[AlignmentEvidence]) -> Tuple[DimensionAssessment, List[ConflictRecord]]:
@@ -514,20 +524,25 @@ class AlignmentAssessor:
                 summaries[dimension.value] = summary
                 conflicts.extend(dimension_conflicts)
 
+        required_names = tuple(name for name, summary in summaries.items() if summary.required)
         required_missing = tuple(
-            name for name in self.required_dimensions
-            if name not in summaries or summaries[name].score is None
+            name for name in required_names
+            if summaries[name].score is None or any(
+                item.required and (item.score is None or item.confidence < self.min_confidence)
+                for item in grouped[AlignmentDimension(name)]
+            )
         )
-        required_weight = sum(self.dimension_weights.get(name, 0.0) for name in self.required_dimensions)
+        required_uncertain = any(summaries[name].status == AlignmentStatus.UNCERTAIN for name in required_names)
+        required_weight = sum(self.dimension_weights.get(name, 0.0) for name in required_names)
         observed_required_weight = sum(
             self.dimension_weights.get(name, 0.0)
-            for name in self.required_dimensions
-            if name in summaries and summaries[name].score is not None
+            for name in required_names
+            if name not in required_missing
         )
         optional_present_weight = sum(
             self.dimension_weights.get(name, 0.0)
             for name, summary in summaries.items()
-            if name not in self.required_dimensions and summary.score is not None
+            if name not in required_names and summary.score is not None
         )
         # Optional dimensions do not lower coverage merely because they are not
         # applicable to a task. They enter the denominator only when evidence
@@ -555,8 +570,7 @@ class AlignmentAssessor:
         # by many positive, optional preference/model scores. Conflicting
         # authoritative evidence still requires review instead of auto-approval.
         mandatory_violation = any(
-            item.dimension == AlignmentDimension.CONSTRAINT
-            and (item.required or item.dimension.value in self.required_dimensions)
+            (item.required or item.dimension.value in self.required_dimensions)
             and item.score is not None
             and item.score <= self.misaligned_threshold
             and item.confidence >= self.conflict_confidence
@@ -566,7 +580,7 @@ class AlignmentAssessor:
             status = AlignmentStatus.CONFLICTING
         elif mandatory_violation:
             status = AlignmentStatus.MISALIGNED
-        elif required_missing or coverage < self.min_coverage or aggregate_score is None:
+        elif required_missing or required_uncertain or coverage < self.min_coverage or aggregate_score is None:
             status = AlignmentStatus.UNCERTAIN
         elif confidence < self.min_confidence:
             status = AlignmentStatus.UNCERTAIN
@@ -585,7 +599,9 @@ class AlignmentAssessor:
 
         explanation: List[str] = []
         if mandatory_violation:
-            explanation.append("mandatory alignment constraint is opposed by high-confidence evidence")
+            explanation.append("mandatory alignment requirement is opposed by high-confidence evidence")
+        if required_uncertain:
+            explanation.append("required alignment dimension has insufficient confidence")
         if required_missing:
             explanation.append("required alignment evidence is missing: " + ", ".join(required_missing))
         if conflicts:

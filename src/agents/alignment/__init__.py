@@ -1,32 +1,46 @@
-from .alignment_memory import *
-from .assessment import *
-from .bias_detection import *
-from .counterfactual_auditor import *
-from .ethical_constraints import *
-from .fairness_evaluator import *
-from .runtime import *
-from .learned_models import AlignmentModelBundle, RepresentationEncoder, ValueAlignmentScorer
-from .value_embedding_model import *
+"""Alignment public API with optional specialist dependencies loaded on demand."""
+from importlib import import_module
+
+_EXPORT_MODULES = {
+    'AlignmentAssessment': 'assessment',
+    'AlignmentAssessor': 'assessment',
+    'AlignmentDimension': 'assessment',
+    'AlignmentEvidence': 'assessment',
+    'AlignmentMemory': 'alignment_memory',
+    'AlignmentModelBundle': 'learned_models',
+    'AlignmentRuntimeHealth': 'runtime',
+    'AlignmentStatus': 'assessment',
+    'AlignmentSubsystem': 'runtime',
+    'AlignmentTrajectoryTracker': 'assessment',
+    'BiasDetector': 'bias_detection',
+    'ConflictRecord': 'assessment',
+    'ConstraintRecord': 'ethical_constraints',
+    'CounterfactualAuditor': 'counterfactual_auditor',
+    'CounterfactualScenario': 'counterfactual_auditor',
+    'DimensionAssessment': 'assessment',
+    'DriftAssessment': 'assessment',
+    'EthicalConstraints': 'ethical_constraints',
+    'EvidencePolarity': 'assessment',
+    'FairnessEvaluator': 'fairness_evaluator',
+    'RepresentationEncoder': 'learned_models',
+    'ValueAlignmentScorer': 'learned_models',
+    'ValueAuditor': 'value_embedding_model',
+    'ValueDataset': 'value_embedding_model',
+    'ValueEmbeddingModel': 'value_embedding_model',
+    'ValueTrainer': 'value_embedding_model',
+}
+
+__all__ = list(_EXPORT_MODULES)
 
 
-
-from .alignment_memory import __all__ as _alignment_memory_exports
-from .assessment import __all__ as _assessment_exports
-from .bias_detection import __all__ as _bias_detection_exports
-from .counterfactual_auditor import __all__ as _counterfactual_auditor_exports
-from .ethical_constraints import __all__ as _ethical_constraints_exports
-from .fairness_evaluator import __all__ as _fairness_evaluator_exports
-from .runtime import __all__ as _runtime_exports
-from .value_embedding_model import __all__ as _value_embedding_model_exports
+def __getattr__(name):
+    module = _EXPORT_MODULES.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(import_module(f".{module}", __name__), name)
+    globals()[name] = value
+    return value
 
 
-__all__ = [
-    *_alignment_memory_exports,
-    *_assessment_exports,
-    *_bias_detection_exports,
-    *_counterfactual_auditor_exports,
-    *_ethical_constraints_exports,
-    *_fairness_evaluator_exports,
-    *_runtime_exports,
-    *_value_embedding_model_exports,
-] # type: ignore
+def __dir__():
+    return sorted(set(globals()) | set(__all__))
