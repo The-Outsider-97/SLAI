@@ -25,7 +25,7 @@ concurrency:
 jobs:
 
   handler-alignment:
-    name: Handler and Alignment audit
+    name: Agent audit regressions
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -44,6 +44,12 @@ jobs:
       - name: Verify real recovery, governance, training and artifact loading
         run: |
           python -m pytest -q tests/agents/test_handler_alignment_audit.py tests/agents/test_alignment_training_audit.py tests/agents/test_alignment_learned_models_v24.py
+      - name: Verify Evaluation and Safety evidence and training contracts
+        env:
+          SLAI_MODEL_SOURCE: local
+          MPLBACKEND: Agg
+        run: |
+          python -m pytest -q tests/agents/test_evaluation_agent_core_v24.py tests/agents/test_evaluation_subsystem_v24.py tests/agents/test_evaluation_test_generator.py tests/agents/test_evaluation_safety_evidence.py tests/agents/test_safety_training_validation.py tests/agents/test_safety_agent_integration.py
 
   foundation:
     name: Foundation CI

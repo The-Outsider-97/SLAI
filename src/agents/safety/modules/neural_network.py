@@ -34,6 +34,7 @@ import numpy as np
 
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from threading import RLock
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
 from ...base.modules.activation_engine import *  # noqa: F401,F403 - retained package compatibility
@@ -573,9 +574,9 @@ class NeuralNetwork:
         self.updated_at = self.created_at
         seed = coerce_int(self.nn_config.get("deterministic_seed"), 1337)
         self.rng = random.Random(seed)
-        if coerce_bool(self.nn_config.get("set_seed_on_init"), True):
-            random.seed(seed)
-            np.random.seed(seed)
+        self._state_lock = RLock()
+        # All fitting/initialization randomness uses self.rng. Resetting process
+        # generators here would change unrelated agents' experiments.
         self._validate_architecture()
         self._configure_loss_function()
         self._configure_optimizer_hyperparameters(initial=True)
@@ -1087,156 +1088,158 @@ class NeuralNetwork:
         print_every_n_epochs: Optional[int] = None,
         save_best_model_path: Optional[str] = None,
     ) -> TrainingRunSummary:
-        epochs = coerce_int(epochs, 0, minimum=1, maximum=coerce_int(self.nn_config.get("max_epochs", 10000), 10000, minimum=1))
-        learning_rate = self._optimizer_bounds(initial_learning_rate)
-        effective_batch = coerce_int(batch_size, 1, minimum=1, maximum=coerce_int(self.nn_config.get("max_batch_size", 4096), 4096, minimum=1))
-        data = self._normalize_dataset(training_data, context="training")
-        if not data:
-            raise NeuralNetworkDataError("Training data is empty.", {"operation": "train"})
-        validation = self._normalize_dataset(validation_data, context="validation") if validation_data is not None else None
-        if save_best_model_path and coerce_bool(self.nn_config.get("save_best_requires_validation"), False) and not validation:
-            raise NeuralNetworkDataError("save_best_model_path requires validation data by policy.", {"path_fingerprint": fingerprint(save_best_model_path)})
+        with self._state_lock:
+            epochs = coerce_int(epochs, 0, minimum=1, maximum=coerce_int(self.nn_config.get("max_epochs", 10000), 10000, minimum=1))
+            learning_rate = self._optimizer_bounds(initial_learning_rate)
+            effective_batch = coerce_int(batch_size, 1, minimum=1, maximum=coerce_int(self.nn_config.get("max_batch_size", 4096), 4096, minimum=1))
+            data = self._normalize_dataset(training_data, context="training")
+            if not data:
+                raise NeuralNetworkDataError("Training data is empty.", {"operation": "train"})
+            validation = self._normalize_dataset(validation_data, context="validation") if validation_data is not None else None
+            if save_best_model_path and coerce_bool(self.nn_config.get("save_best_requires_validation"), False) and not validation:
+                raise NeuralNetworkDataError("save_best_model_path requires validation data by policy.", {"path_fingerprint": fingerprint(save_best_model_path)})
 
-        opt_kwargs = {
-            "momentum_coefficient": momentum_coefficient if momentum_coefficient is not None else self.nn_config.get("momentum_coefficient", 0.9),
-            "weight_decay_lambda": weight_decay_lambda if weight_decay_lambda is not None else self.nn_config.get("weight_decay_lambda", 0.0),
-            "gradient_clip_value": gradient_clip_value if gradient_clip_value is not None else self.nn_config.get("gradient_clip_value"),
-            "adagrad_epsilon": adagrad_epsilon if adagrad_epsilon is not None else self.nn_config.get("adagrad_epsilon", 1e-8),
-            "adam_beta1": adam_beta1 if adam_beta1 is not None else self.adam_beta1,
-            "adam_beta2": adam_beta2 if adam_beta2 is not None else self.adam_beta2,
-            "adam_epsilon": adam_epsilon_opt if adam_epsilon_opt is not None else self.adam_epsilon,
-        }
-        log_every = print_every_n_epochs or max(1, coerce_int(get_nested(self.nn_config, "telemetry.log_every_n_epochs", 10), 10, minimum=1))
-        current_lr = learning_rate
-        best_val_loss = float("inf")
-        best_state: Optional[List[Dict[str, Any]]] = None
-        best_adam_timestep = 0
-        epochs_no_improve = 0
-        run = TrainingRunSummary(run_id=generate_identifier("nnrun"), started_at=utc_iso(), epochs_requested=epochs)
-        self.training_history.clear()
-        self._set_training_mode(True)
-        if self.optimizer_name == "adam":
-            self.adam_global_timestep = 0
-        restore_best = coerce_bool(self.nn_config.get("restore_best_weights", True), True)
-        try:
-            for epoch in range(epochs):
-                if coerce_bool(self.nn_config.get("shuffle_training_data", True), True):
-                    self.rng.shuffle(data)
-                total_loss = 0.0
-                samples_processed = 0
-                for start in range(0, len(data), effective_batch):
-                    batch = data[start:start + effective_batch]
-                    if not batch:
-                        continue
-                    x = np.asarray([features for features, _ in batch], dtype=np.float64)
-                    y = np.asarray([targets for _, targets in batch], dtype=np.float64)
-                    predictions, caches = self._forward_batch(x, training=True)
-                    loss = self._batch_loss(y, predictions)
-                    gradients = self._backward_batch(
-                        y,
-                        predictions,
-                        caches,
-                        weight_decay_lambda=coerce_float(opt_kwargs["weight_decay_lambda"], 0.0, minimum=0.0),
-                        gradient_clip_value=opt_kwargs["gradient_clip_value"],
-                    )
-                    self._apply_batch_gradients(gradients, current_lr, **opt_kwargs)
-                    total_loss += loss * len(batch)
-                    samples_processed += len(batch)
-                avg_loss = total_loss / max(1, samples_processed)
-                val_loss: Optional[float] = None
-                val_accuracy: Optional[float] = None
-                if validation:
-                    metrics = self.evaluate(validation, batch_size=effective_batch)
-                    val_loss = metrics.get("loss")
-                    val_accuracy = metrics.get("accuracy")
-                    if val_loss is not None and val_loss < best_val_loss - early_stopping_min_delta:
-                        best_val_loss = val_loss
-                        epochs_no_improve = 0
-                        best_state = copy.deepcopy(self.get_weights_biases(include_optimizer_state=True))
-                        best_adam_timestep = self.adam_global_timestep
-                        if save_best_model_path:
-                            self.save_model(save_best_model_path)
-                    else:
-                        epochs_no_improve += 1
+            opt_kwargs = {
+                "momentum_coefficient": momentum_coefficient if momentum_coefficient is not None else self.nn_config.get("momentum_coefficient", 0.9),
+                "weight_decay_lambda": weight_decay_lambda if weight_decay_lambda is not None else self.nn_config.get("weight_decay_lambda", 0.0),
+                "gradient_clip_value": gradient_clip_value if gradient_clip_value is not None else self.nn_config.get("gradient_clip_value"),
+                "adagrad_epsilon": adagrad_epsilon if adagrad_epsilon is not None else self.nn_config.get("adagrad_epsilon", 1e-8),
+                "adam_beta1": adam_beta1 if adam_beta1 is not None else self.adam_beta1,
+                "adam_beta2": adam_beta2 if adam_beta2 is not None else self.adam_beta2,
+                "adam_epsilon": adam_epsilon_opt if adam_epsilon_opt is not None else self.adam_epsilon,
+            }
+            log_every = print_every_n_epochs or max(1, coerce_int(get_nested(self.nn_config, "telemetry.log_every_n_epochs", 10), 10, minimum=1))
+            current_lr = learning_rate
+            best_val_loss = float("inf")
+            best_state: Optional[List[Dict[str, Any]]] = None
+            best_adam_timestep = 0
+            epochs_no_improve = 0
+            run = TrainingRunSummary(run_id=generate_identifier("nnrun"), started_at=utc_iso(), epochs_requested=epochs)
+            self.training_history.clear()
+            self._set_training_mode(True)
+            if self.optimizer_name == "adam":
+                self.adam_global_timestep = 0
+            restore_best = coerce_bool(self.nn_config.get("restore_best_weights", True), True)
+            try:
+                for epoch in range(epochs):
+                    if coerce_bool(self.nn_config.get("shuffle_training_data", True), True):
+                        self.rng.shuffle(data)
+                    total_loss = 0.0
+                    samples_processed = 0
+                    for start in range(0, len(data), effective_batch):
+                        batch = data[start:start + effective_batch]
+                        if not batch:
+                            continue
+                        x = np.asarray([features for features, _ in batch], dtype=np.float64)
+                        y = np.asarray([targets for _, targets in batch], dtype=np.float64)
+                        predictions, caches = self._forward_batch(x, training=True)
+                        loss = self._batch_loss(y, predictions)
+                        gradients = self._backward_batch(
+                            y,
+                            predictions,
+                            caches,
+                            weight_decay_lambda=coerce_float(opt_kwargs["weight_decay_lambda"], 0.0, minimum=0.0),
+                            gradient_clip_value=opt_kwargs["gradient_clip_value"],
+                        )
+                        self._apply_batch_gradients(gradients, current_lr, **opt_kwargs)
+                        total_loss += loss * len(batch)
+                        samples_processed += len(batch)
+                    avg_loss = total_loss / max(1, samples_processed)
+                    val_loss: Optional[float] = None
+                    val_accuracy: Optional[float] = None
+                    if validation:
+                        metrics = self.evaluate(validation, batch_size=effective_batch)
+                        val_loss = metrics.get("loss")
+                        val_accuracy = metrics.get("accuracy")
+                        if val_loss is not None and val_loss < best_val_loss - early_stopping_min_delta:
+                            best_val_loss = val_loss
+                            epochs_no_improve = 0
+                            best_state = copy.deepcopy(self.get_weights_biases(include_optimizer_state=True))
+                            best_adam_timestep = self.adam_global_timestep
+                            if save_best_model_path:
+                                self.save_model(save_best_model_path)
+                        else:
+                            epochs_no_improve += 1
 
-                record = TrainingEpochRecord(epoch=epoch + 1, loss=avg_loss, learning_rate=current_lr, samples=samples_processed, validation_loss=val_loss, validation_accuracy=val_accuracy)
-                self.training_history.append(record)
-                limit = coerce_int(get_nested(self.nn_config, "telemetry.history_limit", 500), 500, minimum=1)
-                if len(self.training_history) > limit:
-                    self.training_history = self.training_history[-limit:]
-                if verbose and (epoch + 1) % log_every == 0:
-                    logger.info("Neural network training telemetry: %s", safe_log_payload("nn_epoch", {"epoch": epoch + 1, "loss": avg_loss, "learning_rate": current_lr, "validation_loss": val_loss, "validation_accuracy": val_accuracy}))
-                if early_stopping_patience and validation and epochs_no_improve >= early_stopping_patience:
-                    record.stopped = True
-                    run.early_stopped = True
-                    break
-                current_lr = self._apply_lr_schedule(learning_rate, current_lr, epoch, epochs, lr_scheduler_name, lr_decay_rate, lr_decay_steps)
+                    record = TrainingEpochRecord(epoch=epoch + 1, loss=avg_loss, learning_rate=current_lr, samples=samples_processed, validation_loss=val_loss, validation_accuracy=val_accuracy)
+                    self.training_history.append(record)
+                    limit = coerce_int(get_nested(self.nn_config, "telemetry.history_limit", 500), 500, minimum=1)
+                    if len(self.training_history) > limit:
+                        self.training_history = self.training_history[-limit:]
+                    if verbose and (epoch + 1) % log_every == 0:
+                        logger.info("Neural network training telemetry: %s", safe_log_payload("nn_epoch", {"epoch": epoch + 1, "loss": avg_loss, "learning_rate": current_lr, "validation_loss": val_loss, "validation_accuracy": val_accuracy}))
+                    if early_stopping_patience and validation and epochs_no_improve >= early_stopping_patience:
+                        record.stopped = True
+                        run.early_stopped = True
+                        break
+                    current_lr = self._apply_lr_schedule(learning_rate, current_lr, epoch, epochs, lr_scheduler_name, lr_decay_rate, lr_decay_steps)
 
-            if validation and restore_best and best_state is not None:
-                self.set_weights_biases(best_state, include_optimizer_state=True)
-                self.adam_global_timestep = best_adam_timestep
-                run.best_weights_restored = True
+                if validation and restore_best and best_state is not None:
+                    self.set_weights_biases(best_state, include_optimizer_state=True)
+                    self.adam_global_timestep = best_adam_timestep
+                    run.best_weights_restored = True
 
-            run.epochs_completed = len(self.training_history)
-            run.samples_seen = sum(item.samples for item in self.training_history)
-            run.best_validation_loss = None if best_val_loss == float("inf") else best_val_loss
-            run.final_loss = self.training_history[-1].loss if self.training_history else None
-            run.finished_at = utc_iso()
-            run.model_fingerprint = self.model_fingerprint()
-            self.last_training_summary = run
-            self.updated_at = utc_iso()
-            return run
-        except SecurityError:
-            raise
-        except Exception as exc:
-            # wrap_security_exception intentionally has no `message=` argument.
-            raise wrap_security_exception(
-                exc,
-                operation="train",
-                error_type=SecurityErrorType.UNSAFE_MODEL_STATE,
-                context={"model_id": self.model_id, "epochs_requested": epochs},
-                component="neural_network.train",
-                severity=SecuritySeverity.CRITICAL,
-            ) from exc
-        finally:
-            self._set_training_mode(False)
+                run.epochs_completed = len(self.training_history)
+                run.samples_seen = sum(item.samples for item in self.training_history)
+                run.best_validation_loss = None if best_val_loss == float("inf") else best_val_loss
+                run.final_loss = self.training_history[-1].loss if self.training_history else None
+                run.finished_at = utc_iso()
+                run.model_fingerprint = self.model_fingerprint()
+                self.last_training_summary = run
+                self.updated_at = utc_iso()
+                return run
+            except SecurityError:
+                raise
+            except Exception as exc:
+                # wrap_security_exception intentionally has no `message=` argument.
+                raise wrap_security_exception(
+                    exc,
+                    operation="train",
+                    error_type=SecurityErrorType.UNSAFE_MODEL_STATE,
+                    context={"model_id": self.model_id, "epochs_requested": epochs},
+                    component="neural_network.train",
+                    severity=SecuritySeverity.CRITICAL,
+                ) from exc
+            finally:
+                self._set_training_mode(False)
 
     def evaluate(self, test_data: Union[List[Tuple[List[float], List[float]]], Tuple[np.ndarray, np.ndarray], np.ndarray], batch_size: Optional[int] = 32) -> Dict[str, float]:
-        data = self._normalize_dataset(test_data, context="evaluation")
-        if not data:
-            return {"loss": 0.0, "accuracy": 0.0, "precision": 0.0, "recall": 0.0, "f1_score": 0.0}
-        self._set_training_mode(False)
-        total_loss = 0.0
-        tp = fp = tn = fn = 0
-        multiclass_correct = 0
-        effective_batch = coerce_int(batch_size, 32, minimum=1, maximum=max(1, len(data)))
-        for start in range(0, len(data), effective_batch):
-            batch = data[start:start + effective_batch]
-            x = np.asarray([features for features, _ in batch], dtype=np.float64)
-            y = np.asarray([targets for _, targets in batch], dtype=np.float64)
-            outputs, _ = self._forward_batch(x, training=False)
-            total_loss += self._batch_loss(y, outputs) * len(batch)
-            for prediction, target in zip(outputs, y):
-                if self.problem_type == "binary_classification":
-                    predicted = 1 if prediction[0] >= self.binary_threshold else 0
-                    truth = int(round(float(target[0])))
-                    tp += int(predicted == 1 and truth == 1)
-                    fp += int(predicted == 1 and truth == 0)
-                    tn += int(predicted == 0 and truth == 0)
-                    fn += int(predicted == 0 and truth == 1)
-                elif self.problem_type == "multiclass_classification":
-                    multiclass_correct += int(int(np.argmax(prediction)) == int(np.argmax(target)))
-        count = len(data)
-        metrics: Dict[str, float] = {"loss": total_loss / count}
-        if self.problem_type == "binary_classification":
-            accuracy = (tp + tn) / count
-            precision = tp / (tp + fp) if (tp + fp) else 0.0
-            recall = tp / (tp + fn) if (tp + fn) else 0.0
-            f1 = 2.0 * precision * recall / (precision + recall) if precision + recall else 0.0
-            metrics.update({"accuracy": accuracy, "precision": precision, "recall": recall, "f1_score": f1, "tp": float(tp), "fp": float(fp), "tn": float(tn), "fn": float(fn)})
-        elif self.problem_type == "multiclass_classification":
-            metrics["accuracy"] = multiclass_correct / count
-        return metrics
+        with self._state_lock:
+            data = self._normalize_dataset(test_data, context="evaluation")
+            if not data:
+                return {"loss": 0.0, "accuracy": 0.0, "precision": 0.0, "recall": 0.0, "f1_score": 0.0}
+            self._set_training_mode(False)
+            total_loss = 0.0
+            tp = fp = tn = fn = 0
+            multiclass_correct = 0
+            effective_batch = coerce_int(batch_size, 32, minimum=1, maximum=max(1, len(data)))
+            for start in range(0, len(data), effective_batch):
+                batch = data[start:start + effective_batch]
+                x = np.asarray([features for features, _ in batch], dtype=np.float64)
+                y = np.asarray([targets for _, targets in batch], dtype=np.float64)
+                outputs, _ = self._forward_batch(x, training=False)
+                total_loss += self._batch_loss(y, outputs) * len(batch)
+                for prediction, target in zip(outputs, y):
+                    if self.problem_type == "binary_classification":
+                        predicted = 1 if prediction[0] >= self.binary_threshold else 0
+                        truth = int(round(float(target[0])))
+                        tp += int(predicted == 1 and truth == 1)
+                        fp += int(predicted == 1 and truth == 0)
+                        tn += int(predicted == 0 and truth == 0)
+                        fn += int(predicted == 0 and truth == 1)
+                    elif self.problem_type == "multiclass_classification":
+                        multiclass_correct += int(int(np.argmax(prediction)) == int(np.argmax(target)))
+            count = len(data)
+            metrics: Dict[str, float] = {"loss": total_loss / count}
+            if self.problem_type == "binary_classification":
+                accuracy = (tp + tn) / count
+                precision = tp / (tp + fp) if (tp + fp) else 0.0
+                recall = tp / (tp + fn) if (tp + fn) else 0.0
+                f1 = 2.0 * precision * recall / (precision + recall) if precision + recall else 0.0
+                metrics.update({"accuracy": accuracy, "precision": precision, "recall": recall, "f1_score": f1, "tp": float(tp), "fp": float(fp), "tn": float(tn), "fn": float(fn)})
+            elif self.problem_type == "multiclass_classification":
+                metrics["accuracy"] = multiclass_correct / count
+            return metrics
 
     # ------------------------------------------------------------------
     # Gradient verification (development / CI)
@@ -1249,46 +1252,68 @@ class NeuralNetwork:
         layers are rejected because finite-difference checking of BN requires a
         multi-sample batch contract.
         """
-        if any(layer.use_batch_norm or layer.dropout_rate > 0.0 for layer in self.layers):
-            raise NeuralNetworkDataError("gradient_check requires batch_norm=False and dropout=0 for all layers.")
-        x = np.asarray([self._coerce_sample(features, expected_length=self.num_inputs, context="gradient_check.features")], dtype=np.float64)
-        y = np.asarray([self._coerce_sample(targets, expected_length=self._expected_target_length(), context="gradient_check.targets")], dtype=np.float64)
-        p, caches = self._forward_batch(x, training=False)
-        analytical = self._backward_batch(y, p, caches, weight_decay_lambda=0.0, gradient_clip_value=None)
-        checked = 0
-        max_relative_error = 0.0
-        for layer_idx, layer in enumerate(self.layers):
-            for neuron_idx, neuron in enumerate(layer.neurons):
-                for weight_idx in range(len(neuron.weights)):
+        with self._state_lock:
+            if any(layer.use_batch_norm or layer.dropout_rate > 0.0 for layer in self.layers):
+                raise NeuralNetworkDataError("gradient_check requires batch_norm=False and dropout=0 for all layers.")
+            x = np.asarray([self._coerce_sample(features, expected_length=self.num_inputs, context="gradient_check.features")], dtype=np.float64)
+            y = np.asarray([self._coerce_sample(targets, expected_length=self._expected_target_length(), context="gradient_check.targets")], dtype=np.float64)
+            p, caches = self._forward_batch(x, training=False)
+            analytical = self._backward_batch(y, p, caches, weight_decay_lambda=0.0, gradient_clip_value=None)
+            checked = 0
+            max_relative_error = 0.0
+            for layer_idx, layer in enumerate(self.layers):
+                for neuron_idx, neuron in enumerate(layer.neurons):
+                    for weight_idx in range(len(neuron.weights)):
+                        if checked >= max_parameters:
+                            break
+                        original = neuron.weights[weight_idx]
+                        neuron.weights[weight_idx] = original + epsilon
+                        plus, _ = self._forward_batch(x, training=False)
+                        loss_plus = self._batch_loss(y, plus)
+                        neuron.weights[weight_idx] = original - epsilon
+                        minus, _ = self._forward_batch(x, training=False)
+                        loss_minus = self._batch_loss(y, minus)
+                        neuron.weights[weight_idx] = original
+                        numerical = (loss_plus - loss_minus) / (2.0 * epsilon)
+                        expected = float(analytical[layer_idx]["weights"][neuron_idx, weight_idx])
+                        denominator = max(1e-12, abs(numerical) + abs(expected))
+                        error = abs(numerical - expected) / denominator
+                        max_relative_error = max(max_relative_error, error)
+                        checked += 1
                     if checked >= max_parameters:
                         break
-                    original = neuron.weights[weight_idx]
-                    neuron.weights[weight_idx] = original + epsilon
-                    plus, _ = self._forward_batch(x, training=False)
-                    loss_plus = self._batch_loss(y, plus)
-                    neuron.weights[weight_idx] = original - epsilon
-                    minus, _ = self._forward_batch(x, training=False)
-                    loss_minus = self._batch_loss(y, minus)
-                    neuron.weights[weight_idx] = original
-                    numerical = (loss_plus - loss_minus) / (2.0 * epsilon)
-                    expected = float(analytical[layer_idx]["weights"][neuron_idx, weight_idx])
-                    denominator = max(1e-12, abs(numerical) + abs(expected))
-                    error = abs(numerical - expected) / denominator
-                    max_relative_error = max(max_relative_error, error)
-                    checked += 1
                 if checked >= max_parameters:
                     break
-            if checked >= max_parameters:
-                break
-        return {"checked_parameters": checked, "max_relative_error": max_relative_error, "tolerance": tolerance, "passed": max_relative_error <= tolerance}
+            return {"checked_parameters": checked, "max_relative_error": max_relative_error, "tolerance": tolerance, "passed": max_relative_error <= tolerance}
 
     # ------------------------------------------------------------------
     # Prediction / state / persistence
     # ------------------------------------------------------------------
 
     def predict(self, inputs: List[float]) -> List[float]:
-        self._set_training_mode(False)
-        return self.feed_forward_sample(inputs, None)
+        """Infer without mutating training caches, dropout state, or global RNGs."""
+        with self._state_lock:
+            current = self._coerce_sample(inputs, expected_length=self.num_inputs, context="inference.features")
+            for idx, layer in enumerate(self.layers):
+                # Inputs were checked once per layer. Rechecking and copying
+                # the same vector for every neuron dominated scalar inference.
+                raw = [
+                    _safe_float(neuron._call_activation_fn(_safe_float(
+                        sum(w * value for w, value in zip(neuron.weights, current)) + neuron.bias,
+                        context="weighted_sum",
+                    )), context="activation")
+                    for neuron in layer.neurons
+                ]
+                if layer.use_batch_norm:
+                    raw = [
+                        layer.bn_gamma[i] * ((value - layer.running_mean[i]) /
+                        math.sqrt(max(layer.running_variance[i], 0.0) + layer.bn_epsilon)) + layer.bn_beta[i]
+                        for i, value in enumerate(raw)
+                    ]
+                current = [_safe_float(value, context="layer_output") for value in raw]
+                if idx == len(self.layers) - 1 and self.output_layer_activation_is_softmax:
+                    current = list(softmax(current))
+            return [_safe_float(value, context="network_output") for value in current]
 
     def predict_proba(self, inputs: List[float]) -> List[float]:
         outputs = self.predict(inputs)
@@ -1306,14 +1331,16 @@ class NeuralNetwork:
         return probabilities
 
     def get_weights_biases(self, *, include_optimizer_state: bool = False) -> List[Dict[str, Any]]:
-        return [layer.to_dict(include_optimizer_state=include_optimizer_state) for layer in self.layers]
+        with self._state_lock:
+            return [layer.to_dict(include_optimizer_state=include_optimizer_state) for layer in self.layers]
 
     def set_weights_biases(self, network_params: List[Dict[str, Any]], *, include_optimizer_state: bool = True) -> None:
-        if len(network_params) != len(self.layers):
-            raise NeuralNetworkPersistenceError("Network layer count does not match configured architecture.", {"expected": len(self.layers), "actual": len(network_params)})
-        for layer, state in zip(self.layers, network_params):
-            layer.load_state(state, include_optimizer_state=include_optimizer_state)
-        self.updated_at = utc_iso()
+        with self._state_lock:
+            if len(network_params) != len(self.layers):
+                raise NeuralNetworkPersistenceError("Network layer count does not match configured architecture.", {"expected": len(self.layers), "actual": len(network_params)})
+            for layer, state in zip(self.layers, network_params):
+                layer.load_state(state, include_optimizer_state=include_optimizer_state)
+            self.updated_at = utc_iso()
 
     def model_card(self, *, redacted: bool = False) -> Dict[str, Any]:
         card = {

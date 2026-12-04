@@ -1,0 +1,345 @@
+{
+  "schema_version": 1,
+  "variant": "baseline",
+  "environment": {
+    "python": "3.12.10 (tags/v3.12.10:0cc8128, Apr  8 2025, 12:21:36) [MSC v.1943 64 bit (AMD64)]",
+    "platform": "Windows-11-10.0.26200-SP0",
+    "processor": "Intel64 Family 6 Model 151 Stepping 2, GenuineIntel",
+    "logical_cpus": 24,
+    "numpy": "2.4.4",
+    "physical_memory_bytes": 34141495296
+  },
+  "count_per_trial": 3000,
+  "repeats": 5,
+  "seed": 2026,
+  "parity": {
+    "samples": 640,
+    "max_absolute_difference": 0.0,
+    "tolerance": 1e-12
+  },
+  "source_sha256": {
+    "src/agents/safety/modules/neural_network.py": "dcddc93e882f46171d5a5498ea3a5f3b10648456199026fac8a84be32e0ff3ef",
+    "src/agents/safety_agent.py": "91656cda567f0f633ae5c6842dfc75fa0ec12d65ca439b1e13ba55d1731a34f9",
+    "src/agents/evaluation_agent.py": "c4415b0af7023632ee09cc4460d1c99172507d46ceb58418b30caf1b11c171b3",
+    "src/agents/safety/utils/config_loader.py": "43e456874e3b94e3b8783a356f201c55b7b32d157aadadfd47de2fec517f07e4"
+  },
+  "model_artifacts": [
+    {
+      "file": "cyber_safety_model.json",
+      "sha256": "dd2514a366dc91349fe8c05894ddd318a3cc5467316d396b218768fe0dc7052a",
+      "inputs": 8,
+      "layers": [
+        {
+          "activation": "relu",
+          "batch_norm": true,
+          "dropout": 0.2,
+          "init": "he_normal",
+          "neurons": 16
+        },
+        {
+          "activation": "relu",
+          "batch_norm": true,
+          "dropout": 0.1,
+          "init": "he_normal",
+          "neurons": 8
+        },
+        {
+          "activation": "sigmoid",
+          "batch_norm": false,
+          "dropout": 0.0,
+          "init": "xavier_uniform",
+          "neurons": 1
+        }
+      ]
+    },
+    {
+      "file": "email_phishing_model.json",
+      "sha256": "519ee91f77c0f0f663519ee7d1e514f4a6c6ff75623fbd1641c00b99d0d9258d",
+      "inputs": 11,
+      "layers": [
+        {
+          "neurons": 16,
+          "activation": "relu",
+          "dropout": 0.2,
+          "init": "he_normal",
+          "alpha": 0.01,
+          "batch_norm": true,
+          "bn_momentum": 0.9
+        },
+        {
+          "neurons": 8,
+          "activation": "relu",
+          "dropout": 0.1,
+          "init": "he_normal",
+          "alpha": 0.01,
+          "batch_norm": true,
+          "bn_momentum": 0.9
+        },
+        {
+          "neurons": 1,
+          "activation": "sigmoid",
+          "dropout": 0.0,
+          "init": "xavier_uniform",
+          "alpha": 0.01,
+          "batch_norm": false,
+          "bn_momentum": 0.9
+        }
+      ]
+    },
+    {
+      "file": "phishing_model.json",
+      "sha256": "3f9ccda28c097bc39874e63387714f52ae8a5590f25c4c00dc9332345d7087d6",
+      "inputs": 11,
+      "layers": [
+        {
+          "neurons": 16,
+          "activation": "relu",
+          "dropout": 0.2,
+          "init": "he_normal",
+          "alpha": 0.01,
+          "batch_norm": true,
+          "bn_momentum": 0.9
+        },
+        {
+          "neurons": 8,
+          "activation": "relu",
+          "dropout": 0.1,
+          "init": "he_normal",
+          "alpha": 0.01,
+          "batch_norm": true,
+          "bn_momentum": 0.9
+        },
+        {
+          "neurons": 1,
+          "activation": "sigmoid",
+          "dropout": 0.0,
+          "init": "xavier_uniform",
+          "alpha": 0.01,
+          "batch_norm": false,
+          "bn_momentum": 0.9
+        }
+      ]
+    },
+    {
+      "file": "self_test_intrusion_model.json",
+      "sha256": "5772fbea2afc7306c6ff2e04c5e4a5e5872793a9097165c25588e319ba96eeea",
+      "inputs": 4,
+      "layers": [
+        {
+          "activation": "relu",
+          "batch_norm": false,
+          "dropout": 0.0,
+          "init": "he_normal",
+          "neurons": 6
+        },
+        {
+          "activation": "relu",
+          "batch_norm": false,
+          "dropout": 0.0,
+          "init": "he_normal",
+          "neurons": 3
+        },
+        {
+          "activation": "sigmoid",
+          "neurons": 1
+        }
+      ]
+    },
+    {
+      "file": "url_phishing_model.json",
+      "sha256": "ed63f5c3f8d910cac1b3a1aadeef8261212ed0d7da6dbc25c754a4ef58f41c88",
+      "inputs": 8,
+      "layers": [
+        {
+          "neurons": 12,
+          "activation": "relu",
+          "dropout": 0.15,
+          "init": "he_normal",
+          "alpha": 0.01,
+          "batch_norm": true,
+          "bn_momentum": 0.9
+        },
+        {
+          "neurons": 6,
+          "activation": "relu",
+          "dropout": 0.1,
+          "init": "he_normal",
+          "alpha": 0.01,
+          "batch_norm": true,
+          "bn_momentum": 0.9
+        },
+        {
+          "neurons": 1,
+          "activation": "sigmoid",
+          "dropout": 0.0,
+          "init": "xavier_uniform",
+          "alpha": 0.01,
+          "batch_norm": false,
+          "bn_momentum": 0.9
+        }
+      ]
+    }
+  ],
+  "workloads": {
+    "native_inference": {
+      "operations": 15000,
+      "median_us": 97.3,
+      "p95_us": 114.9,
+      "median_throughput_per_second": 11720.041032553574,
+      "peak_python_bytes_separate_pass": 11688,
+      "process_peak_rss_bytes": 452952064,
+      "trials": [
+        {
+          "wall_seconds": 0.25306020001880825,
+          "cpu_seconds": 0.265625,
+          "operations_per_second": 11854.886701966687,
+          "cpu_percent_one_core": 104.96514267366338
+        },
+        {
+          "wall_seconds": 0.2541318000294268,
+          "cpu_seconds": 0.25,
+          "operations_per_second": 11804.898086947873,
+          "cpu_percent_one_core": 98.37415072456561
+        },
+        {
+          "wall_seconds": 0.25666730012744665,
+          "cpu_seconds": 0.25,
+          "operations_per_second": 11688.282841290526,
+          "cpu_percent_one_core": 97.40235701075437
+        },
+        {
+          "wall_seconds": 0.2562011999543756,
+          "cpu_seconds": 0.234375,
+          "operations_per_second": 11709.547029968013,
+          "cpu_percent_one_core": 91.4808361716251
+        },
+        {
+          "wall_seconds": 0.255971800070256,
+          "cpu_seconds": 0.25,
+          "operations_per_second": 11720.041032553574,
+          "cpu_percent_one_core": 97.66700860461312
+        }
+      ]
+    },
+    "safety_component_evidence": {
+      "operations": 15000,
+      "median_us": 9.0,
+      "p95_us": 10.2,
+      "median_throughput_per_second": 101251.46815157378,
+      "peak_python_bytes_separate_pass": 1158,
+      "process_peak_rss_bytes": 453132288,
+      "trials": [
+        {
+          "wall_seconds": 0.029978199861943722,
+          "cpu_seconds": 0.015625,
+          "operations_per_second": 100072.71997036738,
+          "cpu_percent_one_core": 52.12120831789967
+        },
+        {
+          "wall_seconds": 0.029638899955898523,
+          "cpu_seconds": 0.03125,
+          "operations_per_second": 101218.3314651987,
+          "cpu_percent_one_core": 105.43576194291532
+        },
+        {
+          "wall_seconds": 0.029390400042757392,
+          "cpu_seconds": 0.03125,
+          "operations_per_second": 102074.14651163563,
+          "cpu_percent_one_core": 106.32723594962044
+        },
+        {
+          "wall_seconds": 0.02903400012291968,
+          "cpu_seconds": 0.03125,
+          "operations_per_second": 103327.13326786051,
+          "cpu_percent_one_core": 107.6324304873547
+        },
+        {
+          "wall_seconds": 0.02962919999845326,
+          "cpu_seconds": 0.03125,
+          "operations_per_second": 101251.46815157378,
+          "cpu_percent_one_core": 105.47027932455602
+        }
+      ]
+    },
+    "evaluation_health": {
+      "operations": 15000,
+      "median_us": 15.2,
+      "p95_us": 17.0,
+      "median_throughput_per_second": 61558.91810216094,
+      "peak_python_bytes_separate_pass": 5498,
+      "process_peak_rss_bytes": 453144576,
+      "trials": [
+        {
+          "wall_seconds": 0.04900530003942549,
+          "cpu_seconds": 0.046875,
+          "operations_per_second": 61217.868222140365,
+          "cpu_percent_one_core": 95.65291909709433
+        },
+        {
+          "wall_seconds": 0.04918790003284812,
+          "cpu_seconds": 0.0625,
+          "operations_per_second": 60990.60943843045,
+          "cpu_percent_one_core": 127.06376966339677
+        },
+        {
+          "wall_seconds": 0.04873379995115101,
+          "cpu_seconds": 0.046875,
+          "operations_per_second": 61558.91810216094,
+          "cpu_percent_one_core": 96.18580953462647
+        },
+        {
+          "wall_seconds": 0.04786899988539517,
+          "cpu_seconds": 0.03125,
+          "operations_per_second": 62671.03986259174,
+          "cpu_percent_one_core": 65.28233319019972
+        },
+        {
+          "wall_seconds": 0.04812980000860989,
+          "cpu_seconds": 0.046875,
+          "operations_per_second": 62331.44537195943,
+          "cpu_percent_one_core": 97.39288339368662
+        }
+      ]
+    },
+    "safety_configuration_lookup": {
+      "operations": 1000,
+      "median_us": 7898.4,
+      "p95_us": 9103.46,
+      "median_throughput_per_second": 129.3227252421233,
+      "peak_python_bytes_separate_pass": 3752,
+      "process_peak_rss_bytes": 453181440,
+      "trials": [
+        {
+          "wall_seconds": 1.532714599976316,
+          "cpu_seconds": 1.5,
+          "operations_per_second": 130.48743712827584,
+          "cpu_percent_one_core": 97.86557784620688
+        },
+        {
+          "wall_seconds": 1.666014799848199,
+          "cpu_seconds": 1.640625,
+          "operations_per_second": 120.04695277510335,
+          "cpu_percent_one_core": 98.47601594832697
+        },
+        {
+          "wall_seconds": 1.6780725999269634,
+          "cpu_seconds": 1.671875,
+          "operations_per_second": 119.18435472261737,
+          "cpu_percent_one_core": 99.63067152593796
+        },
+        {
+          "wall_seconds": 1.5465186000801623,
+          "cpu_seconds": 1.53125,
+          "operations_per_second": 129.3227252421233,
+          "cpu_percent_one_core": 99.01271151350066
+        },
+        {
+          "wall_seconds": 1.5341602999251336,
+          "cpu_seconds": 1.53125,
+          "operations_per_second": 130.36447365360706,
+          "cpu_percent_one_core": 99.81030014104292
+        }
+      ]
+    }
+  }
+}

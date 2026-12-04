@@ -99,7 +99,7 @@ class ComplianceChecker:
         self.report_thresholds = dict(self.compliance_config.get("report_thresholds", {}))
         self.weights = dict(self.compliance_config.get("weights", {}))
         self._validate_configuration()
-        self.memory = memory or SecureMemory.shared()
+        self.memory = memory if memory is not None else SecureMemory.shared()
         if self.enable_memory_bootstrap:
             self.memory.bootstrap_if_empty()
         self.control_evaluators: Dict[str, Callable[[Mapping[str, Any], str, str], ControlEvaluation]] = {
@@ -605,4 +605,4 @@ if __name__ == "__main__":
     Evaluate = Checker.evaluate_compliance()
 
     printer.status("Public API", Evaluate, "success" if Evaluate.get("decision") in {"allow", "review"} else "error")
-    print("\n== Task run successfully ==\n")
+    print("\n== Task run successfully ==\n")

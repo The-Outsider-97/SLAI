@@ -109,7 +109,7 @@ class AdaptiveSecurity:
         self.config = load_global_config()
         self.adaptive_config = get_config_section("adaptive_security")
         self._validate_configuration()
-        self.memory = memory or SecureMemory.shared()
+        self.memory = memory if memory is not None else SecureMemory.shared()
         self.safety_features = safety_features or SafetyFeatures()
         self.rate_limit = coerce_int(self._cfg("rate_limit", 30), 30, minimum=1)
         self.input_size_limit = coerce_int(self._cfg("input_size_limit", 65536), 65536, minimum=1)

@@ -108,7 +108,7 @@ class SecureHacker:
     ) -> None:
         self.config = load_global_config()
         self.hacker_config = get_config_section("secure_hacker") or {}
-        self.memory = memory or SecureMemory.shared()
+        self.memory = memory if memory is not None else SecureMemory.shared()
         self.safety_guard = safety_guard or SafetyGuard(memory=self.memory)
         self.cyber_safety = cyber_safety or CyberSafetyModule(memory=self.memory)
         self.adaptive_security = adaptive_security or AdaptiveSecurity(memory=self.memory)

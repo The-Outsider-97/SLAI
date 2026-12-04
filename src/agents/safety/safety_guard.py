@@ -109,7 +109,7 @@ class SafetyGuard:
         self.config = load_global_config()
         self.complience_config = get_config_section("safety_guard")  # backwards compatibility
         self.guard_config = self.complience_config
-        self.memory = memory or SecureMemory.shared()
+        self.memory = memory if memory is not None else SecureMemory.shared()
         self.enabled = coerce_bool(self.guard_config.get("enabled", True), True)
         self.strict_config_validation = coerce_bool(self.guard_config.get("strict_config_validation", True), True)
         self.max_text_length = coerce_int(self.guard_config.get("max_text_length", 8192), 8192, minimum=1)

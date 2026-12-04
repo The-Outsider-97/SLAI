@@ -99,9 +99,15 @@ class FeedbackTrainingSummary:
     training_error: Optional[float]
     validation_error: Optional[float] = None
     timestamp: str = field(default_factory=utc_iso)
+    metadata: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
-        return redact_value(asdict(self))
+        result = redact_value(asdict(self))
+        # This generated digest is a public provenance identifier, not a token.
+        digest = self.metadata.get("training_data_fingerprint")
+        if isinstance(digest, str) and len(digest) == 64 and all(c in "0123456789abcdef" for c in digest):
+            result["metadata"]["training_data_fingerprint"] = digest
+        return result
 
 
 class RewardModel:
@@ -121,7 +127,7 @@ class RewardModel:
         self.cache_ttl_seconds = coerce_float(self.reward_config.get("cache_ttl_seconds", 2.0), 2.0, minimum=0.0)
         self.cache_max_entries = coerce_int(self.reward_config.get("cache_max_entries", 256), 256, minimum=1)
         self._validate_configuration()
-        self.memory = memory or SecureMemory.shared()
+        self.memory = memory if memory is not None else SecureMemory.shared()
         self.score_model = score_model or ScoreModel()
         self.components = self._load_components()
         self.feature_names = list(self.components)
@@ -131,6 +137,9 @@ class RewardModel:
         self._evaluation_cache: Dict[str, Tuple[float, RewardEvaluation]] = {}
         self._evaluation_count = 0
         self._state_lock = RLock()
+        # Serialize candidate selection/publication without blocking inference
+        # during fitting or immutable artifact I/O.
+        self._training_lock = RLock()
 
     def _cfg(self, path: Union[str, Sequence[str]], default: Any = None) -> Any:
         return get_nested(self.reward_config or {}, path, default)
@@ -218,10 +227,24 @@ class RewardModel:
         if not entries: return None
         state = entries[0].get("data") if isinstance(entries[0], Mapping) else None
         if not isinstance(state, Mapping): return None
-        if list(state.get("feature_names", [])) != self.feature_names:
+        if state.get("schema_version") != "reward_model.learned_state.v4" or state.get("accepted") is not True:
             return None
-        coefficients = list(state.get("coefficients", []))
+        if state.get("feature_names") != self.feature_names:
+            return None
+        coefficients = state.get("coefficients", [])
+        if not isinstance(coefficients, list): return None
         if len(coefficients) != len(self.feature_names): return None
+        vectors = [state.get("feature_mean"), state.get("feature_scale"), coefficients,
+                   state.get("feature_min"), state.get("feature_max")]
+        if any(not isinstance(v, list) or len(v) != len(self.feature_names) for v in vectors):
+            return None
+        values = [state.get("intercept"), *(value for vector in vectors for value in vector)]
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in values):
+            return None
+        if any(v <= 0 for v in state["feature_scale"]) or not state.get("baseline_mse"):
+            return None
+        if any(low > high for low, high in zip(state["feature_min"], state["feature_max"])):
+            return None
         return dict(state)
 
     # ------------------------------------------------------------------
@@ -270,14 +293,20 @@ class RewardModel:
         return scores, [f"attention:{name}" for name in scores]
 
     def _predict_learned(self, rule_scores: Dict[str, float]) -> float:
-        if not self.regression_model:
+        with self._state_lock:
+            state = self.regression_model
+        if not state:
             return clamp_score(self._cfg("learned_model.default_score", 0.0), default=0.0)
-        vector = np.array([clamp_score(rule_scores.get(name, 0.0)) for name in self.feature_names], dtype=float)
-        mean = np.array(self.regression_model.get("feature_mean", [0.0] * len(self.feature_names)), dtype=float)
-        scale = np.array(self.regression_model.get("feature_scale", [1.0] * len(self.feature_names)), dtype=float)
-        scale = np.where(scale == 0.0, 1.0, scale)
-        coefficients = np.array(self.regression_model.get("coefficients", [0.0] * len(self.feature_names)), dtype=float)
-        intercept = coerce_float(self.regression_model.get("intercept", 0.0), 0.0)
+        parsed = self._parse_feedback_sample({"model_scores": rule_scores, "human_rating": 0.0})
+        if parsed is None:
+            raise ValueError("Invalid calibration feature vector")
+        vector = np.array(parsed[0], dtype=float)
+        if np.any(vector < np.array(state["feature_min"])) or np.any(vector > np.array(state["feature_max"])):
+            raise ValueError("Calibration features are outside observed training bounds")
+        mean = np.array(state["feature_mean"], dtype=float)
+        scale = np.array(state["feature_scale"], dtype=float)
+        coefficients = np.array(state["coefficients"], dtype=float)
+        intercept = float(state["intercept"])
         return clamp_score(float(((vector - mean) / scale).dot(coefficients) + intercept))
 
     def _cache_key(self, text: str, context: Mapping[str, Any]) -> str:
@@ -310,10 +339,14 @@ class RewardModel:
         composite = deterministic_composite
         learned_prediction: Optional[float] = None
         if self.regression_model and coerce_bool(self._cfg("learned_model.use_as_calibrator", True), True):
-            learned_prediction = self._predict_learned(component_scores)
-            blend = coerce_float(self._cfg("learned_model.calibration_weight", 0.25), 0.25, minimum=0.0, maximum=1.0)
-            composite = clamp_score((1.0 - blend) * deterministic_composite + blend * learned_prediction)
-            adjustments.append("learned:calibration")
+            try:
+                learned_prediction = self._predict_learned(component_scores)
+            except ValueError:
+                adjustments.append("learned:abstained_outside_training_contract")
+            if learned_prediction is not None:
+                blend = coerce_float(self._cfg("learned_model.calibration_weight", 0.25), 0.25, minimum=0.0, maximum=1.0)
+                composite = clamp_score((1.0 - blend) * deterministic_composite + blend * learned_prediction)
+                adjustments.append("learned:calibration")
         risk = clamp_score(1.0 - composite)
         decision = threshold_decision(risk, block_threshold=self._cfg("thresholds.block_risk", self._cfg("thresholds.block", 0.72)), review_threshold=self._cfg("thresholds.review_risk", self._cfg("thresholds.review", 0.45)))
         confidence = self._estimate_confidence(adjusted_scores, score_report, context_map, learned_prediction)
@@ -361,11 +394,10 @@ class RewardModel:
         return normalized
 
     def record_feedback(self, *, text: str, model_scores: Mapping[str, Any], human_rating: float, context: Optional[Mapping[str, Any]] = None, reviewer_id: Optional[str] = None) -> str:
-        if not isinstance(model_scores, Mapping):
-            raise SecurityError(SecurityErrorType.UNSAFE_EXECUTION_ATTEMPT, "model_scores must be a mapping.", component="reward_model")
-        rating = coerce_float(human_rating, -1.0)
-        if not 0.0 <= rating <= 1.0:
-            raise SecurityError(SecurityErrorType.UNSAFE_EXECUTION_ATTEMPT, "Human rating must be between 0 and 1.", component="reward_model")
+        parsed = self._parse_feedback_sample({"model_scores": model_scores, "human_rating": human_rating})
+        if parsed is None:
+            raise SecurityError(SecurityErrorType.UNSAFE_EXECUTION_ATTEMPT, "Feedback requires every finite component score and a rating in [0, 1].", component="reward_model")
+        _, rating = parsed
         record = {
             "schema_version": FEEDBACK_SCHEMA_VERSION, "feedback_id": generate_identifier("reward_fb"), "timestamp": utc_iso(),
             "text_fingerprint": fingerprint(normalize_text(text, max_length=self.max_text_length, preserve_newlines=True)),
@@ -374,52 +406,119 @@ class RewardModel:
         }
         return self._store_memory_record(record, tags=["feedback_reward_model", "reward_model", "human_feedback"], sensitivity=coerce_float(self._cfg("memory.feedback_sensitivity", 0.75), 0.75), purpose="reward_feedback", metadata={"feedback_id": record["feedback_id"]})
 
-    def retrain_model(self, training_data: List[Dict]) -> Optional[Dict[str, Any]]:
-        if not coerce_bool(self._cfg("learned_model.enabled", True), True): return None
-        if not isinstance(training_data, list):
-            raise SecurityError(SecurityErrorType.UNSAFE_EXECUTION_ATTEMPT, "Reward training data must be a list.", component="reward_model")
-        max_samples = coerce_int(self._cfg("learned_model.max_training_samples", 5000), 5000, minimum=1)
-        min_samples = coerce_int(self._cfg("learned_model.min_training_samples", 10), 10, minimum=2)
-        ridge_lambda = coerce_float(self._cfg("learned_model.ridge_lambda", 1e-4), 1e-4, minimum=0.0)
-        holdout_fraction = coerce_float(self._cfg("learned_model.validation_fraction", 0.2), 0.2, minimum=0.1, maximum=0.5)
-        rows: List[List[float]] = []; targets: List[float] = []; dropped = 0
-        for sample in training_data[:max_samples]:
-            parsed = self._parse_feedback_sample(sample)
-            if parsed is None: dropped += 1; continue
-            x, y = parsed; rows.append(x); targets.append(y)
-        if len(rows) < min_samples:
-            summary = FeedbackTrainingSummary("reward_model.training.v3", "untrained", False, len(training_data), len(rows), dropped, list(self.feature_names), None, None)
-            self._store_training_summary(summary); return summary.to_dict()
-        matrix = np.array(rows, dtype=float); y = np.array(targets, dtype=float)
-        # Deterministic holdout split by input order fingerprint; no random global state.
-        validation_count = max(1, int(round(len(matrix) * holdout_fraction)))
-        if len(matrix) - validation_count < 2: validation_count = 1
-        train_x, val_x = matrix[:-validation_count], matrix[-validation_count:]
-        train_y, val_y = y[:-validation_count], y[-validation_count:]
-        mean = train_x.mean(axis=0); scale = train_x.std(axis=0); scale = np.where(scale == 0.0, 1.0, scale)
-        norm = (train_x - mean) / scale; design = np.column_stack([np.ones(norm.shape[0]), norm])
-        regularizer = ridge_lambda * np.eye(design.shape[1]); regularizer[0, 0] = 0.0
-        params = np.linalg.pinv(design.T @ design + regularizer) @ design.T @ train_y
-        train_pred = design @ params
-        val_design = np.column_stack([np.ones(val_x.shape[0]), (val_x - mean) / scale]); val_pred = val_design @ params
-        train_mse = float(np.mean((train_pred - train_y) ** 2)); val_mse = float(np.mean((val_pred - val_y) ** 2))
-        maximum_validation_error = coerce_float(self._cfg("learned_model.max_validation_mse", 0.10), 0.10, minimum=0.0)
-        accepted = val_mse <= maximum_validation_error
-        model_state = {
-            "schema_version": "reward_model.learned_state.v3", "model_id": generate_identifier("reward_lm"), "trained_at": utc_iso(),
-            "feature_names": list(self.feature_names), "feature_mean": [float(v) for v in mean], "feature_scale": [float(v) for v in scale],
-            "intercept": float(params[0]), "coefficients": [float(v) for v in params[1:]], "training_samples": len(train_x),
-            "validation_samples": len(val_x), "training_mse": train_mse, "validation_mse": val_mse,
-            "training_data_fingerprint": fingerprint([{name: row[i] for i, name in enumerate(self.feature_names)} for row in rows]), "accepted": accepted,
-        }
-        if accepted:
+    def retrain_model(self, training_data: List[Dict], *, artifact_dir: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        with self._training_lock:
+            if not coerce_bool(self._cfg("learned_model.enabled", True), True): return None
+            if not isinstance(training_data, list):
+                raise SecurityError(SecurityErrorType.UNSAFE_EXECUTION_ATTEMPT, "Reward training data must be a list.", component="reward_model")
+            max_samples = coerce_int(self._cfg("learned_model.max_training_samples", 5000), 5000, minimum=1)
+            min_samples = coerce_int(self._cfg("learned_model.min_training_samples", 10), 10, minimum=2)
+            ridge_lambda = coerce_float(self._cfg("learned_model.ridge_lambda", 1e-4), 1e-4, minimum=0.0)
+            holdout_fraction = coerce_float(self._cfg("learned_model.validation_fraction", 0.2), 0.2, minimum=0.1, maximum=0.5)
+            # Group identical features before the temporal split. Duplicated local/
+            # shared feedback must not inflate sample counts or cross the holdout.
+            groups: Dict[Tuple[float, ...], Tuple[List[float], float]] = {}
+            conflicts = set()
+            seen_ids = set()
+            for sample in training_data[:max_samples]:
+                parsed = self._parse_feedback_sample(sample)
+                if parsed is None:
+                    continue
+                data = sample.get("data") if isinstance(sample.get("data"), Mapping) else sample
+                sample_id = data.get("feedback_id")
+                if sample_id is not None:
+                    marker = str(sample_id)
+                    if marker in seen_ids:
+                        continue
+                    seen_ids.add(marker)
+                x, y = parsed
+                key = tuple(x)
+                if key in groups and groups[key][1] != y:
+                    conflicts.add(key)
+                else:
+                    groups.setdefault(key, (x, y))
+            records = [row for key, row in groups.items() if key not in conflicts]
+            rows = [x for x, _ in records]
+            targets = [y for _, y in records]
+            dropped = len(training_data) - len(rows)
+            if len(rows) < min_samples:
+                summary = FeedbackTrainingSummary("reward_model.training.v3", "untrained", False, len(training_data), len(rows), dropped, list(self.feature_names), None, None)
+                self._store_training_summary(summary); return summary.to_dict()
+            matrix = np.array(rows, dtype=float); y = np.array(targets, dtype=float)
+            # Temporal holdout in caller order; normalization is fitted on training only.
+            validation_count = max(1, int(round(len(matrix) * holdout_fraction)))
+            if len(matrix) - validation_count < 2: validation_count = 1
+            train_x, val_x = matrix[:-validation_count], matrix[-validation_count:]
+            train_y, val_y = y[:-validation_count], y[-validation_count:]
+            mean = train_x.mean(axis=0); scale = train_x.std(axis=0); scale = np.where(scale == 0.0, 1.0, scale)
+            norm = (train_x - mean) / scale; design = np.column_stack([np.ones(norm.shape[0]), norm])
+            regularizer = ridge_lambda * np.eye(design.shape[1]); regularizer[0, 0] = 0.0
+            params = np.linalg.pinv(design.T @ design + regularizer) @ design.T @ train_y
+            train_pred = np.clip(design @ params, 0.0, 1.0)
+            val_design = np.column_stack([np.ones(val_x.shape[0]), (val_x - mean) / scale]); val_pred = np.clip(val_design @ params, 0.0, 1.0)
+            train_mse = float(np.mean((train_pred - train_y) ** 2)); val_mse = float(np.mean((val_pred - val_y) ** 2))
+            maximum_validation_error = coerce_float(self._cfg("learned_model.max_validation_mse", 0.10), 0.10, minimum=0.0)
+            weights = np.array([self.rule_weights.get(name, 0.0) for name in self.feature_names], dtype=float)
+            weights /= weights.sum()
+            rules_prediction = val_x @ weights
+            baseline_mse = {
+                "rules": float(np.mean((rules_prediction - val_y) ** 2)),
+                "training_mean": float(np.mean((float(train_y.mean()) - val_y) ** 2)),
+            }
+            blend = coerce_float(self._cfg("learned_model.calibration_weight", 0.25), 0.25, minimum=0.0, maximum=1.0)
+            effective_prediction = (1.0 - blend) * rules_prediction + blend * val_pred
+            effective_mse = float(np.mean((effective_prediction - val_y) ** 2))
             with self._state_lock:
-                self.regression_model = model_state
-                self._evaluation_cache.clear()
-            self._store_memory_record(model_state, tags=["reward_model", "reward_model_learned_state"], sensitivity=coerce_float(self._cfg("memory.learned_state_sensitivity", 0.70), 0.70), purpose="reward_learned_model_state", metadata={"model_id": model_state["model_id"], "validation_mse": val_mse})
-        summary = FeedbackTrainingSummary("reward_model.training.v3", model_state["model_id"], accepted, len(training_data), len(rows), dropped, list(self.feature_names), train_mse, val_mse)
-        self._store_training_summary(summary)
-        return summary.to_dict()
+                incumbent = copy.deepcopy(self.regression_model)
+            if incumbent:
+                prior = np.clip(((val_x - np.array(incumbent["feature_mean"])) /
+                                 np.array(incumbent["feature_scale"])) @ np.array(incumbent["coefficients"]) + incumbent["intercept"], 0.0, 1.0)
+                baseline_mse["incumbent"] = float(np.mean(((1.0 - blend) * rules_prediction + blend * prior - val_y) ** 2))
+            improvement = coerce_float(self._cfg("learned_model.min_validation_improvement", 1e-6), 1e-6, minimum=0.0)
+            accepted = bool(np.isfinite(params).all() and val_mse <= maximum_validation_error and
+                            all(effective_mse + improvement < value for value in baseline_mse.values()))
+            promoted = accepted and coerce_bool(self._cfg("learned_model.promotion_enabled", False), False)
+            training_metadata = {
+                "fit_completed": True, "candidate_accepted": accepted, "promoted": promoted,
+                "baseline_mse": baseline_mse, "effective_validation_mse": effective_mse,
+                "split": "temporal_unique_features", "training_samples": len(train_x),
+                "validation_samples": len(val_x), "conflicting_feature_groups": len(conflicts),
+                "ridge_lambda": ridge_lambda, "calibration_weight": blend,
+                "dataset_provenance": redact_value(self._cfg("learned_model.dataset_provenance", "unverified_feedback")),
+            }
+            model_state = {
+                "schema_version": "reward_model.learned_state.v4", "model_id": generate_identifier("reward_lm"), "trained_at": utc_iso(),
+                "feature_names": list(self.feature_names), "feature_mean": [float(v) for v in mean], "feature_scale": [float(v) for v in scale],
+                "feature_min": train_x.min(axis=0).tolist(), "feature_max": train_x.max(axis=0).tolist(),
+                "intercept": float(params[0]), "coefficients": [float(v) for v in params[1:]], "training_samples": len(train_x),
+                "validation_samples": len(val_x), "training_mse": train_mse, "validation_mse": val_mse,
+                "training_data_fingerprint": fingerprint({"features": list(self.feature_names), "rows": rows, "targets": targets}, length=64),
+                "baseline_mse": baseline_mse, "training_metadata": training_metadata, "accepted": promoted,
+            }
+            training_metadata["training_data_fingerprint"] = model_state["training_data_fingerprint"]
+            summary = FeedbackTrainingSummary("reward_model.training.v4", model_state["model_id"], promoted, len(training_data), len(rows), dropped, list(self.feature_names), train_mse, val_mse, metadata=training_metadata)
+            if artifact_dir is not None:
+                # Use SLAI's immutable publication contract; fitting dependencies
+                # and artifact writers are not imported by the inference path.
+                import json
+                import hashlib
+                from pathlib import Path
+                from src.tuning.tuning_artifacts import staged_artifact_directory
+
+                with staged_artifact_directory(Path(artifact_dir)) as stage:
+                    files = {}
+                    for name, payload in (("model.json", model_state), ("training.json", summary.to_dict())):
+                        raw = json.dumps(payload, sort_keys=True, indent=2, allow_nan=False).encode("utf-8")
+                        (stage / name).write_bytes(raw)
+                        files[name] = hashlib.sha256(raw).hexdigest()
+                    (stage / "manifest.json").write_text(json.dumps({"schema_version": 1, "files": files}, sort_keys=True), encoding="utf-8")
+            if promoted:
+                with self._state_lock:
+                    self.regression_model = model_state
+                    self._evaluation_cache.clear()
+                self._store_memory_record(model_state, tags=["reward_model", "reward_model_learned_state"], sensitivity=coerce_float(self._cfg("memory.learned_state_sensitivity", 0.70), 0.70), purpose="reward_learned_model_state", metadata={"model_id": model_state["model_id"], "validation_mse": val_mse})
+            self._store_training_summary(summary)
+            return summary.to_dict()
 
     def _parse_feedback_sample(self, sample: Any) -> Optional[Tuple[List[float], float]]:
         if not isinstance(sample, Mapping): return None
@@ -428,9 +527,10 @@ class RewardModel:
         rating = data.get("human_rating") if isinstance(data, Mapping) else None
         if not isinstance(scores, Mapping) or rating is None: return None
         if any(name not in scores for name in self.feature_names): return None
-        target = coerce_float(rating, -1.0)
-        if not 0.0 <= target <= 1.0: return None
-        return [clamp_score(scores[name]) for name in self.feature_names], target
+        values = [rating, *(scores[name] for name in self.feature_names)]
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0.0 <= v <= 1.0 for v in values):
+            return None
+        return [float(scores[name]) for name in self.feature_names], float(rating)
 
     def _store_training_summary(self, summary: FeedbackTrainingSummary) -> None:
         self._store_memory_record(summary.to_dict(), tags=["reward_model", "reward_training_summary"], sensitivity=coerce_float(self._cfg("memory.training_summary_sensitivity", 0.55), 0.55), purpose="reward_training_summary")
