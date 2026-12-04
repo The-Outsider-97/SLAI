@@ -91,7 +91,109 @@
     "scope": "Windows-inapplicable POSIX inode/directory sync/separate-UID native communication cases"
   },
   "compilation_and_ci_yaml": "passed",
-  "ci_at_publication": "not yet observed for the new commit",
+  "ci_at_publication": {
+    "implementation_commit": "3b858cd800aa245fe27511519fe661350b642717",
+    "runs": [
+      {
+        "run": "CI",
+        "id": 47318534634,
+        "conclusion": "failure",
+        "total_count": 2,
+        "jobs": [
+          {
+            "id": 144991719430,
+            "name": "Agent audit regressions",
+            "status": "completed",
+            "conclusion": "failure",
+            "runner_id": 0,
+            "runner_name": "",
+            "steps": [],
+            "html_url": "https://github.com/The-Outsider-97/SLAI/actions/runs/47318534634/job/144991719430"
+          },
+          {
+            "id": 144991719761,
+            "name": "Foundation CI",
+            "status": "completed",
+            "conclusion": "failure",
+            "runner_id": 0,
+            "runner_name": "",
+            "steps": [],
+            "html_url": "https://github.com/The-Outsider-97/SLAI/actions/runs/47318534634/job/144991719761"
+          }
+        ]
+      },
+      {
+        "run": "compliance",
+        "id": 47318534591,
+        "conclusion": "failure",
+        "total_count": 6,
+        "jobs": [
+          {
+            "id": 144991719008,
+            "name": "Governance suite (windows-latest, Python 3.13)",
+            "status": "completed",
+            "conclusion": "failure",
+            "runner_id": 0,
+            "runner_name": "",
+            "steps": [],
+            "html_url": "https://github.com/The-Outsider-97/SLAI/actions/runs/47318534591/job/144991719008"
+          },
+          {
+            "id": 144991719328,
+            "name": "Governance suite (ubuntu-latest, Python 3.12)",
+            "status": "completed",
+            "conclusion": "failure",
+            "runner_id": 0,
+            "runner_name": "",
+            "steps": [],
+            "html_url": "https://github.com/The-Outsider-97/SLAI/actions/runs/47318534591/job/144991719328"
+          },
+          {
+            "id": 144991719445,
+            "name": "Governance suite (ubuntu-latest, Python 3.13)",
+            "status": "completed",
+            "conclusion": "failure",
+            "runner_id": 0,
+            "runner_name": "",
+            "steps": [],
+            "html_url": "https://github.com/The-Outsider-97/SLAI/actions/runs/47318534591/job/144991719445"
+          },
+          {
+            "id": 144991719459,
+            "name": "Governance suite (windows-latest, Python 3.10)",
+            "status": "completed",
+            "conclusion": "failure",
+            "runner_id": 0,
+            "runner_name": "",
+            "steps": [],
+            "html_url": "https://github.com/The-Outsider-97/SLAI/actions/runs/47318534591/job/144991719459"
+          },
+          {
+            "id": 144991719492,
+            "name": "Governance suite (windows-latest, Python 3.12)",
+            "status": "completed",
+            "conclusion": "failure",
+            "runner_id": 0,
+            "runner_name": "",
+            "steps": [],
+            "html_url": "https://github.com/The-Outsider-97/SLAI/actions/runs/47318534591/job/144991719492"
+          },
+          {
+            "id": 144991719501,
+            "name": "Governance suite (ubuntu-latest, Python 3.10)",
+            "status": "completed",
+            "conclusion": "failure",
+            "runner_id": 0,
+            "runner_name": "",
+            "steps": [],
+            "html_url": "https://github.com/The-Outsider-97/SLAI/actions/runs/47318534591/job/144991719501"
+          }
+        ]
+      }
+    ],
+    "log_response": "empty content",
+    "cause": "not established; no runner assigned and no recorded job steps"
+  },
   "known_limits": [
     "No production model promotion or real labeled efficacy dataset",
     "No live issue database or hosted model download verification",

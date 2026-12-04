@@ -194,6 +194,16 @@ seconds. The wider current and original-commit controls each produced **118
 passed, three failed, six skipped**. The seven isolated communication unit
 tests passed. Skips are Windows-inapplicable POSIX/UID native security cases.
 
+Remote implementation commit: `3b858cd800aa245fe27511519fe661350b642717`,
+[draft PR #121](https://github.com/The-Outsider-97/SLAI/pull/121).
+All 25 published files were compared against local Git blob hashes and matched.
+[CI](https://github.com/The-Outsider-97/SLAI/actions/runs/47318534634) and
+[compliance](https://github.com/The-Outsider-97/SLAI/actions/runs/47318534591)
+were marked failed. All eight jobs report runner_id=0, empty runner names and
+no recorded steps; the log endpoint returned empty content. No remote test
+execution or cause was established. This is an unresolved CI acceptance gate,
+not evidence that the local tests ran or passed on GitHub.
+
 Changed implementation files comprise the two facades; Safety's reward/native
 network/configuration loader and configuration; and the seven other Safety
 constructors affected by injected-memory selection. Three focused test files,
