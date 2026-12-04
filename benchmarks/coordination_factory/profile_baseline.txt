@@ -1,0 +1,17 @@
+CACHED_SECONDS 0.03182769985869527
+         63012 function calls in 0.031 seconds
+
+   Ordered by: cumulative time
+   List reduced from 22 to 7 due to restriction <7>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+     3000    0.003    0.000    0.031    0.000 orchestrator_agent.py:464(_execute_micro_task)
+     3000    0.014    0.000    0.014    0.000 {built-in method builtins.repr}
+     3000    0.001    0.000    0.013    0.000 factory_cache.py:348(get_or_set)
+     3000    0.005    0.000    0.011    0.000 factory_cache.py:331(get)
+     3000    0.001    0.000    0.002    0.000 factory_cache.py:249(_remove_expired_unlocked)
+     6000    0.001    0.000    0.002    0.000 factory_helpers.py:65(now_epoch_seconds)
+     3000    0.001    0.000    0.002    0.000 factory_cache.py:59(is_expired)
+
+
+DIRECT_SECONDS 0.020698999986052513

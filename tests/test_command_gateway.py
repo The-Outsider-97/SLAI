@@ -1,18 +1,13 @@
 """Isolated, standard-library regression tests for the general command gateway."""
-import importlib.util
 from pathlib import Path
 import sqlite3
 import tempfile
 import threading
 import time
 import unittest
+from contextlib import closing
+from src.agents.execution import command_gateway as module
 
-SOURCE = Path(__file__).resolve().parents[1] / 'src/agents/execution/command_gateway.py'
-spec = importlib.util.spec_from_file_location('command_gateway', SOURCE)
-module = importlib.util.module_from_spec(spec)
-import sys
-sys.modules[spec.name] = module
-spec.loader.exec_module(module)
 Command, Capability = module.Command, module.Capability
 CommandGateway, Decision, Outcome = module.CommandGateway, module.Decision, module.Outcome
 
@@ -118,9 +113,11 @@ class GatewayTests(unittest.TestCase):
     def test_crash_window_in_progress_does_not_retry(self):
         c=self.cmd()
         fp=c.fingerprint()
-        with sqlite3.connect(self.path) as db:
-            db.execute('''INSERT INTO command_journal VALUES(?,?,?,?,?,?,?)''',
-                       ('trusted-principal','resource-a','k1',fp,'cmd-k1','IN_PROGRESS',time.time()))
+        # sqlite3's transaction context commits, but does not close the handle.
+        with closing(sqlite3.connect(self.path)) as db:
+            with db:
+                db.execute('''INSERT INTO command_journal VALUES(?,?,?,?,?,?,?)''',
+                           ('trusted-principal','resource-a','k1',fp,'cmd-k1','IN_PROGRESS',time.time()))
         r=self.run_cmd(c)
         self.assertEqual(r.status,Outcome.IN_PROGRESS)
         self.assertFalse(self.effects)

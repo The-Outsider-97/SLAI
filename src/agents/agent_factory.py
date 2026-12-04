@@ -41,6 +41,7 @@ from .factory.utils.factory_errors import *
 from .factory.utils.factory_helpers import *
 from .runtime_contracts import *
 from ..utils.configuration import bind_config
+from .factory.runtime_ownership import KeyedSingleFlight
 from logs.logger import PrettyPrinter, get_logger  # pyright: ignore[reportMissingImports]
 
 logger = get_logger("Agent Factory")
@@ -339,6 +340,7 @@ class AgentFactory:
             )
 
         self._lock = RLock()
+        self._creation_flights = KeyedSingleFlight()
         self._runtime_status = RuntimeStatus()
         self._release_errors: list[Exception] = []
         self.registry = AgentRegistry()
@@ -355,8 +357,6 @@ class AgentFactory:
         self._runtime_records: Dict[str, ManagedAgentRecord] = {}
         self._runtime_history: Deque[Dict[str, Any]] = deque(maxlen=self.settings.creation_history_size)
         self.unavailable_agents: Dict[str, str] = {}
-        self._import_cache: Dict[str, Any] = {}
-        self._constructor_signature_cache: Dict[Type[Any], Dict[str, Any]] = {}
         self.creation_history: Deque[AgentCreationRecord] = deque(maxlen=self.settings.creation_history_size)
         self._torch_probe = self._probe_torch_runtime()
 
@@ -840,10 +840,7 @@ class AgentFactory:
         try:
             module = self._cache_get(cache_key) if self.settings.cache_imports else None
             if module is None:
-                module = self._import_cache.get(module_path)
-            if module is None:
                 module = importlib.import_module(module_path)
-                self._import_cache[module_path] = module
                 if self.settings.cache_imports:
                     self._cache_set(cache_key, module)
             agent_cls = getattr(module, class_name)
@@ -953,18 +950,14 @@ class AgentFactory:
     def _get_constructor_signature(self, agent_cls: Type[Any]) -> Dict[str, Any]:
         cache_key = f"signature:{agent_cls.__module__}.{agent_cls.__name__}"
         cached = self._cache_get(cache_key) if self.settings.cache_constructor_signatures else None
-        if cached is not None:
-            return dict(cached)
-        cached = self._constructor_signature_cache.get(agent_cls)
-        if cached is not None:
-            return cached
+        if isinstance(cached, Mapping) and cached.get("agent_class") is agent_cls:
+            return dict(cached["signature"])
 
         params = inspect.signature(agent_cls.__init__).parameters
         accepts_var_kwargs = any(param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values())
         signature_meta = {"params": params, "accepts_var_kwargs": accepts_var_kwargs}
-        self._constructor_signature_cache[agent_cls] = signature_meta
         if self.settings.cache_constructor_signatures:
-            self._cache_set(cache_key, signature_meta)
+            self._cache_set(cache_key, {"agent_class": agent_cls, "signature": signature_meta})
         return signature_meta
 
     def _agent_config_for(self, agent_type: str, runtime_override: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
@@ -1089,17 +1082,23 @@ class AgentFactory:
 
     def _record_for_cache_key(self, cache_key: str) -> Optional[ManagedAgentRecord]:
         record = self._runtime_records.get(cache_key)
-        if record is not None:
-            return record
-        cached = self._cache_get(cache_key) if self.settings.cache_agent_instances else None
-        if not isinstance(cached, ManagedAgentRecord):
+        if record is None:
+            record = self._cache_get(cache_key) if self.settings.cache_agent_instances else None
+        if not isinstance(record, ManagedAgentRecord):
             return None
-        if cached.status.lifecycle not in {RuntimeLifecycle.ACTIVE, RuntimeLifecycle.DEGRADED}:
+        if record.status.lifecycle not in {RuntimeLifecycle.ACTIVE, RuntimeLifecycle.DEGRADED}:
             self._cache_delete(cache_key)
             return None
-        self._runtime_records[cache_key] = cached
-        self.active_agents[cached.identity.agent_type] = cached.instance
-        return cached
+        self._runtime_records[cache_key] = record
+        self.active_agents[record.identity.agent_type] = record.instance
+        self._record_counter("create.cache_hit")
+        self._record_event("agent.cache_hit", {
+            "agent_type": record.identity.agent_type,
+            "definition_id": record.identity.definition_id,
+            "scope_id": record.identity.scope_id,
+            "instance_id": record.identity.instance_id,
+        })
+        return record
 
     def create(self, agent_type: str, shared_memory: Any = None, **kwargs: Any) -> Any:
         """Create or retrieve an agent instance by registered agent type.
@@ -1130,23 +1129,24 @@ class AgentFactory:
             agent_config = self._agent_config_for(normalized, kwargs.get("config"))
             scope_id = self._runtime_scope(shared_memory, agent_config, kwargs)
             cache_key = f"instance:{metadata.identity}:{scope_id}"
-
+            # Hot reusable instances need no construction reservation.
             if self.settings.use_instance_cache and not ephemeral:
                 cached_record = self._record_for_cache_key(cache_key)
                 if cached_record is not None:
-                    self._record_counter("create.cache_hit")
-                    self._record_event(
-                        "agent.cache_hit",
-                        {
-                            "agent_type": normalized,
-                            "definition_id": metadata.identity,
-                            "scope_id": scope_id,
-                            "instance_id": cached_record.identity.instance_id,
-                        },
-                    )
                     return cached_record.instance
 
-            self._ensure_agent_available(metadata, scope_id)
+        # Constructors/imports run outside the global ownership lock.
+        with self._creation_flights.acquire(cache_key):
+            with self._lock:
+                if self._runtime_status.lifecycle not in {RuntimeLifecycle.ACTIVE, RuntimeLifecycle.DEGRADED}:
+                    raise FactoryStateError("AgentFactory stopped before construction", component="agent_factory", operation="create")
+                metadata = self._get_metadata(normalized, version=version)
+                if self.settings.use_instance_cache and not ephemeral:
+                    cached_record = self._record_for_cache_key(cache_key)
+                    if cached_record is not None:
+                        return cached_record.instance
+
+                self._ensure_agent_available(metadata, scope_id)
 
             try:
                 if self.settings.create_dependencies:
@@ -1210,11 +1210,7 @@ class AgentFactory:
                 return instance
 
             except FactoryError as exc:
-                unavailable_key = self._runtime_unavailable_key(metadata, scope_id)
-                if not exc.retryable:
-                    self.unavailable_agents[unavailable_key] = exc.summary()
-                self._record_counter("create.failed")
-                self._record_creation(normalized, "error", started_ms, metadata, error=str(exc))
+                self._record_construction_failure(metadata, scope_id, started_ms, exc)
                 exc.log()
                 raise
             except TypeError as exc:
@@ -1225,11 +1221,7 @@ class AgentFactory:
                     context={"agent_type": normalized, "class_name": metadata.class_name},
                     cause=exc,
                 )
-                unavailable_key = self._runtime_unavailable_key(metadata, scope_id)
-                if not error.retryable:
-                    self.unavailable_agents[unavailable_key] = error.summary()
-                self._record_counter("create.failed")
-                self._record_creation(normalized, "error", started_ms, metadata, error=str(error))
+                self._record_construction_failure(metadata, scope_id, started_ms, error)
                 raise error from exc
             except Exception as exc:
                 error = AgentInitializationError(
@@ -1239,12 +1231,25 @@ class AgentFactory:
                     context={"agent_type": normalized, "module_path": metadata.module_path, "class_name": metadata.class_name},
                     cause=exc,
                 )
-                unavailable_key = self._runtime_unavailable_key(metadata, scope_id)
-                if not error.retryable:
-                    self.unavailable_agents[unavailable_key] = error.summary()
-                self._record_counter("create.failed")
-                self._record_creation(normalized, "error", started_ms, metadata, error=str(error))
+                self._record_construction_failure(metadata, scope_id, started_ms, error)
                 raise error from exc
+
+    def _record_construction_failure(self, metadata: AgentMetaData, scope_id: str,
+                                     started_ms: float, error: FactoryError) -> None:
+        """A retired construction cannot mark its replacement unavailable."""
+        with self._lock:
+            try:
+                current = self.registry.get(metadata.name, version=metadata.version)
+            except (AgentNotRegisteredError, AgentVersionUnavailableError):
+                current = None
+            if (current is metadata and not error.retryable
+                    and self._runtime_status.lifecycle in {RuntimeLifecycle.ACTIVE, RuntimeLifecycle.DEGRADED}):
+                self.unavailable_agents[self._runtime_unavailable_key(metadata, scope_id)] = error.summary()
+            self._record_counter("create.failed")
+            try:
+                self._record_creation(metadata.name, "error", started_ms, metadata, error=str(error))
+            except Exception as exc:
+                self._mark_runtime_degraded("telemetry", "create.failure_accounting", exc, retryable=False)
 
     def create_agent(self, agent_type: str, shared_memory: Any = None, **kwargs: Any) -> Any:
         return self.create(agent_type, shared_memory=shared_memory, **kwargs)
@@ -1275,111 +1280,116 @@ class AgentFactory:
         implementation: str = "in_process",
         ephemeral: bool = False,
     ) -> ManagedAgentRecord:
-        instance_id = str(
-            getattr(instance, "agent_id", "")
-            or f"{metadata.name}:{uuid.uuid4().hex[:12]}"
-        )
-
-        if any(
-            record.identity.instance_id == instance_id
-            for record in self._runtime_records.values()
-        ):
-            raise AgentLifecycleError(
-                "Constructed agent instance identity is already active",
-                component="agent_factory",
-                operation="store_instance",
-                context={
-                    "definition_id": metadata.identity,
-                    "instance_id": instance_id,
-                },
+        with self._lock:
+            if self._runtime_status.lifecycle not in {RuntimeLifecycle.ACTIVE, RuntimeLifecycle.DEGRADED}:
+                raise FactoryStateError("AgentFactory stopped during construction", component="agent_factory", operation="store_instance")
+            if self.registry.get(metadata.name, version=metadata.version) is not metadata:
+                raise AgentLifecycleError("Agent definition changed during construction", component="agent_factory", operation="store_instance")
+            instance_id = str(
+                getattr(instance, "agent_id", "")
+                or f"{metadata.name}:{uuid.uuid4().hex[:12]}"
             )
 
-        identity = AgentRuntimeIdentity(
-            agent_type=metadata.name,
-            version=str(metadata.version),
-            instance_id=instance_id,
-            scope_id=scope_id,
-        )
-        bind_identity = getattr(instance, "bind_runtime_identity", None)
-        if bind_identity is not None:
-            if not callable(bind_identity):
-                raise AgentLifecycleError(
-                    "Agent bind_runtime_identity attribute "
-                    "must be callable",
-                    component="agent_factory",
-                    operation="bind_runtime_identity",
-                    context={
-                        "definition_id": metadata.identity,
-                        "instance_id": instance_id,
-                    },
-                )
-
-            bind_identity(identity)
-
-        record = ManagedAgentRecord(
-            identity=identity,
-            instance=instance,
-            implementation=implementation,
-            ephemeral=ephemeral,
-        )
-
-        record.status.transition(lifecycle)
-        transition_instance = getattr(instance, "transition_runtime_lifecycle", None)
-        if transition_instance is not None:
-            if not callable(transition_instance):
-                raise AgentLifecycleError(
-                    "Agent transition_runtime_lifecycle attribute "
-                    "must be callable",
-                    component="agent_factory",
-                    operation="activate_instance",
-                    context={
-                        "definition_id": metadata.identity,
-                        "instance_id": instance_id,
-                    },
-                )
-
-            transition_instance(lifecycle)
-
-        # Keep the established cache key for reusable instances.
-        storage_key = identity.cache_key
-
-        # Distinct uncached or ephemeral instances require
-        # distinct ownership records, even within the same scope.
-        if ephemeral or not self.settings.use_instance_cache:
-            storage_key = (f"{identity.cache_key}:owned:{instance_id}")
-
-        if storage_key in self._runtime_records:
-            raise AgentLifecycleError(
-                "Factory runtime ownership key already exists",
-                component="agent_factory",
-                operation="store_instance",
-                context={
-                    "storage_key": storage_key,
-                    "instance_id": instance_id,
-                },
-            )
-
-        self._runtime_records[storage_key] = record
-        self.active_agents[metadata.name] = instance
-
-        try:
-            if (
-                self.settings.use_instance_cache
-                and self.settings.cache_agent_instances
-                and not ephemeral
+            if any(
+                record.identity.instance_id == instance_id
+                for record in self._runtime_records.values()
             ):
-                self._cache_set(
-                    identity.cache_key,
-                    record,
-                    metadata={"definition_id": metadata.identity, "instance_id": instance_id},
+                raise AgentLifecycleError(
+                    "Constructed agent instance identity is already active",
+                    component="agent_factory",
+                    operation="store_instance",
+                    context={
+                        "definition_id": metadata.identity,
+                        "instance_id": instance_id,
+                    },
                 )
 
-        except Exception:
-            self._runtime_records.pop(storage_key, None)
-            self._refresh_legacy_active_agent(metadata.name)
-            raise
+            identity = AgentRuntimeIdentity(
+                agent_type=metadata.name,
+                version=str(metadata.version),
+                instance_id=instance_id,
+                scope_id=scope_id,
+            )
+            bind_identity = getattr(instance, "bind_runtime_identity", None)
+            if bind_identity is not None:
+                if not callable(bind_identity):
+                    raise AgentLifecycleError(
+                        "Agent bind_runtime_identity attribute "
+                        "must be callable",
+                        component="agent_factory",
+                        operation="bind_runtime_identity",
+                        context={
+                            "definition_id": metadata.identity,
+                            "instance_id": instance_id,
+                        },
+                    )
 
-        return record
+                bind_identity(identity)
+
+            record = ManagedAgentRecord(
+                identity=identity,
+                instance=instance,
+                implementation=implementation,
+                ephemeral=ephemeral,
+            )
+
+            record.status.transition(lifecycle)
+            transition_instance = getattr(instance, "transition_runtime_lifecycle", None)
+            if transition_instance is not None:
+                if not callable(transition_instance):
+                    raise AgentLifecycleError(
+                        "Agent transition_runtime_lifecycle attribute "
+                        "must be callable",
+                        component="agent_factory",
+                        operation="activate_instance",
+                        context={
+                            "definition_id": metadata.identity,
+                            "instance_id": instance_id,
+                        },
+                    )
+
+                transition_instance(lifecycle)
+
+            # Keep the established cache key for reusable instances.
+            storage_key = identity.cache_key
+
+            # Distinct uncached or ephemeral instances require
+            # distinct ownership records, even within the same scope.
+            if ephemeral or not self.settings.use_instance_cache:
+                storage_key = (f"{identity.cache_key}:owned:{instance_id}")
+
+            if storage_key in self._runtime_records:
+                raise AgentLifecycleError(
+                    "Factory runtime ownership key already exists",
+                    component="agent_factory",
+                    operation="store_instance",
+                    context={
+                        "storage_key": storage_key,
+                        "instance_id": instance_id,
+                    },
+                )
+
+            self._runtime_records[storage_key] = record
+            self.active_agents[metadata.name] = instance
+
+            try:
+                if (
+                    self.settings.use_instance_cache
+                    and self.settings.cache_agent_instances
+                    and not ephemeral
+                ):
+                    self._cache_set(
+                        identity.cache_key,
+                        record,
+                        metadata={"definition_id": metadata.identity, "instance_id": instance_id},
+                    )
+
+            except Exception:
+                self._runtime_records.pop(storage_key, None)
+                self._refresh_legacy_active_agent(metadata.name)
+                raise
+
+            return record
 
     # ------------------------------------------------------------------
     # Metrics adaptation and diagnostics

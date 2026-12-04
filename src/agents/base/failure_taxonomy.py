@@ -104,6 +104,99 @@ class FailureTaxonomy:
     # Immutable builders
     # ----------------------------------------------------------
 
+    @staticmethod
+    def is_truthy_error_value(value: Any) -> bool:
+        if value is None or value is False:
+            return False
+        if isinstance(value, str):
+            return bool(value.strip())
+        if isinstance(value, (list, tuple, set, frozenset, dict)):
+            return len(value) > 0
+        if isinstance(value, (int, float)):
+            return value != 0
+        return bool(value)
+
+    def is_failure_result(self, value: Any, *, error_predicate=None, nested_predicate=None) -> bool:
+        """Taxonomy-driven failure detection.
+
+        The vocabulary lives on ``cls.FAILURE_TAXONOMY`` (see
+        ``base/failure_taxonomy.py``). Subclasses extend it by deriving
+        a new taxonomy from ``DEFAULT_FAILURE_TAXONOMY`` — no override
+        of this method is required.
+        """
+        taxonomy = self
+        error_predicate = error_predicate or self.is_truthy_error_value
+        nested_predicate = nested_predicate or self.is_failure_result
+
+        # 1. None is always failure.
+        if value is None:
+            return True
+
+        # 2. Explicit boolean.
+        if isinstance(value, bool):
+            return value is False
+
+        # 3. String result.
+        if isinstance(value, str):
+            text = value.strip().lower()
+            if not text:
+                return False
+            return any(text.startswith(p) for p in taxonomy.failure_string_prefixes)
+
+        # 4. Mapping result.
+        if isinstance(value, Mapping):
+            # 4a. Primary status.
+            if taxonomy.is_failure_status(value.get("status")):
+                return True
+
+            # 4b. Alternate status-bearing keys.
+            for alt_key in ("state", "result_status", "outcome", "phase"):
+                if taxonomy.is_failure_status(value.get(alt_key)):
+                    return True
+
+            # 4c. HTTP / numeric status codes.
+            for code_key in taxonomy.http_status_keys:
+                if code_key not in value:
+                    continue
+                code = value.get(code_key)
+                if isinstance(code, bool):
+                    continue
+                if isinstance(code, (int, float)) and code >= 400:
+                    return True
+
+            # 4d. Explicit error carriers.
+            for key in taxonomy.error_carrier_keys:
+                if key in value and error_predicate(value.get(key)):
+                    return True
+
+            # 4e. Success flags set to False.
+            for key in taxonomy.success_flag_keys:
+                if key in value and value.get(key) is False:
+                    return True
+
+            # 4f. Failure flags set to True.
+            for key in taxonomy.failure_flag_keys:
+                if key in value and value.get(key) is True:
+                    return True
+
+            # 4g. Recursive nested result (guarded by success signals).
+            nested = value.get("result")
+            if (
+                isinstance(nested, (Mapping, str))
+                and nested is not value
+                and nested_predicate(nested)
+                and not any(value.get(k) is True for k in taxonomy.success_flag_keys)
+            ):
+                return True
+
+            return False
+
+        # 5. Sequence result (opt-in per taxonomy).
+        if (isinstance(value, (list, tuple)) and taxonomy.treat_sequence_failures_as_failure):
+            return any(nested_predicate(item) for item in value)
+
+        return False
+
     def with_statuses(self, *statuses: str) -> "FailureTaxonomy":
         tokens = _coerce_token_sequence(statuses, field="statuses")
         if not tokens:

@@ -1,28 +1,9 @@
-import importlib.util
-import sys
 from pathlib import Path
 import tempfile
-import types
 import unittest
-
-ROOT = Path(__file__).resolve().parents[1] / 'src' / 'agents' / 'execution'
-for name in ['test_execution', 'test_execution.command_gateway', 'test_execution.execution_guard', 'test_execution.execution_boundary']:
-    sys.modules.pop(name, None)
-module = types.ModuleType('test_execution')
-module.__path__ = [str(ROOT)]
-sys.modules['test_execution'] = module
-
-def get_module(short):
-    name = 'test_execution.' + short
-    spec = importlib.util.spec_from_file_location(name, ROOT / (short+'.py'))
-    m = importlib.util.module_from_spec(spec)
-    sys.modules[name] = m
-    spec.loader.exec_module(m)
-    return m
-
-gw = get_module('command_gateway')
-guard = get_module('execution_guard')
-boundary = get_module('execution_boundary')
+from src.agents.execution import command_gateway as gw
+from src.agents.execution import execution_guard as guard
+from src.agents.execution import execution_boundary as boundary
 
 class Auth:
     def __init__(self): self.allowed = True

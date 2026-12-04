@@ -359,7 +359,7 @@ class ExecutionTimeoutError(ExecutionError):
         )
 
 
-class CommandRejected(ExecutionError):
+class CommandRejected(ExecutionError, PermissionError):
     """Invalid command, capability, idempotency conflict, or permission failure.
 
     Raised by the command gateway, execution boundary, and (indirectly) the
@@ -434,6 +434,10 @@ class CommandRejected(ExecutionError):
         if details:
             context["details"] = dict(details)
 
+        # ExecutionError computes a forensic hash through str(self), which
+        # dispatches to this subclass before super().__init__ returns.
+        self.reason_code = reason_code
+        self.stage = stage
         super().__init__(
             ExecutionErrorType.COMMAND_REJECTION,
             message,
@@ -445,8 +449,6 @@ class CommandRejected(ExecutionError):
                 or self._default_remediation(reason_code, retryable)
             ),
         )
-        self.reason_code = reason_code
-        self.stage = stage
         self.operation = operation
         self.resource = resource
         self.command_id = command_id

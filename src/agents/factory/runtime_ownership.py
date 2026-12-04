@@ -13,7 +13,7 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
-from threading import Lock, RLock
+from threading import Lock, RLock, get_ident
 from typing import Any, Callable, Dict, Iterator, Optional
 
 from ..runtime_contracts import AgentRuntimeIdentity
@@ -291,6 +291,7 @@ class AgentLease:
 class _SingleFlightEntry:
     lock: Lock = field(default_factory=Lock)
     users: int = 0
+    owner_thread: Optional[int] = None
 
 
 class KeyedSingleFlight:
@@ -308,13 +309,21 @@ class KeyedSingleFlight:
             if entry is None:
                 entry = _SingleFlightEntry()
                 self._entries[normalized] = entry
+            if entry.owner_thread == get_ident():
+                raise RuntimeError(f"Recursive construction of runtime key: {normalized}")
             entry.users += 1
-        entry.lock.acquire()
+        acquired = False
         try:
+            entry.lock.acquire()
+            acquired = True
+            with self._guard:
+                entry.owner_thread = get_ident()
             yield
         finally:
-            entry.lock.release()
             with self._guard:
+                if acquired:
+                    entry.owner_thread = None
+                    entry.lock.release()
                 entry.users -= 1
                 if entry.users == 0 and not entry.lock.locked():
                     self._entries.pop(normalized, None)
