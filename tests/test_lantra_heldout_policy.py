@@ -14,16 +14,8 @@ sys.path.insert(0, str(ROOT))
 
 
 def _import_trainer():
-    try:
-        import train_lantra
-        return train_lantra
-    except ImportError:  # no torch / model modules in this environment: stub only the heavy imports
-        for name in ("src.agents.language.modules.language_tokenizer", "src.agents.language.modules.language_transformer"):
-            module = types.ModuleType(name)
-            module.LanguageTokenizer = module.LanguageTransformer = object
-            sys.modules[name] = module
-        import train_lantra
-        return train_lantra
+    import train_lantra
+    return train_lantra
 
 
 def _record(text: str, split: str, teacher: bool) -> dict:

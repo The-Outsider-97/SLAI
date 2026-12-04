@@ -10,9 +10,9 @@ class SpellCheckerResourceTests(unittest.TestCase):
     def test_writer_working_directory_loads_real_dictionary(self) -> None:
         from src.agents.language.modules.spell_checker import SpellChecker
 
-        original = os.getcwd()
-        try:
-            with tempfile.TemporaryDirectory() as outside_slai:
+        with tempfile.TemporaryDirectory() as outside_slai:
+            original = os.getcwd()
+            try:
                 os.chdir(outside_slai)
                 checker = SpellChecker()
                 self.assertGreaterEqual(checker.stats().word_count, 300_000)
@@ -22,8 +22,8 @@ class SpellCheckerResourceTests(unittest.TestCase):
                 self.assertFalse(correction.is_correct)
                 self.assertTrue(correction.suggestions)
                 self.assertEqual(correction.suggestions[0].word, "diagram")
-        finally:
-            os.chdir(original)
+            finally:
+                os.chdir(original)
 
 
 if __name__ == "__main__":

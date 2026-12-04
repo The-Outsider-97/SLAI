@@ -82,6 +82,7 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 
 from .base_agent import BaseAgent
 from .governance.delegation_guard import check_delegable
+from .governance.agent_gate import governed_execution, gate_after
 from .base.utils.main_config_loader import get_config_section
 from .factory.utils.factory_errors import FactoryError
 from .factory.utils.factory_helpers import *
@@ -663,8 +664,22 @@ class OrchestratorAgent(BaseAgent):
             owns_retries = isinstance(agent, BaseAgent) and action == "execute"
             retries = self.max_delegation_retries if is_retry_safe(method, params) and not owns_retries else 0
             for attempt in range(retries + 1):
+                if attempt:
+                    # Permission may change during backoff. A retry is a new
+                    # invocation and must pass the same authoritative guard.
+                    method = check_delegable(
+                        agent, target_name=normalized, action=action,
+                        caller=getattr(self, "name", "orchestrator"),
+                    )
                 try:
-                    return method(**dict(params))
+                    if owns_retries:
+                        return method(**dict(params))
+                    governed_input = params["task_data"] if len(params) == 1 and "task_data" in params else dict(params)
+                    with governed_execution(normalized, governed_input) as decision:
+                        return gate_after(normalized, governed_input, method(**dict(params)), decision)
+                except PermissionError:
+                    # Authorization and output-release denials are terminal.
+                    raise
                 except Exception as exc:
                     error = FactoryError.from_exception(exc, operation=action, component=self.name,
                         context={"specialty": specialty, "attempt": attempt + 1})

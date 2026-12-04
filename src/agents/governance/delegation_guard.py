@@ -59,6 +59,8 @@ def check_delegable(target: Any, *, target_name: str, action: Any, caller: str =
         cls_attr.__func__ if isinstance(cls_attr, (classmethod, staticmethod)) else cls_attr
     ):
         raise DelegationDenied(f"'{target_name}' exposes no delegable action '{action}'")
+    if inspect.getattr_static(target, action, None) is not cls_attr:
+        raise DelegationDenied(f"'{target_name}' overrides class action '{action}' on the instance")
     with _lock:
         authorizer = _authorizer
     if authorizer is not None:
@@ -68,4 +70,6 @@ def check_delegable(target: Any, *, target_name: str, action: Any, caller: str =
             raise
         except Exception as exc:  # fail closed: a broken authoriser denies
             raise DelegationDenied(f"Delegation authoriser failed closed: {type(exc).__name__}") from exc
-    return getattr(target, action)
+    # Bind the validated descriptor directly. An overridden __getattribute__
+    # must not substitute a different callable after the class check.
+    return cls_attr.__get__(target, type(target))

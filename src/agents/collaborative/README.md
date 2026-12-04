@@ -320,3 +320,17 @@ Important boundaries and current limitations:
 injects `project_store`; `ProjectCoordinationStore` exposes the same durable
 primitives for other authorized callers. Neither creates or closes a competing
 store, preserving existing factory and workflow responsibilities.
+
+## Delegation failures and legacy configuration
+
+`local_fallback_when_delegation_fails` is deprecated. It remains accepted so
+existing configuration files load, and defaults to `false`. Its value does not
+permit local reassignment after a manager invocation fails: the first worker
+may already have performed side effects. An explicit successful result is
+required; `None` is not completion. Authorized callers can submit a separate
+reconciled task after establishing what the original worker actually did.
+
+TaskRouter uses the existing central delegation guard on every invocation,
+including retries. Plain workers and actions outside `BaseAgent.execute` also
+pass through the existing Governance execution scope and output checks.
+`BaseAgent.execute` retains its own governance and retry ownership.

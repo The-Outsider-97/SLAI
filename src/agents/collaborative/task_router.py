@@ -51,6 +51,8 @@ from .utils.collaborative_helpers import *
 from .reliability import ReliabilityManager, RetryPolicy
 from ..base.failure_taxonomy import DEFAULT_FAILURE_TAXONOMY
 from ..runtime_contracts import is_retry_safe
+from ..governance.delegation_guard import check_delegable
+from ..governance.agent_gate import governed_execution, gate_after
 from .router_strategy import BaseRouterStrategy, build_router_strategy
 from logs.logger import get_logger, PrettyPrinter # pyright: ignore[reportMissingImports]
 
@@ -782,9 +784,18 @@ class TaskRouter:
                 context={"agent_name": agent_name, "instance_type": type(instance).__name__},
             )
         task_payload = self._task_data_for_agent(envelope)
+        # BaseAgent.execute already owns governance scope, output checks and
+        # retry budgets. Plain workers and other actions need the same gate.
+        from ..base_agent import BaseAgent
+        owns_execution = isinstance(instance, BaseAgent) and self.runtime_config.execution_method == "execute"
         def operation():
-            return method(task_payload)
-        operation.execution_is_idempotent = is_retry_safe(method, task_payload)
+            delegated = check_delegable(instance, target_name=agent_name,
+                action=self.runtime_config.execution_method, caller="collaborative")
+            if owns_execution:
+                return delegated(task_payload)
+            with governed_execution(agent_name, task_payload) as decision:
+                return gate_after(agent_name, task_payload, delegated(task_payload), decision)
+        operation.execution_is_idempotent = is_retry_safe(method, task_payload) and not owns_execution
         operation.failure_taxonomy = getattr(instance, "FAILURE_TAXONOMY", DEFAULT_FAILURE_TAXONOMY)
         return operation
 

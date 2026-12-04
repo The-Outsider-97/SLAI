@@ -234,7 +234,8 @@ class CollaborativeAgentConfig:
     register_default_task_contracts: bool = True
     register_default_policy_rules: bool = True
     delegate_during_coordination: bool = True
-    local_fallback_when_delegation_fails: bool = True
+    # Deprecated compatibility field: manager failures never trigger local replay.
+    local_fallback_when_delegation_fails: bool = False
     deny_critical_risk: bool = True
     review_high_risk: bool = True
     max_concurrent_tasks: int = 100

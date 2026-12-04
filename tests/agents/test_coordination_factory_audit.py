@@ -647,3 +647,158 @@ def test_manager_and_real_router_preserve_task_correlation_by_default():
         assert record["route"]["correlation_id"] == record["correlation_id"]
     finally:
         manager.shutdown()
+
+
+@pytest.mark.parametrize("broken_authorizer", [False, True])
+def test_orchestrator_reauthorizes_each_retry_and_releases_on_revocation(monkeypatch, broken_authorizer):
+    from src.agents.governance import delegation_guard
+    owner = factory()
+    created, closed, authorized = [], [], []
+    class Probe:
+        execution_is_idempotent = True
+        def __init__(self): self.calls = 0; created.append(self)
+        def perform_task(self, task_data):
+            self.calls += 1
+            if self.calls == 1: raise TimeoutError("permission revoked during transient failure")
+            return {"status": "success"}
+        def shutdown(self): closed.append(self)
+    register_probe(owner, monkeypatch, worker=Probe)
+    def authorize(caller, target, action):
+        authorized.append((caller, target, action))
+        if created[0].calls:
+            if broken_authorizer: raise RuntimeError("authorization service unavailable")
+            raise delegation_guard.DelegationDenied("revoked")
+    monkeypatch.setattr(delegation_guard, "_authorizer", authorize)
+    orchestrator = OrchestratorAgent.__new__(OrchestratorAgent)
+    orchestrator.agent_factory, orchestrator.shared_memory = owner, Memory()
+    orchestrator.ttl_recycling, orchestrator.max_delegation_retries = True, 2
+    orchestrator.retry_backoff_seconds, orchestrator.name = 0, "audit"
+    try:
+        with pytest.raises(delegation_guard.DelegationDenied):
+            orchestrator._delegate_once("worker", "perform_task", {"task_data": {}})
+        assert len(created) == 1 and created[0].calls == 1
+        assert authorized == [("audit", "worker", "perform_task")] * 2
+        assert closed == created
+    finally:
+        owner.shutdown()
+
+
+@pytest.mark.parametrize("subsystem", ["collaborative", "safety", "evaluators"])
+def test_subsystem_config_nested_values_are_detached(tmp_path, subsystem):
+    import importlib
+    loader = importlib.import_module(f"src.agents.{subsystem}.utils.config_loader")
+    path = tmp_path / "policy.yaml"
+    path.write_text("policy:\n  nested:\n    actions: [deny]\n", encoding="utf-8")
+    try:
+        first = loader.load_global_config(path, force_reload=True)
+        first["policy"]["nested"]["actions"].append("allow")
+        assert loader.load_global_config(path)["policy"]["nested"]["actions"] == ["deny"]
+        section = loader.get_config_section("policy", config=first)
+        section["nested"]["actions"].append("mutated")
+        assert first["policy"]["nested"]["actions"] == ["deny", "allow"]
+        default = {"actions": ["review"]}
+        loader.get_config_section("missing", config=first, default=default)["actions"].append("allow")
+        assert default == {"actions": ["review"]}
+    finally:
+        loader.clear_config_cache()
+
+
+@pytest.mark.parametrize("ttl", [0, 600])
+def test_collaboration_config_deletion_never_uses_cached_policy(tmp_path, ttl):
+    from src.agents.collaborative.utils import config_loader as loader
+    path = tmp_path / "policy.yaml"
+    path.write_text("policy: allow\n", encoding="utf-8")
+    try:
+        loader.load_global_config(path, force_reload=True)
+        path.unlink()
+        with pytest.raises(FileNotFoundError):
+            loader.load_global_config(path, cache_ttl=ttl)
+        loader.clear_config_cache()
+        with pytest.raises(FileNotFoundError):
+            loader.load_global_config(path, cache_ttl=0)
+    finally:
+        loader.clear_config_cache()
+
+
+@pytest.mark.parametrize("revoke_after_first", [False, True])
+def test_router_enforces_authoritative_permissions_before_every_invocation(monkeypatch, revoke_after_first):
+    from src.agents.governance import delegation_guard
+    memory = Memory()
+    registry = AgentRegistry(shared_memory=memory, auto_discover=False)
+    class Worker:
+        execution_is_idempotent = True
+        calls = 0
+        def execute(self, payload):
+            self.calls += 1
+            if self.calls == 1: raise TimeoutError("transient")
+            return {"status": "success"}
+    worker = Worker()
+    registry.register_instance("worker", worker, ["compute"])
+    seen = []
+    def authorize(caller, target, action):
+        seen.append((caller, target, action))
+        if not revoke_after_first or worker.calls:
+            raise delegation_guard.DelegationDenied("not authorized")
+    monkeypatch.setattr(delegation_guard, "_authorizer", authorize)
+    router = TaskRouter(registry=registry, shared_memory=memory,
+        reliability_manager=ReliabilityManager(retry_policy=RetryPolicy(max_attempts=3, sleep_enabled=False)),
+        config={"contract_validation_enabled": False, "policy_evaluation_enabled": False})
+    with pytest.raises(Exception):
+        router.route("compute", {"value": 1, "retry_limit": 3})
+    assert worker.calls == int(revoke_after_first)
+    assert seen == [("collaborative", "worker", "execute")] * (1 + int(revoke_after_first))
+
+
+def test_router_plain_worker_cannot_bypass_real_governance_gate(tmp_path, monkeypatch):
+    from src.agents.governance import agent_gate, delegation_guard
+    from src.agents.governance.core import GovernanceCore
+    core = GovernanceCore(str(tmp_path / "governance"), master_key=b"audit-test-only-key-0123456789abcdef")
+    monkeypatch.setattr(agent_gate, "_gate", agent_gate.AgentGate(core, mode="enforce"))
+    monkeypatch.setattr(delegation_guard, "_authorizer", None)
+    memory = Memory()
+    registry = AgentRegistry(shared_memory=memory, auto_discover=False)
+    class Worker:
+        calls = 0
+        def execute(self, payload):
+            self.calls += 1
+            return {"status": "success"}
+    worker = Worker()
+    registry.register_instance("worker", worker, ["compute"])
+    router = TaskRouter(registry=registry, shared_memory=memory,
+                        config={"contract_validation_enabled": False, "policy_evaluation_enabled": False})
+    try:
+        with pytest.raises(Exception):
+            router.route("compute", {"value": 1})
+        assert worker.calls == 0
+    finally:
+        core.close()
+
+
+
+def test_orchestrator_plain_worker_cannot_bypass_real_governance_gate(tmp_path, monkeypatch):
+    from src.agents.governance import agent_gate, delegation_guard
+    from src.agents.governance.core import GovernanceCore
+    from src.agents.governance.processing_context import GovernanceDenied
+    core = GovernanceCore(str(tmp_path / "governance"), master_key=b"audit-test-only-key-0123456789abcdef")
+    monkeypatch.setattr(agent_gate, "_gate", agent_gate.AgentGate(core, mode="enforce"))
+    monkeypatch.setattr(delegation_guard, "_authorizer", None)
+    class Probe:
+        execution_is_idempotent = True
+        calls = 0
+        def perform_task(self, task_data):
+            self.calls += 1
+            return {"status": "success"}
+    worker = Probe()
+    class Factory:
+        DEFAULT_AGENT_SPECS = {"worker": ()}
+        def normalize_agent_type(self, value): return value
+        def create(self, *args, **kwargs): return worker
+    owner = OrchestratorAgent.__new__(OrchestratorAgent)
+    owner.agent_factory, owner.shared_memory, owner.name = Factory(), Memory(), "audit"
+    owner.ttl_recycling, owner.max_delegation_retries, owner.retry_backoff_seconds = False, 2, 0
+    try:
+        with pytest.raises(GovernanceDenied):
+            owner._delegate_once("worker", "perform_task", {"task_data": {"value": 1}})
+        assert worker.calls == 0
+    finally:
+        core.close()
