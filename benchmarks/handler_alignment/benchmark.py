@@ -119,6 +119,16 @@ def worker(args):
         evidence = {"scope": "real Handler.perform_task pipeline, bounded memory and telemetry",
                     "workload": "local idempotent network recovery; no installed Governance gate",
                     "successful_contract_check": call(0)["status"] == "ok"}
+    elif args.workload == "safety_bound":
+        if before:
+            module = load_original(baseline, "src/agents/safety/utils/safety_helpers.py",
+                                   "src.agents.safety.utils._review_original_helpers")
+        else:
+            from src.agents.safety.utils import safety_helpers as module
+        values = [" Task One ", "DOCUMENT_UPLOAD", "nested.test-42", "long field name " * 8]
+        call = lambda i: module.normalize_identifier(values[i % len(values)], max_length=64)
+        evidence = {"scope": "explicitly bounded identifier normalization; same configuration loader",
+                    "output_signature": [call(i) for i in range(len(values))]}
     else:
         import torch
         torch.set_num_threads(1)
@@ -181,8 +191,8 @@ def main():
     parser.add_argument("--samples", type=int, default=400)
     parser.add_argument("--warmups", type=int, default=50)
     parser.add_argument("--repeats", type=int, default=3)
-    parser.add_argument("--workload", choices=["assessment", "handler", "model", "recovery"])
-    parser.add_argument("--workloads", nargs="+", choices=["assessment", "handler", "model", "recovery"],
+    parser.add_argument("--workload", choices=["assessment", "handler", "model", "recovery", "safety_bound"])
+    parser.add_argument("--workloads", nargs="+", choices=["assessment", "handler", "model", "recovery", "safety_bound"],
                         default=["assessment", "handler", "model"])
     parser.add_argument("--variant", choices=["baseline", "modified"])
     args = parser.parse_args()
@@ -204,6 +214,9 @@ def main():
     signature = [row["evidence"]["prediction_signature"] for row in results if row["workload"] == "model"]
     if signature:
         assert all(value == signature[0] for value in signature), "Model outputs changed"
+    bound_signature = [row["evidence"]["output_signature"] for row in results if row["workload"] == "safety_bound"]
+    if bound_signature:
+        assert all(value == bound_signature[0] for value in bound_signature), "Bounded normalization changed"
     for row in results:
         if row["workload"] == "model":
             values = row["evidence"].pop("prediction_signature")
@@ -212,6 +225,7 @@ def main():
     report = {"methodology": f"Fresh process per variant/workload; {args.warmups} warmups; alternating order; synthetic local workloads.",
               "environment": {"python": platform.python_version(), "platform": platform.platform(),
                               "processor": platform.processor(), "logical_cpus": os.cpu_count()},
+              "bounded_normalization_equal": True if bound_signature else None,
               "model_predictions_equal": True if signature else None,
               "model_prediction_signature": signature[0] if signature else None, "runs": results}
     if args.out is None:

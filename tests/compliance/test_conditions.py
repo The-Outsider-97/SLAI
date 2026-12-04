@@ -124,9 +124,10 @@ class PreConditionTests(ConditionTestCase):
     def test_satisfaction_expires(self):
         clock = [time.time() + 10]
         import tempfile
-        with tempfile.TemporaryDirectory() as tmp:
-            core = GovernanceCore(tmp, master_key=KEY, clock=lambda: clock[0])
-            self.addCleanup(core.close)
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as tmp, closing(
+            GovernanceCore(tmp, master_key=KEY, clock=lambda: clock[0])
+        ) as core:
             core.activities.register(make_activity("act-1"), actor="dpo")
             core.engine.add_rule(controls_rule("apply_supplementary_measures"))
             ident = core.identity.verify(core.identity.issue("svc-requester", "tenant-a", actor_type="service", ttl_seconds=100000, now=clock[0]), now=clock[0])
