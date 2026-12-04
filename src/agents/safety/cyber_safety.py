@@ -242,7 +242,7 @@ class CyberSafetyModule:
         self.config = load_global_config()
         self.cyber_config = get_config_section("cyber_safety")
         self._validate_configuration()
-        self.memory = memory or SecureMemory.shared()
+        self.memory = memory if memory is not None else SecureMemory.shared()
         self.anomaly_threshold = coerce_float(self.cyber_config.get("anomaly_threshold", 3.0), 3.0, minimum=0.01)
         self.max_log_history = coerce_int(self.cyber_config.get("max_log_history", 1000), 1000, minimum=10)
         self.qnn_feature_dim = coerce_int(self.cyber_config.get("qnn_feature_dim", 8), 8, minimum=2, maximum=4096)

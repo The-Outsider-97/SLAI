@@ -41,8 +41,8 @@ class Tests(unittest.TestCase):
     def tearDown(self):
         self.gateway.close();self.dir.cleanup()
     def test_no_identity_no_dispatch(self):
-        with self.assertRaises(PermissionError): self.b.start_task('id',request_context=None)
-        with self.assertRaises(PermissionError): self.b.dispatch('run', {})
+        with self.assertRaises(gw.CommandRejected): self.b.start_task('id',request_context=None)
+        with self.assertRaises(gw.CommandRejected): self.b.dispatch('run', {})
     def test_authorized_single_dispatch(self):
         self.b.start_task('id',request_context='trusted')
         self.b.dispatch('run',{})

@@ -3,6 +3,7 @@ import time
 import yaml # type: ignore
 
 from pathlib import Path
+from functools import lru_cache
 from typing import Any, Dict, Optional, Union
 
 from logs.logger import get_logger, PrettyPrinter  # pyright: ignore[reportMissingImports]
@@ -31,14 +32,19 @@ _lock = threading.RLock()
 # ----------------------------------------------------------------------
 # Helper functions (pure, no external error handling)
 # ----------------------------------------------------------------------
+@lru_cache(maxsize=1)
+def _resolved_default_path(source_file: str, default_path: str) -> Path:
+    # The package location is stable for the loaded process. Cache its
+    # canonical path; content mtime and TTL checks still run on every load.
+    return (Path(source_file).parent.parent.parent / default_path).resolve()
+
+
 def _resolve_config_path(config_path: Optional[Union[str, Path]] = None) -> Path:
     """Return an absolute Path to the config file, with default fallback."""
     if config_path is None:
-        base = Path(__file__).parent.parent.parent  # goes up to project root
-        path = base / DEFAULT_CONFIG_PATH
-    else:
-        path = Path(config_path)
-    return path.resolve()
+        return _resolved_default_path(__file__, DEFAULT_CONFIG_PATH)
+    # Explicit paths can be relative to a changing working directory.
+    return Path(config_path).resolve()
 
 
 def _get_file_mtime(path: Path) -> float:
@@ -59,10 +65,10 @@ def _should_reload(current_mtime: float, current_loaded_at: float,
     - file mtime changed, or
     - TTL has expired since last load.
     """
-    if force:
+    if force or _config_cache["data"] is None:
         return True
     # mtime changed
-    if current_mtime != 0.0 and current_mtime != _config_cache["mtime"]:
+    if current_mtime != _config_cache["mtime"]:
         return True
     # TTL expired
     if ttl > 0 and (time.time() - current_loaded_at) > ttl:
@@ -162,6 +168,7 @@ def reload_config(config_path: Optional[Union[str, Path]] = None) -> Dict[str, A
 def clear_config_cache() -> None:
     """Completely clear the in‑memory configuration cache."""
     with _lock:
+        _resolved_default_path.cache_clear()
         _config_cache["path"] = None
         _config_cache["mtime"] = 0.0
         _config_cache["data"] = None

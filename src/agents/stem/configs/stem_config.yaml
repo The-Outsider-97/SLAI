@@ -34,6 +34,33 @@ stem_memory:
   max_entries: 512
   ttl_seconds: 3600.0
 
+# Advisory DomainSurrogate / DomainUncertaintyModel pairs. EXPERIMENTAL.
+# With `enabled: false` every request is answered by the registered reference.
+# A pair is only used when it is bound here by version AND carries a current
+# approval record written by `train_domain_models.py promote`.
+# See src/training/domain_models/README.md.
+stem_domain_models:
+  enabled: false
+  artifact_root: src/agents/stem/models/domain_pairs
+  artifact_source: local            # or model_hub (honors SLAI_MODEL_SOURCE / SLAI_MODEL_OFFLINE)
+  allow_reference_fallback: true
+  permitted_estimate_uses: [exploratory]
+  cache_entries: 256
+  shadow_every: 20                  # every n-th accepted estimate is checked against the reference; 0 disables
+  drift:
+    window: 200
+    min_samples: 30
+    coverage_margin: 0.05
+    max_tolerance_violation_rate: 0.05
+    max_out_of_domain_rate: 0.5
+  targets:
+    stem.heat_conduction_1d:
+      adapter_id: engineering_analysis.heat_conduction_1d
+      version: null                 # no approved pair
+    stem.beam_deflection_ss_udl:
+      adapter_id: engineering_analysis.beam_deflection_ss_udl
+      version: null
+
 stem_biology: {}
 stem_computing: {}
 stem_engineering: {}

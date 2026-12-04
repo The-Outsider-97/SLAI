@@ -415,6 +415,8 @@ class CommandRejected(ExecutionError, PermissionError):
     ) -> None:
         reason_code = str(reason_code or "unknown")
         stage = str(stage or "gateway")
+        self.reason_code = reason_code
+        self.stage = stage
 
         context: Dict[str, Any] = {
             "reason_code": reason_code,
@@ -528,4 +530,4 @@ __all__ = [
     "ExecutionMemoryOverflowError",
     "ExecutionTimeoutError",
     "CommandRejected",
-]
+]

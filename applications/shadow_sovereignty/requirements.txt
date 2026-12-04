@@ -1,0 +1,5 @@
+# What Shadow Sovereignty itself needs. It runs inside SLAI's own Python environment (the repository's venv, see ../../requirements.txt), because its
+# Spatial Agent is a real SLAI agent: there is no stand-alone mode and no fallback behind it.
+numpy>=1.26
+# only the asset tools (tools/prepare_assets.py and friends), not the running app
+Pillow>=10

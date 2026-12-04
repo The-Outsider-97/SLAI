@@ -122,8 +122,8 @@ class PreviewOfNewerFiles(unittest.TestCase):
         preview = s.preview_package(_future(edit))
         self.assertEqual(preview["title"], "Untitled document")
         self.assertIsNone(preview["blocks"][1]["id"])
-        self.assertNotIn("level", preview["blocks"][1])                              # True is not a heading level
-        self.assertEqual(preview["blocks"][2]["text"], "cap\na\tb\n")
+        self.assertIsNone(preview["blocks"][1]["level"])                              # True is not a heading level
+        self.assertEqual(preview["blocks"][2]["text"], "cap\na\tb")
         s.validate_package(s.preview_to_package(preview))
 
 

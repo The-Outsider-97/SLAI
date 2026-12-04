@@ -7,7 +7,6 @@ import time
 import unittest
 from contextlib import closing
 from src.agents.execution import command_gateway as module
-
 Command, Capability = module.Command, module.Capability
 CommandGateway, Decision, Outcome = module.CommandGateway, module.Decision, module.Outcome
 

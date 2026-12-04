@@ -997,7 +997,7 @@ class ThresholdViolationError(EvaluationError):
         )
 
 
-class DataIntegrityError(EvaluationError):
+class DataIntegrityError(EvaluationError, ValueError):
     """Failure caused by corrupted, inconsistent, or incomplete runtime data."""
 
     def __init__(self, resource: str, error_details: str, context: Optional[Mapping[str, Any]] = None):

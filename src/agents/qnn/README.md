@@ -267,16 +267,6 @@ no claim of quantum advantage and its probabilities are **not calibrated**.
   Inference batch size, epoch budget, gradient-evaluation budget and working set
   come from `quantum_policy`; the shift comes from `quantum_mno.parameter_shift`.
 
-Train a candidate from real, registry-approved data with the root trainer
-(see its docstring for the evidence rules):
-
-```bash
-python train_vqc.py doctor
-python train_vqc.py all          # collect -> prepare -> train (UCI Wine Quality)
-python train_vqc.py smoke --agent
-python train_vqc.py export --approve   # only after reading the evaluation report
-```
-
 Use an approved artifact explicitly; the agent never loads one on its own:
 
 ```python

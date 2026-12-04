@@ -394,9 +394,36 @@ DEFAULT_SUCCESS_TAXONOMY = SuccessTaxonomy(
 # Public exports
 # ---------------------------------------------------------------------------
 
+def is_verified_recovery(result: Any) -> bool:
+    """Conservative recovery outcome shared by IssueHandler and Handler.
+
+    Recovery requires affirmative completion. A failed, degraded, or ambiguous
+    result must never become successful merely because the call returned.
+    """
+    if isinstance(result, Mapping):
+        from .failure_taxonomy import DEFAULT_FAILURE_TAXONOMY
+
+        status = str(result.get("status") or "").strip().lower()
+        if status in DEFAULT_FAILURE_TAXONOMY.failure_statuses or status in {
+            "skipped", "not_applicable", "quarantined", "unknown",
+        }:
+            return False
+        if any(result.get(key) is False for key in ("ok", "success", "recovered", "handled")):
+            return False
+        if any(result.get(key) is True for key in DEFAULT_FAILURE_TAXONOMY.failure_flag_keys):
+            return False
+        if any(result.get(key) for key in ("error", "errors", "exception", "exceptions")):
+            return False
+        return status in {"recovered", "ok", "success"} or any(
+            result.get(key) is True for key in ("ok", "success", "recovered")
+        )
+    return result is True
+
+
 __all__ = [
     "SuccessTaxonomy",
     "DEFAULT_SUCCESS_TAXONOMY",
     "load_success_taxonomy_config",
     "default_taxonomy_with_config",
+    "is_verified_recovery",
 ]
