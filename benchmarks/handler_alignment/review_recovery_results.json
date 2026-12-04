@@ -1,0 +1,192 @@
+{
+  "base_commit": "c60223451e009e4a7238a87d60d755b1dd3783fe",
+  "method": "Component comparison: exact original HandlerAgent and HandlerMemory versus candidate; shared dependencies are candidate in both variants. Fresh process per run; alternating order; 300 warmups then 300 measured calls; separate >=0.5s resource pass; nearest-rank P95.",
+  "limitations": [
+    "Synthetic successful local network-recovery scenario, not production traffic or decision quality evidence.",
+    "No installed Governance gate or external service; latency includes real bounded memory and telemetry.",
+    "One Windows host; other test processes may contend for resources; no significance claim."
+  ],
+  "environment": {
+    "python": "3.12.10 (tags/v3.12.10:0cc8128, Apr  8 2025, 12:21:36) [MSC v.1943 64 bit (AMD64)]",
+    "platform": "Windows-11-10.0.26200-SP0",
+    "processor": "Intel64 Family 6 Model 151 Stepping 2, GenuineIntel",
+    "logical_cpus": 24
+  },
+  "shared_dependency_sha256": {
+    "src/agents/governance/delegation_guard.py": "694760a7bef5a2886804de06db0a1f20b8e6e070b546a9af4b7545c69030da42",
+    "src/agents/governance/agent_gate.py": "96ec0c96e1ca5eb07332b29d76076b97a0b050d6919d0eda97f01f136a3965ad",
+    "src/agents/collaborative/shared_memory.py": "7f727d4a13a28a1d0bd99085c6c52f6f09d718053a9be86695754545cbe40952"
+  },
+  "source_sha256": {
+    "baseline": {
+      "src/agents/handler_agent.py": "d6bf55db73b47b8d35c9ee94684327534aba1568964cde636ea8bde9c9c860d3",
+      "src/agents/handler/handler_memory.py": "44ffa2fb12863db89f9a74a560007105ed8a268b4c64f1cdf2e5963c9cc64749"
+    },
+    "modified": {
+      "src/agents/handler_agent.py": "df4c29f8b6b02c0d3cdc19825564aeacca29cd719f9e9d9bf168b1dcb4f22850",
+      "src/agents/handler/handler_memory.py": "a8b672e7e36f2b62b02f747ddcb40e2b0dee2efcabd01d0a6262d42e8e04dd2f"
+    }
+  },
+  "runs": [
+    {
+      "cpu_one_core_percent": 97.98742640651614,
+      "cpu_seconds": 3.265625,
+      "evidence": {
+        "scope": "real Handler.perform_task pipeline, bounded memory and telemetry",
+        "successful_contract_check": true,
+        "workload": "local idempotent network recovery; no installed Governance gate"
+      },
+      "median_us": 30641.1,
+      "p95_us": 36679.0,
+      "peak_process_bytes": 70193152,
+      "resource_invocations": 100,
+      "resource_seconds": 3.3326979998964816,
+      "rss_bytes": 70193152,
+      "samples": 300,
+      "threads": 5,
+      "throughput_per_second": 30.005719090990585,
+      "variant": "baseline",
+      "versions": {},
+      "wall_seconds": 9.427484299987555,
+      "workload": "recovery",
+      "repeat": 0
+    },
+    {
+      "cpu_one_core_percent": 98.89071933312883,
+      "cpu_seconds": 2.34375,
+      "evidence": {
+        "scope": "real Handler.perform_task pipeline, bounded memory and telemetry",
+        "successful_contract_check": true,
+        "workload": "local idempotent network recovery; no installed Governance gate"
+      },
+      "median_us": 24521.85,
+      "p95_us": 30347.9,
+      "peak_process_bytes": 69300224,
+      "resource_invocations": 100,
+      "resource_seconds": 2.370040399953723,
+      "rss_bytes": 69300224,
+      "samples": 300,
+      "threads": 5,
+      "throughput_per_second": 42.19337358213497,
+      "variant": "modified",
+      "versions": {},
+      "wall_seconds": 7.595812000101432,
+      "workload": "recovery",
+      "repeat": 0
+    },
+    {
+      "cpu_one_core_percent": 96.30232528187261,
+      "cpu_seconds": 2.1875,
+      "evidence": {
+        "scope": "real Handler.perform_task pipeline, bounded memory and telemetry",
+        "successful_contract_check": true,
+        "workload": "local idempotent network recovery; no installed Governance gate"
+      },
+      "median_us": 22918.35,
+      "p95_us": 27751.7,
+      "peak_process_bytes": 69685248,
+      "resource_invocations": 100,
+      "resource_seconds": 2.2714924002066255,
+      "rss_bytes": 69685248,
+      "samples": 300,
+      "threads": 5,
+      "throughput_per_second": 44.02392012885605,
+      "variant": "modified",
+      "versions": {},
+      "wall_seconds": 7.01536659989506,
+      "workload": "recovery",
+      "repeat": 1
+    },
+    {
+      "cpu_one_core_percent": 97.64603584843005,
+      "cpu_seconds": 3.5,
+      "evidence": {
+        "scope": "real Handler.perform_task pipeline, bounded memory and telemetry",
+        "successful_contract_check": true,
+        "workload": "local idempotent network recovery; no installed Governance gate"
+      },
+      "median_us": 33374.05,
+      "p95_us": 42631.5,
+      "peak_process_bytes": 70455296,
+      "resource_invocations": 100,
+      "resource_seconds": 3.584374900208786,
+      "rss_bytes": 70455296,
+      "samples": 300,
+      "threads": 5,
+      "throughput_per_second": 27.898867385265728,
+      "variant": "baseline",
+      "versions": {},
+      "wall_seconds": 10.34770269994624,
+      "workload": "recovery",
+      "repeat": 1
+    },
+    {
+      "cpu_one_core_percent": 92.35559422853586,
+      "cpu_seconds": 3.296875,
+      "evidence": {
+        "scope": "real Handler.perform_task pipeline, bounded memory and telemetry",
+        "successful_contract_check": true,
+        "workload": "local idempotent network recovery; no installed Governance gate"
+      },
+      "median_us": 31983.699999999997,
+      "p95_us": 44393.6,
+      "peak_process_bytes": 70025216,
+      "resource_invocations": 100,
+      "resource_seconds": 3.5697620999999344,
+      "rss_bytes": 70025216,
+      "samples": 300,
+      "threads": 5,
+      "throughput_per_second": 28.01307123519571,
+      "variant": "baseline",
+      "versions": {},
+      "wall_seconds": 10.242840700084344,
+      "workload": "recovery",
+      "repeat": 2
+    },
+    {
+      "cpu_one_core_percent": 97.16320821188809,
+      "cpu_seconds": 2.46875,
+      "evidence": {
+        "scope": "real Handler.perform_task pipeline, bounded memory and telemetry",
+        "successful_contract_check": true,
+        "workload": "local idempotent network recovery; no installed Governance gate"
+      },
+      "median_us": 24425.3,
+      "p95_us": 31400.3,
+      "peak_process_bytes": 69386240,
+      "resource_invocations": 100,
+      "resource_seconds": 2.540828000055626,
+      "rss_bytes": 69386240,
+      "samples": 300,
+      "threads": 5,
+      "throughput_per_second": 39.35724889595467,
+      "variant": "modified",
+      "versions": {},
+      "wall_seconds": 7.594115799991414,
+      "workload": "recovery",
+      "repeat": 2
+    }
+  ],
+  "summary": {
+    "baseline": {
+      "median_us": 31983.699999999997,
+      "p95_us": 42631.5,
+      "throughput_per_second": 28.01307123519571,
+      "cpu_one_core_percent": 97.64603584843005,
+      "peak_process_bytes": 70193152
+    },
+    "modified": {
+      "median_us": 24425.3,
+      "p95_us": 30347.9,
+      "throughput_per_second": 42.19337358213497,
+      "cpu_one_core_percent": 97.16320821188809,
+      "peak_process_bytes": 69386240
+    }
+  },
+  "published_shared_dependency_sha256": {
+    "src/agents/governance/delegation_guard.py": "e4877930d1e1758d9c8fdf27dd38ca37e56bd0d1ccafaed319aabcf3eba6508a",
+    "src/agents/governance/agent_gate.py": "96ec0c96e1ca5eb07332b29d76076b97a0b050d6919d0eda97f01f136a3965ad",
+    "src/agents/collaborative/shared_memory.py": "7f727d4a13a28a1d0bd99085c6c52f6f09d718053a9be86695754545cbe40952"
+  },
+  "source_equivalence_note": "Original LF convention restored in the delegation guard after measurement; parsed AST is identical. Measured component hashes are unchanged; both shared dependency hash sets are retained."
+}

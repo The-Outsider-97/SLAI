@@ -93,6 +93,42 @@ def worker(args):
         outcome = agent.issue_handler._success_outcome(strategy="runtime", reason="returned",
             result={"status": "failed"}, error_info={"error_type": "RuntimeError", "error_message": "runtime"})
         evidence = {"failed_return_claimed_recovered": outcome.recovered}
+    elif args.workload == "recovery":
+        from src.agents.handler_agent import HandlerAgent
+        if before:
+            module = load_original(baseline, "src/agents/handler_agent.py",
+                                   "src.agents._review_original_handler")
+            HandlerAgent = module.HandlerAgent
+        agent = HandlerAgent(None, None, config={"honor_retry_delay": False})
+        if before:
+            memory_module = load_original(baseline, "src/agents/handler/handler_memory.py",
+                                          "src.agents.handler._review_original_memory")
+            agent.memory = memory_module.HandlerMemory(shared_memory=agent.shared_memory,
+                                                      error_policy=agent.error_policy)
+            agent.failure_intelligence.memory = agent.memory
+            agent.adaptive_retry_policy.memory = agent.memory
+        probe = Probe()
+        failure = {"type": "ConnectionError", "message": "temporary network error",
+                   "severity": "low", "retryable": True}
+        def call(i):
+            answer = agent.perform_task({"target_agent": probe, "task_data": {"value": i % 20},
+                                         "normalized_failure": failure})
+            if answer.get("status") != "ok":
+                raise AssertionError(f"Full recovery failed: {answer!r}")
+            return answer
+        evidence = {"scope": "real Handler.perform_task pipeline, bounded memory and telemetry",
+                    "workload": "local idempotent network recovery; no installed Governance gate",
+                    "successful_contract_check": call(0)["status"] == "ok"}
+    elif args.workload == "safety_bound":
+        if before:
+            module = load_original(baseline, "src/agents/safety/utils/safety_helpers.py",
+                                   "src.agents.safety.utils._review_original_helpers")
+        else:
+            from src.agents.safety.utils import safety_helpers as module
+        values = [" Task One ", "DOCUMENT_UPLOAD", "nested.test-42", "long field name " * 8]
+        call = lambda i: module.normalize_identifier(values[i % len(values)], max_length=64)
+        evidence = {"scope": "explicitly bounded identifier normalization; same configuration loader",
+                    "output_signature": [call(i) for i in range(len(values))]}
     else:
         import torch
         torch.set_num_threads(1)
@@ -110,7 +146,7 @@ def worker(args):
         call = lambda i: bundle.score(value_text=pairs[i % 20][0], action_text=pairs[i % 20][1])
         evidence = {"prediction_signature": [call(i) for i in range(20)], "torch_threads": torch.get_num_threads()}
         versions["torch"] = str(torch.__version__)
-    for i in range(50):
+    for i in range(args.warmups):
         call(i)
     process = psutil.Process()
     timings = []
@@ -153,8 +189,11 @@ def main():
     parser.add_argument("--baseline-dir", required=True)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--samples", type=int, default=400)
+    parser.add_argument("--warmups", type=int, default=50)
     parser.add_argument("--repeats", type=int, default=3)
-    parser.add_argument("--workload", choices=["assessment", "handler", "model"])
+    parser.add_argument("--workload", choices=["assessment", "handler", "model", "recovery", "safety_bound"])
+    parser.add_argument("--workloads", nargs="+", choices=["assessment", "handler", "model", "recovery", "safety_bound"],
+                        default=["assessment", "handler", "model"])
     parser.add_argument("--variant", choices=["baseline", "modified"])
     args = parser.parse_args()
     if args.workload:
@@ -162,10 +201,10 @@ def main():
         return
     results = []
     for repeat in range(args.repeats):
-        for workload in ("assessment", "handler", "model"):
+        for workload in args.workloads:
             for variant in (("baseline", "modified") if repeat % 2 == 0 else ("modified", "baseline")):
                 command = [sys.executable, str(Path(__file__).absolute()), "--baseline-dir", args.baseline_dir,
-                           "--samples", str(args.samples), "--workload", workload, "--variant", variant]
+                           "--samples", str(args.samples), "--warmups", str(args.warmups), "--workload", workload, "--variant", variant]
                 completed = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
                 if completed.returncode:
                     raise RuntimeError(completed.stderr)
@@ -173,21 +212,27 @@ def main():
                 row["repeat"] = repeat
                 results.append(row)
     signature = [row["evidence"]["prediction_signature"] for row in results if row["workload"] == "model"]
-    assert all(value == signature[0] for value in signature), "Model outputs changed"
+    if signature:
+        assert all(value == signature[0] for value in signature), "Model outputs changed"
+    bound_signature = [row["evidence"]["output_signature"] for row in results if row["workload"] == "safety_bound"]
+    if bound_signature:
+        assert all(value == bound_signature[0] for value in bound_signature), "Bounded normalization changed"
     for row in results:
         if row["workload"] == "model":
             values = row["evidence"].pop("prediction_signature")
             row["evidence"]["prediction_sha256"] = hashlib.sha256(
                 json.dumps(values, sort_keys=True).encode("utf-8")).hexdigest()
-    report = {"methodology": "Fresh process per variant/workload; 50 warmups; alternating order; synthetic microbenchmarks.",
+    report = {"methodology": f"Fresh process per variant/workload; {args.warmups} warmups; alternating order; synthetic local workloads.",
               "environment": {"python": platform.python_version(), "platform": platform.platform(),
                               "processor": platform.processor(), "logical_cpus": os.cpu_count()},
-              "model_predictions_equal": True, "model_prediction_signature": signature[0], "runs": results}
+              "bounded_normalization_equal": True if bound_signature else None,
+              "model_predictions_equal": True if signature else None,
+              "model_prediction_signature": signature[0] if signature else None, "runs": results}
     if args.out is None:
         raise ValueError("An --out result path is required")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    for workload in ("assessment", "handler", "model"):
+    for workload in args.workloads:
         print(workload, {variant: {metric: statistics.median(row[metric] for row in results
             if row["workload"] == workload and row["variant"] == variant)
             for metric in ("median_us", "p95_us", "throughput_per_second", "peak_process_bytes")}

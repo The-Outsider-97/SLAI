@@ -1,4 +1,4 @@
-"""ExperimentationAgent façade: factory, configuration contract, governed envelope, limits, shared-memory hygiene and end-to-end operation."""
+"""ExperimentationAgent faÃ§ade: factory, configuration contract, governed envelope, limits, shared-memory hygiene and end-to-end operation."""
 from __future__ import annotations
 
 import json
@@ -157,11 +157,15 @@ class SharedMemoryHygieneTests(unittest.TestCase):
         agent = make_agent()
         self.addCleanup(agent.shutdown)
 
-        def down(*a, **k):
-            raise RuntimeError("down")
-        agent.shared_memory.set = down                                                        # the memory the agent actually holds
-        self.assertEqual(agent.register_protocol(protocol=protocol(), experiment_id="e")["status"], "success")
-        self.assertGreaterEqual(agent.metrics_snapshot()["shared_publication_failures"], 1)
+        from unittest.mock import patch
+        # SharedMemory is a process-wide singleton. Restore its real method
+        # after fault injection so subsequent agents retain a working store.
+        with patch.object(agent.shared_memory, "set", side_effect=RuntimeError("down")):
+            self.assertEqual(agent.register_protocol(protocol=protocol(), experiment_id="e")["status"], "success")
+            self.assertGreaterEqual(agent.metrics_snapshot()["shared_publication_failures"], 1)
+        recovered = agent.register_protocol(protocol=protocol(), experiment_id="publication-restored")
+        self.assertEqual(recovered["status"], "success")
+        self.assertEqual(agent.shared_memory.get("experimentation_agent.latest")["experiment_id"], "publication-restored")
 
     def test_previews_redact_request_content(self):
         from src.agents.experimentation_agent import ExperimentationAgent

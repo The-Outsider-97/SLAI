@@ -105,6 +105,9 @@ class RetryPolicy:
     def should_retry_exception(self, exc: BaseException) -> bool:
         """Classify whether an exception is retryable under this policy."""
 
+        # A retry cannot supply permission or repair a denied authorization.
+        if isinstance(exc, PermissionError):
+            return False
         if hasattr(exc, "retryable"):
             return bool(getattr(exc, "retryable"))
         exc_name = type(exc).__name__

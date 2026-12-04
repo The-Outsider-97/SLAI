@@ -1,4 +1,4 @@
-"""NegotiationAgent and subsystem: architecture, façade contract and unit-level behaviour.
+"""NegotiationAgent and subsystem: architecture, faÃ§ade contract and unit-level behaviour.
 
 Real SLAI classes are used (BaseAgent, SharedMemory, the governed execution path).  Nothing here mocks the
 negotiation subsystem; randomised checks use fixed seeds so failures reproduce.
@@ -48,7 +48,7 @@ class ArchitectureTests(unittest.TestCase):
     def test_file_budget_and_layout(self):
         files = {str(p.relative_to(PACKAGE)).replace("\\", "/") for p in PACKAGE.rglob("*.py")}
         self.assertEqual(files, self.EXPECTED)
-        self.assertLess(len(files) + 1, 25)  # plus the façade
+        self.assertLess(len(files) + 1, 25)  # plus the faÃ§ade
         self.assertTrue((PACKAGE / "configs" / "negotiation_config.yaml").is_file())
         self.assertTrue((PACKAGE / "README.md").is_file())
 
@@ -107,16 +107,33 @@ class FacadeTests(unittest.TestCase):
             self.assertNotIn(forbidden, out)
 
     def test_only_scoped_summaries_reach_shared_memory(self):
-        out = self.agent.create_session(parties=["buyer", "seller"], self_party="buyer", domain=DOMAIN, preferences=prefs(0.4137), seed=3, rounds=8)
+        from unittest.mock import patch
+        import time
+        started = time.time()
+        # Deliberately put an offer value in a public random identifier. Privacy
+        # is a field-level contract; arbitrary ID substrings are not data leaks.
+        with patch("src.agents.negotiation.utils.negotiation_helpers.secrets.token_urlsafe",
+                   return_value="public-73-identifier"):
+            out = self.agent.create_session(parties=["buyer", "seller"], self_party="buyer", domain=DOMAIN, preferences=prefs(0.4137), seed=3, rounds=8)
         sid = out["data"]["session"]["session_id"]
-        self.agent.step(session_id=sid, event={"type": "offer", "party": "seller", "terms": {"price": 73, "delivery": "slow"}})
+        self.assertIn("73", sid)
+        rejected = self.agent.step(session_id=sid, event={"type": "offer", "party": "seller", "terms": {"price": 73, "delivery": "slow"}})
+        self.assertEqual(rejected["status"], "failed")  # off-grid price is invalid
+        outcome = self.agent.step(session_id=sid, event={"type": "offer", "party": "seller", "terms": {"price": 70, "delivery": "slow"}})
+        self.assertTrue(outcome["ok"])
         latest = self.memory.get("negotiation_agent.latest")
-        self.assertEqual(latest["session_id"], sid)
         summary = self.memory.get(latest["key"])
-        self.assertEqual(set(summary), {"session_id", "status", "revision", "round", "parties", "agreement_state", "mode", "config_revision", "operation", "timestamp"})
-        blob = repr(summary) + repr(latest)
-        for secret in ("0.4137", "73", "slow", "reservation"):
-            self.assertNotIn(secret, blob)
+        public = outcome["data"]["summary"]
+        self.assertEqual(set(public), {"session_id", "status", "revision", "round", "parties", "agreement_state", "mode", "config_revision"})
+        self.assertEqual(summary, {**public, "operation": "step", "timestamp": latest["timestamp"]})
+        self.assertEqual(latest, {"session_id": sid, "key": f"negotiation_agent.session:{sid}",
+                                 "status": public["status"], "timestamp": summary["timestamp"]})
+        self.assertEqual(public, {"session_id": sid, "status": "open", "revision": 2,
+                                  "round": 1, "parties": 2, "agreement_state": None,
+                                  "mode": "advisory", "config_revision": out["data"]["summary"]["config_revision"]})
+        self.assertIsInstance(summary["timestamp"], (int, float))
+        self.assertGreaterEqual(summary["timestamp"], started)
+        self.assertLessEqual(summary["timestamp"], time.time())
 
     def test_rejections_are_structured_failures_and_counted(self):
         for task in ({"operation": "nope", "payload": {}}, {"operation": "step", "payload": []}, {"operation": "step", "payload": {}, "extra": 1}, "text"):

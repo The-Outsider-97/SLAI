@@ -1,0 +1,7 @@
+[
+  "tests/agents/test_safety_training_validation.py",
+  "tests/agents/test_safety_agent_integration.py",
+  "tests/agents/test_evaluation_safety_evidence.py",
+  "tests/test_functions_imports.py",
+  "tests/compliance/test_conditions.py"
+]
