@@ -35,6 +35,8 @@ from typing import Any, Callable, Deque, Dict, List, Optional, Tuple, TypeVar
 from .utils.config_loader import load_global_config, get_config_section
 from .utils.collaboration_error import *
 from .utils.collaborative_helpers import *
+from ..base.failure_taxonomy import DEFAULT_FAILURE_TAXONOMY
+from ..runtime_contracts import is_retry_safe
 from logs.logger import get_logger, PrettyPrinter # pyright: ignore[reportMissingImports]
 
 logger = get_logger("Reliability Manager")
@@ -267,6 +269,12 @@ class AgentCircuitBreaker:
             if current != CircuitState.CLOSED:
                 self._transition_to(CircuitState.CLOSED, reason="success")
 
+    def cancel_request(self) -> None:
+        """Release a cancelled half-open reservation without labeling an outcome."""
+        with self._lock:
+            if self._state == CircuitState.HALF_OPEN:
+                self._half_open_in_flight = max(0, self._half_open_in_flight - 1)
+
     def record_failure(self, exc: Optional[BaseException] = None) -> None:
         with self._lock:
             current = self.state
@@ -465,7 +473,7 @@ class ReliabilityManager:
         policy = retry_policy or self.retry_policy
         predicate = retryable or policy.should_retry_exception
         should_sleep = policy.sleep_enabled if sleep is None else bool(sleep)
-        attempts_allowed = max(1, int(policy.max_attempts))
+        attempts_allowed = max(1, int(policy.max_attempts)) if is_retry_safe(operation, metadata) else 1
         execution_id = generate_uuid("rel_exec", length=24)
         correlation_id = generate_correlation_id("reliability")
         started_at = epoch_seconds()
@@ -510,8 +518,16 @@ class ReliabilityManager:
 
             attempt_started_at = epoch_seconds()
             attempt_start_ms = monotonic_ms()
+            operation_finished = False
             try:
                 result = operation()
+                taxonomy = getattr(operation, "failure_taxonomy", DEFAULT_FAILURE_TAXONOMY)
+                if taxonomy.is_failure_result(result):
+                    raise make_collaboration_exception(
+                        "RoutingFailureError", "Operation returned a failure result.",
+                        retryable=False, context={"key": normalized_key, "result_type": type(result).__name__},
+                    )
+                operation_finished = True
                 breaker.record_success()
                 result_fingerprint = stable_hash(json_safe(result), length=16)
                 attempt_record = self._build_attempt_record(
@@ -539,7 +555,10 @@ class ReliabilityManager:
                 if self._include_success_events:
                     self._audit("operation_success", f"Reliability operation succeeded for '{normalized_key}'.", key=normalized_key, severity="info")
                 return result
-            except BaseException as exc:  # noqa: BLE001 - reliability boundary intentionally catches all operation failures.
+            except Exception as exc:
+                if operation_finished:
+                    logger.exception("Reliability telemetry failed after completion; operation will not be replayed")
+                    return result
                 last_error = exc
                 breaker.record_failure(exc)
                 retry_allowed = attempt < attempts_allowed and predicate(exc) and (breaker.allow_request() or policy.retry_on_circuit_open)
@@ -568,6 +587,11 @@ class ReliabilityManager:
                 if retry_allowed:
                     continue
                 break
+            except BaseException:
+                # Cancellation must propagate and must not strand the sole
+                # half-open probe. It provides no success/failure label.
+                breaker.cancel_request()
+                raise
 
         if last_error is not None:
             self._finalize_execution(
@@ -762,7 +786,10 @@ class ReliabilityManager:
     def _emit_attempt(self, callback: Optional[AttemptCallback], record: ReliabilityAttemptRecord) -> None:
         if callback is None:
             return
-        callback(record.to_dict())
+        try:
+            callback(record.to_dict())
+        except Exception:
+            logger.exception("Reliability attempt callback failed")
 
     def _finalize_execution(
         self,

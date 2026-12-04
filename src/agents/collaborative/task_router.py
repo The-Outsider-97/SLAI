@@ -41,7 +41,7 @@ import time
 
 from collections import deque
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from typing import Any, Callable, Deque, Dict, Iterable, List, Optional, Tuple
 
@@ -49,6 +49,8 @@ from .utils.config_loader import load_global_config, get_config_section
 from .utils.collaboration_error import *
 from .utils.collaborative_helpers import *
 from .reliability import ReliabilityManager, RetryPolicy
+from ..base.failure_taxonomy import DEFAULT_FAILURE_TAXONOMY
+from ..runtime_contracts import is_retry_safe
 from .router_strategy import BaseRouterStrategy, build_router_strategy
 from logs.logger import get_logger, PrettyPrinter # pyright: ignore[reportMissingImports]
 
@@ -403,13 +405,23 @@ class TaskRouter:
             self._set_active_tasks(normalized_agent_name, +1)
             with self._lock:
                 self._attempts_started += 1
+            operation_finished = False
+            operation_started = False
             try:
                 operation = self._build_agent_operation(normalized_agent_name, agent_meta, envelope)
+                retry_options = {}
+                policy = getattr(self.reliability_manager, "retry_policy", None)
+                if isinstance(policy, RetryPolicy):
+                    retry_options["retry_policy"] = replace(
+                        policy, max_attempts=max(1, min(policy.max_attempts, envelope.retry_limit)))
+                operation_started = True
                 result = self.reliability_manager.execute(
                     normalized_agent_name,
                     operation,
                     metadata={"route_id": route_id, "task_id": envelope.task_id, "task_type": normalized_task_type, "rank": rank, "score": score},
+                    **retry_options,
                 )
+                operation_finished = True
                 self._record_success(normalized_agent_name, result=result)
                 result_fingerprint = stable_hash(json_safe(result), length=16)
                 attempt_record = RouteAttemptRecord(
@@ -452,7 +464,10 @@ class TaskRouter:
                 self._publish_status()
                 self._emit_hooks(route_record)
                 return result
-            except BaseException as exc:  # noqa: BLE001 - route boundary intentionally isolates candidate failures.
+            except Exception as exc:
+                if operation_finished:
+                    logger.exception("Route telemetry failed after completion; operation will not be replayed")
+                    return result
                 last_error = exc
                 self._record_failure(normalized_agent_name, error=exc)
                 attempt_record = RouteAttemptRecord(
@@ -474,10 +489,15 @@ class TaskRouter:
                     self._attempts_failed += 1
                 self._audit(RouteEventType.ATTEMPT_FAILED.value, f"Agent '{normalized_agent_name}' failed for task '{normalized_task_type}'.", task=envelope, agent_name=normalized_agent_name, error=exc, metadata={"route_id": route_id, "rank": rank})
                 logger.exception("Agent '%s' failed for task '%s'", normalized_agent_name, normalized_task_type)
-                if not self.runtime_config.continue_on_agent_failure:
+                # Another agent does not necessarily share deduplication state.
+                # After dispatch, only the same capability may retry safely.
+                if not self.runtime_config.continue_on_agent_failure or operation_started:
                     break
             finally:
-                self._set_active_tasks(normalized_agent_name, -1)
+                try:
+                    self._set_active_tasks(normalized_agent_name, -1)
+                except Exception:
+                    logger.exception("Route active-task accounting failed during cleanup")
 
         terminal_error = self._routing_error(
             f"All agents failed for task type '{normalized_task_type}'.",
@@ -618,21 +638,17 @@ class TaskRouter:
 
     def _record_success(self, agent_name: str, result: Any = None) -> None:
         if self.runtime_config.update_agent_stats and self.shared_memory is not None:
-            stats = record_agent_success(self.shared_memory, agent_name, stats_key=self.runtime_config.stats_key)
-            if self.runtime_config.record_success_results:
-                row = stats.get(normalize_agent_name(agent_name), {})
-                row["last_result_fingerprint"] = stable_hash(json_safe(result), length=16)
-                self._set_stats(stats)
+            attributes = ({"last_result_fingerprint": stable_hash(json_safe(result), length=16)}
+                          if self.runtime_config.record_success_results else None)
+            record_agent_success(self.shared_memory, agent_name, stats_key=self.runtime_config.stats_key, attributes=attributes)
         if self.runtime_config.publish_heartbeats:
             self._touch_agent_heartbeat(agent_name, epoch_seconds())
 
     def _record_failure(self, agent_name: str, error: Optional[BaseException] = None) -> None:
         if self.runtime_config.update_agent_stats and self.shared_memory is not None:
-            stats = record_agent_failure(self.shared_memory, agent_name, stats_key=self.runtime_config.stats_key)
-            if error is not None:
-                row = stats.get(normalize_agent_name(agent_name), {})
-                row["last_error"] = exception_to_error_payload(error, action="task_router").get("error")
-                self._set_stats(stats)
+            attributes = ({"last_error": exception_to_error_payload(error, action="task_router").get("error")}
+                          if error is not None else None)
+            record_agent_failure(self.shared_memory, agent_name, stats_key=self.runtime_config.stats_key, attributes=attributes)
         if self.runtime_config.publish_heartbeats:
             self._touch_agent_heartbeat(agent_name, epoch_seconds())
 
@@ -658,7 +674,7 @@ class TaskRouter:
             raise self._routing_error("TaskRouter requires a registry.", task_type=task_type, context={"task_id": getattr(envelope, "task_id", None)})
         try:
             agents = self.registry.get_agents_by_task(task_type)
-        except BaseException as exc:
+        except Exception as exc:
             raise self._routing_error(
                 f"Failed to resolve agents for task type '{task_type}'.",
                 task_type=task_type,
@@ -689,7 +705,7 @@ class TaskRouter:
                 elif isinstance(report, Mapping):
                     ranking_report = dict(report)
             return (self._normalize_ranked_agents(ranked, authoritative_agents=eligible_agents), ranking_report)
-        except BaseException as exc:
+        except Exception as exc:
             raise self._routing_error("Router strategy failed to rank agents.", task_type=getattr(envelope, "task_type", "unknown"), context={"candidate_count": len(eligible_agents)}, cause=exc) from exc
 
     def _normalize_ranked_agents(self, ranked: Any, *,
@@ -766,7 +782,11 @@ class TaskRouter:
                 context={"agent_name": agent_name, "instance_type": type(instance).__name__},
             )
         task_payload = self._task_data_for_agent(envelope)
-        return lambda: method(task_payload)
+        def operation():
+            return method(task_payload)
+        operation.execution_is_idempotent = is_retry_safe(method, task_payload)
+        operation.failure_taxonomy = getattr(instance, "FAILURE_TAXONOMY", DEFAULT_FAILURE_TAXONOMY)
+        return operation
 
     def _task_data_for_agent(self, envelope: Any) -> Dict[str, Any]:
         payload = dict(getattr(envelope, "payload", {}) or {})
@@ -792,11 +812,11 @@ class TaskRouter:
                 self._audit(RouteEventType.CONTRACT_REJECTED.value, "Task contract validation failed.", task=envelope, error=error, metadata={"validation": result_dict})
                 raise error
             return result_dict
-        except BaseException as exc:
+        except Exception as exc:
             if self.runtime_config.fail_closed_on_contract_error:
-                if isinstance(exc, Exception):
-                    raise
-                raise self._routing_error("Task contract validation failed.", task_type=envelope.task_type, context={"task_id": envelope.task_id}, cause=exc) from exc
+                raise
+            if isinstance(exc, CollaborationError):
+                raise
             logger.warning("Task contract validation failed open for task '%s': %s", envelope.task_type, exc)
             return {"valid": True, "warning": str(exc), "fail_open": True}
 
@@ -819,7 +839,7 @@ class TaskRouter:
                 self._audit(event_type, "Policy blocked task before routing.", task=envelope, error=error, metadata={"policy": evaluation_dict})
                 raise error
             return evaluation_dict
-        except BaseException as exc:
+        except Exception as exc:
             if self.runtime_config.fail_closed_on_policy_error or isinstance(exc, CollaborationError if isinstance(CollaborationError, type) else Exception):
                 raise
             logger.warning("Policy evaluation failed open for task '%s': %s", envelope.task_type, exc)

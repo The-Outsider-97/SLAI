@@ -5,11 +5,13 @@ on:
     branches:
       - SLAI-v.2.3
       - SLAI-v.2.4
+      - SLAI-v.2.5
 
   push:
     branches:
       - SLAI-v.2.3
       - SLAI-v.2.4
+      - SLAI-v.2.5
 
   workflow_dispatch:
 
@@ -62,6 +64,13 @@ jobs:
       - name: Verify release invariant tests
         run: |
           uv run python -m pytest -q deployment/test
+
+      - name: Verify coordination and factory contracts
+        env:
+          SLAI_MODEL_SOURCE: local
+          SLAI_MODEL_OFFLINE: "1"
+        run: |
+          uv run python -m pytest -q tests/agents/test_coordination_factory_audit.py tests/agents/test_project_coordination.py tests/agents/test_revision_workflow.py tests/agents/test_revision_provenance.py tests/agents/test_commit_reconciliation.py tests/agents/test_workflow_runtime.py tests/test_command_gateway.py tests/test_execution_guard.py tests/test_execution_boundary.py
 
       - name: Verify complete test suite
         run: |
