@@ -75,8 +75,6 @@ class ExternalLearningConfig:
     max_decisions_per_episode: int = 20_000
     max_pending_episodes: int = 256
 
-    schema_fingerprint: Optional[str] = None
-
     def validate(self) -> None:
         if self.mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}, got {self.mode!r}")
@@ -330,8 +328,6 @@ class ExternalLearningService:
                     "consumed_transitions": p.consumed_transitions, "consumed_episodes": p.consumed_episodes,
                     "action_dim": p.action_dim, "feature_dim": p.feature_dim, "parent_checkpoint_id": self._checkpoint_id or "",
                     "reason": reason}
-            if self.config.schema_fingerprint is not None:
-                meta["schema_fingerprint"] = self.config.schema_fingerprint
             prov = CheckpointProvenance(
                 agent_id=f"external-learning:{self.config.name}"[:120], checkpoint_reason=reason,
                 lineage=CheckpointLineage(parent_checkpoint_id=self._checkpoint_id, generation=self._generation + 1))
@@ -386,8 +382,6 @@ class ExternalLearningService:
                 raise CheckpointIntegrityError(f"incompatible checkpoint schema/algorithm: {md.get('schema_version')}/{md.get('algorithm')}")
             if int(md.get("action_dim", -1)) != p.action_dim or int(md.get("feature_dim", -1)) != p.feature_dim:
                 raise CheckpointIntegrityError("checkpoint dimensions do not match this learner")
-            if self.config.schema_fingerprint is not None and md.get("schema_fingerprint") != self.config.schema_fingerprint:
-                raise CheckpointIntegrityError("checkpoint schema fingerprint does not match this learner")
             p.load_state(res.components["model"], {k: md.get(k, 0) for k in ("training_step", "consumed_transitions", "consumed_episodes")},
                          expect_parameter_hash=md.get("parameter_hash"), expect_state_hash=md.get("state_hash"))
             lin = man.provenance.lineage

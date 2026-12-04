@@ -134,7 +134,7 @@ class SecureSTPA:
     def __init__(self, *, memory: Optional[SecureMemory] = None) -> None:
         self.config = load_global_config()
         self.stpa_config = get_config_section("secure_stpa")
-        self.memory = memory if memory is not None else SecureMemory.shared()
+        self.memory = memory or SecureMemory.shared()
         self._validate_configuration()
         self._state_var: contextvars.ContextVar[Optional[_AnalysisState]] = contextvars.ContextVar(f"secure_stpa_state_{id(self)}", default=None)
         self.reset_analysis()

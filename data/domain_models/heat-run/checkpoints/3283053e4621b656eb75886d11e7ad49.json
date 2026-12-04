@@ -1,1 +1,0 @@
-{"digest":"4eac8a533cd557f657c647fe2c81d7afa190db2f72dd8533b838144eb9401a46","key":"d3d28912146566701aaa00d1fc5e2b52294180d20e1bfe47915a9f743fc9683a","value":{"model":{"kind":"constant","value":957.1568826798654},"spec":{"family":"constant"},"validation":{"invalid_rate":0.0,"mae":710.5120009266021,"p95":2161.5135684384227,"score":1250.8903930362078}}}

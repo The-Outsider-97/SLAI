@@ -16,8 +16,6 @@ import math
 import os
 import re
 import tempfile
-from contextlib import contextmanager
-from threading import RLock
 
 from collections.abc import Mapping, Sequence
 from dataclasses import fields, is_dataclass
@@ -26,33 +24,6 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, TypeVar
 from uuid import uuid4
-
-_torch_training_lock = RLock()
-
-
-@contextmanager
-def reproducible_torch_cpu(seed: int, *, threads: int = 1):
-    """Scope CPU fitting RNG/thread settings; import Torch only when fitting.
-
-    Reproducibility is restricted to the same hardware, libraries and runtime.
-    A dedicated training process is required to isolate unrelated Torch users.
-    """
-    import torch
-
-    if type(seed) is not int or type(threads) is not int or threads < 1:
-        raise ValueError("Training seed must be integer and threads must be positive")
-    with _torch_training_lock, torch.random.fork_rng(devices=[]):
-        previous_threads = torch.get_num_threads()
-        previous_deterministic = torch.are_deterministic_algorithms_enabled()
-        previous_warn = torch.is_deterministic_algorithms_warn_only_enabled()
-        try:
-            torch.set_num_threads(threads)
-            torch.use_deterministic_algorithms(True)
-            torch.random.default_generator.manual_seed(seed)
-            yield
-        finally:
-            torch.use_deterministic_algorithms(previous_deterministic, warn_only=previous_warn)
-            torch.set_num_threads(previous_threads)
 
 
 T = TypeVar("T")
@@ -541,7 +512,6 @@ safe_serialize = to_json_safe
 
 
 __all__ = [
-    "reproducible_torch_cpu",
     "DEFAULT_MAX_DEPTH",
     "DEFAULT_MAX_ITEMS",
     "DEFAULT_MAX_STRING_LENGTH",

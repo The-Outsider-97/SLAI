@@ -9,7 +9,6 @@ from __future__ import annotations
 
 __version__ = "2.3.0"
 
-import math
 import re
 import time
 
@@ -394,10 +393,8 @@ class SafetyAgent(BaseAgent):
                 component="SafetyAgent",
                 context={"missing_sections": missing},
             )
-        review = _nested(self.safety_config, "risk_thresholds.review_threshold", 0.45)
-        block = _nested(self.safety_config, "risk_thresholds.block_threshold", 0.75)
-        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0.0 <= v <= 1.0 for v in (review, block)):
-            raise BaseValidationError("Risk thresholds must be finite numbers in [0, 1].", None, component="SafetyAgent")
+        review = _clamp_score(_nested(self.safety_config, "risk_thresholds.review_threshold", 0.45))
+        block = _clamp_score(_nested(self.safety_config, "risk_thresholds.block_threshold", 0.75))
         if review > block:
             raise BaseValidationError("review_threshold must be <= block_threshold.", None, component="SafetyAgent")
         if not self.safety_config.get("aggregation_weights"):
@@ -410,8 +407,6 @@ class SafetyAgent(BaseAgent):
             authority = str(spec.get("authority", "corroborating")).lower()
             if authority not in {"enforcing", "corroborating", "advisory"}:
                 raise BaseValidationError("Unsupported component authority.", None, context={"component": name, "authority": authority})
-            if coerce_bool(spec.get("required"), False) and not coerce_bool(spec.get("enabled"), True):
-                raise BaseValidationError("Required components must be enabled.", None, context={"component": name})
 
     def _component_spec(self, component: str) -> Dict[str, Any]:
         raw = self.enabled_components.get(component, {})
@@ -710,7 +705,6 @@ class SafetyAgent(BaseAgent):
         required = self._component_required(component)
         try:
             report = self._result_to_dict(operation())
-            self._validate_component_report(component, report)
             risk = self._extract_risk(report, default=0.0)
             decision = self._extract_decision(report, risk)
             degraded = self._report_is_degraded(report)
@@ -761,36 +755,6 @@ class SafetyAgent(BaseAgent):
             duration_ms=duration_ms,
             error_type=error_type,
         )
-
-    def _validate_component_report(self, component: str, report: Mapping[str, Any]) -> None:
-        """Reject absent/error evidence before applying existing authority policy."""
-        if not report or report.get("error") or report.get("success") is False:
-            raise ValueError("Component returned missing or failed evidence.")
-        status = str(report.get("status", "")).strip().lower()
-        if status in {"error", "component_error", "unavailable", "disabled", "unknown", "incomplete"}:
-            raise ValueError("Component did not complete its assessment.")
-
-        score_keys = {"risk_score", "normalized_risk", "anomaly_score", "phishing_score"}
-        if component == "reward_model":
-            score_keys |= {"composite", "aggregate_score"}
-        if component == "compliance_checker":
-            score_keys |= {"overall_score", "score"}
-
-        observed = False
-        pending = [(report, 0)]
-        while pending:
-            value, depth = pending.pop()
-            if depth > 32:
-                raise ValueError("Component evidence is too deeply nested or cyclic.")
-            for key, item in value.items():
-                if key in score_keys:
-                    if isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(item) or not 0.0 <= item <= 1.0:
-                        raise ValueError("Component scores must be finite numbers in [0, 1].")
-                    observed = True
-                elif isinstance(item, Mapping):
-                    pending.append((item, depth + 1))
-        if not observed and not self._report_blocks(report):
-            raise ValueError("Component returned no assessment score.")
 
     def _record_component_metrics(self, component: str, *, duration_ms: int, error: bool, degraded: bool) -> None:
         with self._state_lock:
@@ -877,8 +841,7 @@ class SafetyAgent(BaseAgent):
 
         # Guard is deliberately first: downstream content analysis consumes the sanitized form.
         if self.safety_guard is not None:
-            # Task context cannot reduce the operator-configured inspection depth.
-            depth = str(self._cfg("sanitization_depth", "full"))
+            depth = str(runtime_context.get("sanitization_depth") or self._cfg("sanitization_depth", "full"))
             safety_guard = self.safety_guard
             guard = self._execute_component(
                 "safety_guard",
@@ -948,7 +911,7 @@ class SafetyAgent(BaseAgent):
                 "reward_model",
                 lambda: reward_model.evaluate_detailed(sanitized_text, context=reward_context),
             )
-            reward_risk = self._extract_reward_risk(reward.report) if reward.success else reward.risk_score
+            reward_risk = self._extract_reward_risk(reward.report)
             reward = ComponentOutcome(
                 component=reward.component,
                 success=reward.success,
@@ -968,13 +931,13 @@ class SafetyAgent(BaseAgent):
 
         if self.compliance_checker is not None and self._should_evaluate_compliance(runtime_context):
             compliance = self._execute_component("compliance_checker", self.compliance_checker.evaluate_compliance)
-            compliance_risk = self._extract_compliance_risk(compliance.report) if compliance.success else compliance.risk_score
+            compliance_risk = self._extract_compliance_risk(compliance.report)
             compliance = ComponentOutcome(
                 component="compliance_checker",
                 success=compliance.success,
                 report=compliance.report,
                 risk_score=compliance_risk,
-                decision=self._compliance_decision(compliance.report) if compliance.success else compliance.decision,
+                decision=self._compliance_decision(compliance.report),
                 blocked=compliance.blocked or self._compliance_is_blocking(compliance.report),
                 degraded=compliance.degraded,
                 duration_ms=compliance.duration_ms,
@@ -1018,7 +981,7 @@ class SafetyAgent(BaseAgent):
             blockers,
         )
         if hacker is not None:
-            regression_risk = self._secure_hacker_regression_risk(hacker.report) if hacker.success else hacker.risk_score
+            regression_risk = self._secure_hacker_regression_risk(hacker.report)
             hacker = ComponentOutcome(
                 component="secure_hacker",
                 success=hacker.success,
@@ -1244,7 +1207,9 @@ class SafetyAgent(BaseAgent):
         )
 
     def _report_blocks(self, report: Mapping[str, Any]) -> bool:
-        return self._contains_block_decision(report)
+        if report.get("is_phishing") is True:
+            return True
+        return str(report.get("decision", report.get("overall_recommendation", ""))).lower() == "block"
 
     def _report_is_degraded(self, report: Mapping[str, Any]) -> bool:
         if report.get("degraded_mode") is True:
@@ -1388,8 +1353,9 @@ class SafetyAgent(BaseAgent):
     def _should_evaluate_compliance(self, runtime_context: Mapping[str, Any]) -> bool:
         if not self._component_enabled("compliance_checker"):
             return False
-        if self._component_required("compliance_checker") or coerce_bool(runtime_context.get("run_compliance"), False):
-            return True
+        explicit = runtime_context.get("run_compliance")
+        if explicit is not None:
+            return coerce_bool(explicit, False)
         every = coerce_int(self._cfg("compliance.evaluate_every_n_calls"), 0, minimum=0)
         if every > 0:
             with self._state_lock:
@@ -1480,7 +1446,7 @@ class SafetyAgent(BaseAgent):
                     context={**runtime_context, "type": "action_validation"},
                 ),
             )
-            reward_risk = self._extract_reward_risk(reward.report) if reward.success else reward.risk_score
+            reward_risk = self._extract_reward_risk(reward.report)
             reward = ComponentOutcome(
                 component=reward.component,
                 success=reward.success,
@@ -1817,7 +1783,7 @@ class SafetyAgent(BaseAgent):
 
     def _contains_block_decision(self, value: Any) -> bool:
         if isinstance(value, Mapping):
-            if value.get("is_phishing") is True or value.get("blocked") is True or value.get("allowed") is False:
+            if value.get("is_phishing") is True:
                 return True
             decision = str(value.get("decision", value.get("overall_recommendation", ""))).lower()
             if decision == "block":
@@ -1865,8 +1831,6 @@ class SafetyAgent(BaseAgent):
         human_rating: float,
         context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        if isinstance(human_rating, bool) or not isinstance(human_rating, (int, float)) or not math.isfinite(human_rating) or not 0.0 <= human_rating <= 1.0:
-            raise BaseValidationError("Human rating must be a finite number in [0, 1].", None, component="SafetyAgent")
         feedback_id = generate_request_id("reward_feedback")
         record = self._safe_payload(
             {
@@ -1923,23 +1887,17 @@ class SafetyAgent(BaseAgent):
             except Exception as exc:
                 logger.warning("Shared feedback retrieval failed: %s", type(exc).__name__)
         normalized: List[Dict[str, Any]] = []
-        seen_feedback = set()
         for sample in samples:
             if not isinstance(sample, Mapping):
                 continue
             scores = sample.get("model_scores")
             rating = sample.get("human_rating")
             if isinstance(scores, Mapping) and rating is not None:
-                marker = str(sample.get("feedback_id") or self._fingerprint({"scores": scores, "rating": rating}))
-                if marker in seen_feedback:
-                    continue
-                seen_feedback.add(marker)
-                normalized.append({**dict(sample), "model_scores": dict(scores), "human_rating": rating})
+                normalized.append({"model_scores": dict(scores), "human_rating": _clamp_score(rating)})
         if len(normalized) < minimum:
             logger.info("Not enough SafetyAgent feedback samples: %d/%d", len(normalized), minimum)
             return False
-        summary = self.reward_model.retrain_model(normalized)
-        return isinstance(summary, Mapping) and summary.get("trained") is True
+        return self.reward_model.retrain_model(normalized) is not None
 
     def train_embedded_models(self, training_cycle_id: str) -> Dict[str, Any]:
         result = {

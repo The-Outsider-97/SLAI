@@ -135,7 +135,6 @@ import stat
 import struct
 import sys
 import tempfile
-import time
 import types
 import unicodedata
 import uuid
@@ -2062,20 +2061,6 @@ def _fsync_directory(directory: Path) -> None:
         os.close(fd)
 
 
-def _replace_flushed_file(temp: Path, destination: Path) -> None:
-    """Retry only Windows access/sharing conflicts at the atomic publication step."""
-    # Keep the same fully flushed temporary file, including on the final attempt.
-    # winerror is supplied by the native Windows API. POSIX failures propagate.
-    for delay in (0.015, 0.030, 0.060, 0.120, 0.240, None):
-        try:
-            os.replace(temp, destination)
-            return
-        except OSError as exc:
-            if delay is None or getattr(exc, "winerror", None) not in (5, 32, 33):
-                raise
-            time.sleep(delay)
-
-
 def _publish_new(temp: Path, destination: Path) -> None:
     """Move ``temp`` to ``destination`` only if the latter does not exist (no overwrite)."""
     try:
@@ -2088,7 +2073,7 @@ def _publish_new(temp: Path, destination: Path) -> None:
     claim = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)  # FileExistsError
     os.close(claim)
     try:
-        _replace_flushed_file(temp, destination)
+        os.replace(temp, destination)
     except BaseException:
         destination.unlink(missing_ok=True)
         raise
@@ -2123,7 +2108,7 @@ def _write_bytes(destination: Path, data: bytes, *, overwrite: bool) -> Path:
             handle.flush()
             os.fsync(handle.fileno())
         if overwrite:
-            _replace_flushed_file(temp, destination)
+            os.replace(temp, destination)
         else:
             _publish_new(temp, destination)
         _fsync_directory(destination.parent)

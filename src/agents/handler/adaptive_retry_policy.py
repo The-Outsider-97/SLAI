@@ -561,8 +561,8 @@ class AdaptiveRetryPolicy:
                 last_success_ts = max(last_success_ts or event_ts, event_ts)
             elif status == "degraded":
                 degraded += 1
-                failed += 1
-                last_failure_ts = max(last_failure_ts or event_ts, event_ts)
+                recovered += 1
+                last_success_ts = max(last_success_ts or event_ts, event_ts)
             else:
                 failed += 1
                 last_failure_ts = max(last_failure_ts or event_ts, event_ts)
@@ -571,7 +571,7 @@ class AdaptiveRetryPolicy:
         recent_failed = 0
         for event in recent:
             status = str(coerce_mapping(event.get("recovery")).get("status", "")).lower()
-            if status == "recovered":
+            if status in {"recovered", "degraded"}:
                 recent_recovered += 1
             else:
                 recent_failed += 1
@@ -779,7 +779,7 @@ class AdaptiveRetryPolicy:
         for event in reversed(stable_sort_events(events)):
             recovery = coerce_mapping(event.get("recovery"))
             status = str(recovery.get("status", "")).lower()
-            if status == "recovered":
+            if status in {"recovered", "degraded"}:
                 break
             count += 1
         return count

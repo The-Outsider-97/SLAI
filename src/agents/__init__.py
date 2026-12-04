@@ -34,8 +34,6 @@ _EXPORTS = {
     "LearningAgent": (".learning_agent", "LearningAgent"),
     "NetworkAgent": (".network_agent", "NetworkAgent"),
     "ObservabilityAgent": (".observability_agent", "ObservabilityAgent"),
-    "NegotiationAgent": (".negotiation_agent", "NegotiationAgent"),
-    "ExperimentationAgent": (".experimentation_agent", "ExperimentationAgent"),
     "OptimizationAgent": (".optimization_agent", "OptimizationAgent"),
     "OrchestratorAgent": (".orchestrator_agent", "OrchestratorAgent"),
     "PerceptionAgent": (".perception_agent", "PerceptionAgent"),

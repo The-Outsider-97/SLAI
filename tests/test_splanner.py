@@ -7,11 +7,12 @@ import tempfile
 import threading
 import unittest
 from datetime import datetime, timedelta, timezone
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from applications.splanner.app import build_server, load_settings
-from applications.splanner.store import PlannerStore
-from applications.tools.errors import BadRequest, Conflict
+from applications.splanner.config import Settings
+from applications.splanner.server import make_handler
+from applications.splanner.store import Conflict, PlannerError, PlannerStore
 from src.utils.sldc import inspect_package, read_package, extract_text
 
 
@@ -30,10 +31,10 @@ class PlannerStoreTests(unittest.TestCase):
                                          "time_zone": "Europe/Amsterdam"})
         self.assertEqual(event["start_at"], "2026-10-28T08:00:00+00:00")
         self.assertEqual(event["time_zone"], "Europe/Amsterdam")
-        with self.assertRaises(BadRequest):
+        with self.assertRaises(PlannerError):
             self.store.create_event({"title": "Invalid", "start_at": "2026-10-28T09:00",
                                      "end_at": "2026-10-28T10:00"})
-        with self.assertRaises(BadRequest):
+        with self.assertRaises(PlannerError):
             self.store.update_event(event["id"], {"end_at": "2026-10-28T07:00:00Z"})
 
     def test_optimistic_concurrency(self):
@@ -42,7 +43,7 @@ class PlannerStoreTests(unittest.TestCase):
         self.assertEqual(edited["version"], 2)
         with self.assertRaises(Conflict):
             self.store.update_task(task["id"], {"title": "Stale write", "version": 1})
-        self.assertEqual(self.store.get_task(task["id"])["status"], "done")
+        self.assertEqual(self.store._row("tasks", task["id"])["status"], "done")
 
     def test_sldc_real_roundtrip_and_recovery(self):
         note = self.store.create_note({"title": "Research plan", "content": "Healthy ageing on Bonaire"})
@@ -72,18 +73,15 @@ class PlannerStoreTests(unittest.TestCase):
                                     (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()})
         self.assertEqual(self.store.due_reminders(), [])
         self.store.change_reminder(item["id"], {"action": "dismiss"})
-        self.assertEqual(self.store.list_reminders()[0]["status"], "dismissed")
+        self.assertEqual(self.store._row("reminders", item["id"])["status"], "dismissed")
 
 
 class PlannerHttpTests(unittest.TestCase):
     def setUp(self):
         self.sandbox = tempfile.TemporaryDirectory()
-        base = Path(self.sandbox.name)
-        (base / "index.html").write_text("<title>SPlanner</title>", encoding="utf-8")
-        settings = load_settings(config=str(base / "config.yaml"), data_dir=str(base / "data"))
-        settings.port = 0
-        self.server, app = build_server(settings, "secret-token", root=Path(__file__).resolve().parents[1], client_dir=base)
-        self.store = app.store
+        self.store = PlannerStore(Path(self.sandbox.name))
+        settings = Settings(data_dir=Path(self.sandbox.name), port=8769)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.store, "secret-token", settings))
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
@@ -95,11 +93,10 @@ class PlannerHttpTests(unittest.TestCase):
         self.sandbox.cleanup()
 
     def request(self, method, path, body=None, *, auth=True, origin=None):
-        conn = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=3)
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=3)
         headers = {}
         if auth:
-            headers["Cookie"] = f"{self.server.identity.cookie}=secret-token"
-            headers[self.server.identity.marker] = "1"
+            headers["X-SPlanner-Token"] = "secret-token"
         if origin:
             headers["Origin"] = origin
         if body is not None:
@@ -121,12 +118,12 @@ class PlannerHttpTests(unittest.TestCase):
         self.assertEqual(status, 201)
         status, snapshot = self.request("GET", "/api/bootstrap")
         self.assertEqual(status, 200)
-        self.assertEqual(snapshot["data"]["data"]["events"][0]["id"], event["data"]["id"])
-        self.assertFalse(snapshot["data"]["capabilities"]["sharing"])
+        self.assertEqual(snapshot["events"][0]["id"], event["id"])
+        self.assertFalse(snapshot["capabilities"]["sharing"])
 
     def test_mutation_rejects_cross_origin(self):
         status, _ = self.request("POST", "/api/tasks", {"title": "Unsafe"}, origin="https://hostile.example")
-        self.assertEqual(status, 401)
+        self.assertEqual(status, 403)
         self.assertEqual(self.store.snapshot()["tasks"], [])
 
 

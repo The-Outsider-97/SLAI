@@ -25,7 +25,7 @@ from scipy.stats import pearsonr, norm
 from sklearn.covariance import GraphicalLasso
 from sklearn.ensemble import GradientBoostingRegressor
 from sklearn.linear_model import LogisticRegression
-from statsmodels.regression.linear_model import OLS
+from statsmodels.api import OLS
 from statsmodels.tools.tools import add_constant
 from statsmodels.regression.linear_model import RegressionResultsWrapper
 from statsmodels.sandbox.regression.gmm import IV2SLS

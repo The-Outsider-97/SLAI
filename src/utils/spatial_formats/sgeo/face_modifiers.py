@@ -303,12 +303,16 @@ def _box_mesh_at_stations(box, stations):
 
 
 def _boolean_tool(source, tool, *, mode):
-    from .modifier_ops import _from_trimesh, _to_trimesh, manifold_boolean
+    from .modifier_ops import _from_trimesh, _manifold, _to_trimesh
+    _, trimesh = _manifold()
     original, _ = _to_trimesh(source)
     if not original.is_volume:
         raise GeometryValidationError("face modifier requires a closed positive-volume host")
     try:
-        result = manifold_boolean(original, tool, "union" if mode == "add" else "difference")
+        if mode == "add":
+            result = trimesh.boolean.union([original, tool], engine="manifold")
+        else:
+            result = trimesh.boolean.difference([original, tool], engine="manifold")
     except (ValueError, RuntimeError) as exc:
         raise GeometryValidationError("face modifier Boolean could not construct valid geometry") from exc
     return _from_trimesh(result)

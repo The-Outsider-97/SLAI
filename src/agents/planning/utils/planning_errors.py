@@ -1098,7 +1098,7 @@ class CommitReconciliationError(PlanningError):
         return d
 
 
-class RevisionWorkflowError(PlanningError, ValueError):
+class RevisionWorkflowError(PlanningError):
     """Invalid plan, transition, or stale execution attempt."""
 
     _default_recovery_hints = [

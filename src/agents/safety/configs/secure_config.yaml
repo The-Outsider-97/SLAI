@@ -803,9 +803,6 @@ reward_model:
     min_training_samples: 10
     max_training_samples: 5000
     ridge_lambda: 0.0001
-    # Fitting stays advisory until an operator enables promotion after review.
-    promotion_enabled: false
-    min_validation_improvement: 0.000001
   history:
     default_days: 7
     max_records: 1000

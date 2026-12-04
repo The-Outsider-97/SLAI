@@ -130,7 +130,7 @@ class AttentionMonitor(nn.Module):
         self.attention_config = get_config_section("attention_monitor")
         self._validate_configuration()
         self.device = torch.device(device)
-        self.memory = memory if memory is not None else SecureMemory.shared()
+        self.memory = memory or SecureMemory.shared()
         self.interpreter = InterpretabilityHelper()
         self.entropy_threshold = coerce_float(self._cfg("entropy_threshold", 0.0), 0.0, minimum=0.0)
         self.uniformity_threshold = coerce_float(self._cfg("uniformity_threshold", 0.0), 0.0, minimum=0.0)

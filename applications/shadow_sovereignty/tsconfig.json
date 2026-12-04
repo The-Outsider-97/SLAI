@@ -1,5 +1,0 @@
-{
-  "extends": "../tools/tsconfig.json",
-  "compilerOptions": { "rootDir": "..", "noEmit": true },
-  "include": ["src/client/**/*.ts", "tests_ts/**/*.ts", "../tools/web/src/**/*.ts", "../tools/typings/*.d.ts"]
-}

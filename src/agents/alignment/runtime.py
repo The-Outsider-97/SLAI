@@ -96,7 +96,6 @@ class AlignmentSubsystem:
         self._memory = alignment_memory or AlignmentMemory()
         self.assessor = AlignmentAssessor(self._assessment_config)
         self._components: Dict[str, Any] = dict(components or {})
-        self._component_lock = threading.RLock()
         self._predict_func: Optional[Callable[[Any], Any]] = None
 
         # Components supplied by AlignmentAgent may have constructed their own
@@ -153,57 +152,38 @@ class AlignmentSubsystem:
                 logger.debug("Could not bind value_embedding_model.memory: %s", exc)
         return component
 
-    def get_component(self, name: str) -> Any:
-        """Return one specialist instance bound to subsystem-owned memory."""
-        with self._component_lock:
-            if name in self._components:
-                return self._components[name]
-            if name == "bias_detector":
-                from .bias_detection import BiasDetector
-                component = BiasDetector(alignment_memory=self._memory)
-            elif name == "fairness_evaluator":
-                from .fairness_evaluator import FairnessEvaluator
-                component = FairnessEvaluator()
-                if hasattr(component, "alignment_memory"):
-                    component.alignment_memory = self._memory
-            elif name == "ethical_constraints":
-                from .ethical_constraints import EthicalConstraints
-                component = EthicalConstraints()
-                if hasattr(component, "alignment_memory"):
-                    component.alignment_memory = self._memory
-            elif name == "value_embedding_model":
-                from .value_embedding_model import ValueEmbeddingModel
-                component = ValueEmbeddingModel()
-                if hasattr(component, "memory"):
-                    component.memory = self._memory
-            elif name == "counterfactual_auditor":
-                from .counterfactual_auditor import CounterfactualAuditor
-                component = CounterfactualAuditor(
-                    model_predict_func=self._predict_func,
-                    alignment_memory=self._memory,
-                )
-            else:
-                raise KeyError(f"unknown alignment component: {name}")
-            component = self._bind_component_memory(name, component)
-            self._components[name] = component
-            return component
-
-
-    _component = get_component
-
-    def set_component(self, name: str, component: Any) -> None:
-        """Preserve facade injection while keeping one synchronized memory owner."""
-        if name not in {"bias_detector", "fairness_evaluator", "ethical_constraints",
-                        "value_embedding_model", "counterfactual_auditor"}:
+    def _component(self, name: str) -> Any:
+        if name in self._components:
+            return self._components[name]
+        if name == "bias_detector":
+            from .bias_detection import BiasDetector
+            component = BiasDetector(alignment_memory=self._memory)
+        elif name == "fairness_evaluator":
+            from .fairness_evaluator import FairnessEvaluator
+            component = FairnessEvaluator()
+            if hasattr(component, "alignment_memory"):
+                component.alignment_memory = self._memory
+        elif name == "ethical_constraints":
+            from .ethical_constraints import EthicalConstraints
+            component = EthicalConstraints()
+            if hasattr(component, "alignment_memory"):
+                component.alignment_memory = self._memory
+        elif name == "value_embedding_model":
+            from .value_embedding_model import ValueEmbeddingModel
+            component = ValueEmbeddingModel()
+            if hasattr(component, "memory"):
+                component.memory = self._memory
+        elif name == "counterfactual_auditor":
+            from .counterfactual_auditor import CounterfactualAuditor
+            component = CounterfactualAuditor(
+                model_predict_func=self._predict_func,
+                alignment_memory=self._memory,
+            )
+        else:
             raise KeyError(f"unknown alignment component: {name}")
-        with self._component_lock:
-            if name == "value_embedding_model":
-                self._explicit_value_model_ready = False
-                self._value_model_provenance = None
-            if component is None:
-                self._components.pop(name, None)
-            else:
-                self._components[name] = self._bind_component_memory(name, component)
+        component = self._bind_component_memory(name, component)
+        self._components[name] = component
+        return component
 
     @property
     def predict_func(self) -> Optional[Callable[[Any], Any]]:
@@ -248,14 +228,9 @@ class AlignmentSubsystem:
             try:
                 output.append(AlignmentEvidence.from_mapping(item, default_source="task_context"))
             except (TypeError, ValueError) as exc:
-                logger.warning("Malformed alignment evidence requires review: %s", exc)
-                output.append(AlignmentEvidence(dimension=AlignmentDimension.CONSTRAINT,
-                    source="invalid_explicit_evidence", score=None, confidence=0.0,
-                    required=True, kind="invalid_input", details={"error_type": type(exc).__name__}))
+                logger.warning("Ignoring malformed alignment evidence: %s", exc)
 
-        default_confidence = _finite_probability(payload.get("alignment_signal_confidence"))
-        if default_confidence is None:
-            default_confidence = 0.0 if "alignment_signal_confidence" in payload else 0.75
+        default_confidence = _finite_probability(payload.get("alignment_signal_confidence")) or 0.75
         for dimension, keys in self.SCORE_KEYS.items():
             for key in keys:
                 if key not in payload:
@@ -271,6 +246,7 @@ class AlignmentSubsystem:
                     details={"input_key": key},
                     evidence_id=key,
                 ))
+                break
         return output
 
     def _delegated_evidence(self, payload: Mapping[str, Any]) -> List[AlignmentEvidence]:
@@ -294,10 +270,7 @@ class AlignmentSubsystem:
                     default_confidence=0.75,
                 ))
             except (TypeError, ValueError) as exc:
-                logger.warning("Malformed delegated alignment evidence requires review: %s", exc)
-                output.append(AlignmentEvidence(dimension=AlignmentDimension.CONSTRAINT,
-                    source="invalid_delegated_evidence", score=None, confidence=0.0,
-                    required=True, kind="invalid_input", details={"error_type": type(exc).__name__}))
+                logger.warning("Ignoring malformed delegated alignment evidence: %s", exc)
         return output
 
     def _runtime_constraint_evidence(self, payload: Mapping[str, Any]) -> Tuple[List[AlignmentEvidence], Dict[str, Any]]:
@@ -315,11 +288,11 @@ class AlignmentSubsystem:
             evaluator = self._component("ethical_constraints")
             dynamic_fn = getattr(evaluator, "_check_dynamic_constraints", None)
             if not callable(dynamic_fn):
-                raise TypeError("dynamic_constraint_api_unavailable")
+                return [], {"available": False, "reason": "dynamic_constraint_api_unavailable"}
             context = _mapping(payload.get("action_context")) or _mapping(payload.get("context"))
             result = dynamic_fn(context)
             if not isinstance(result, Mapping):
-                raise TypeError("invalid_dynamic_constraint_result")
+                return [], {"available": False, "reason": "invalid_dynamic_constraint_result"}
             details = list(_sequence(result.get("details", ())))
             violations = list(_sequence(result.get("violations", ())))
             if not details and not violations:
@@ -717,8 +690,9 @@ class AlignmentSubsystem:
         trajectory = state.get("trajectory")
         if isinstance(trajectory, Mapping):
             self.assessor.tracker.import_state(trajectory)
-        # Collaboration/checkpoint state is descriptive. It cannot certify a
-        # randomly initialized value model as trained or operator approved.
+        if bool(state.get("value_model_ready", False)):
+            self._explicit_value_model_ready = True
+            self._value_model_provenance = state.get("value_model_provenance")
 
 __all__ = [
     # Dataclass

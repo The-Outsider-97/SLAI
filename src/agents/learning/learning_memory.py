@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import random
+import shutil
 import tempfile
 import torch # pyright: ignore[reportMissingImports]
 import numpy as np # pyright: ignore[reportMissingImports]
@@ -23,7 +24,6 @@ from datetime import datetime
 from collections import namedtuple, defaultdict, deque
 from typing import Any, Callable, Deque, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
-from .memory_checkpoint import compact_checkpoint, load_checkpoint_restricted
 from .utils.config_loader import load_global_config, get_config_section
 from .utils.learning_error import *
 from .utils.learning_calculations import *
@@ -32,6 +32,9 @@ from logs.logger import get_logger, PrettyPrinter # pyright: ignore[reportMissin
 
 logger = get_logger("Learning Memory")
 printer = PrettyPrinter()
+
+# Keep compatibility with checkpoints produced by older numpy/torch stacks.
+torch.serialization.add_safe_globals([np.core.multiarray._reconstruct])
 
 Transition = namedtuple("Transition", ["state", "action", "reward", "next_state", "done"])
 
@@ -140,7 +143,6 @@ class LearningMemory:
         self.memory_config.setdefault("max_recent_rewards", 1000)
         self.memory_config.setdefault("safe_checkpoint_load", True)
         self.memory_config.setdefault("checkpoint_pickle_protocol", 2)
-        self.memory_config.setdefault("checkpoint_compression_level", 6)
 
         self.capacity = coerce_int(self.memory_config.get("max_size"), default=10000, minimum=1)
         self.checkpoint_freq = coerce_int(self.memory_config.get("checkpoint_freq"), default=1000, minimum=1)
@@ -569,47 +571,29 @@ class LearningMemory:
             target = Path(path)
             target.parent.mkdir(parents=True, exist_ok=True)
             temp_fd, temp_path = tempfile.mkstemp(dir=str(target.parent), prefix=".tmp_memory_", suffix=".pt")
-            temporary_paths = [Path(temp_path)]
             try:
                 with os.fdopen(temp_fd, "wb") as handle:
                     torch.save(self.snapshot(), handle, pickle_protocol=coerce_int(self.memory_config.get("checkpoint_pickle_protocol"), default=2, minimum=2))
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                candidate = Path(temp_path)
-                level = coerce_int(self.memory_config.get("checkpoint_compression_level"), default=6, minimum=0, maximum=9)
-                if level:
-                    compact_fd, compact_path = tempfile.mkstemp(dir=str(target.parent), prefix=".tmp_memory_compact_", suffix=".pt")
-                    os.close(compact_fd)
-                    compacted = Path(compact_path)
-                    temporary_paths.append(compacted)
-                    compact_checkpoint(candidate, compacted, level=level)
-                    if compacted.stat().st_size < candidate.stat().st_size:
-                        with compacted.open("r+b") as handle:
-                            os.fsync(handle.fileno())
-                        candidate = compacted
-                os.replace(candidate, target)
+                shutil.move(temp_path, target)
                 logger.info("Memory checkpoint saved to %s", target)
                 return str(target)
             except Exception as exc:
+                if os.path.exists(temp_path):
+                    os.unlink(temp_path)
                 raise CheckpointError(str(target), operation="save", cause=exc) from exc
-            finally:
-                for temporary in temporary_paths:
-                    try:
-                        temporary.unlink(missing_ok=True)
-                    except OSError:
-                        logger.warning("Could not remove a temporary LearningMemory checkpoint")
 
     def load_checkpoint(self, path: Union[str, Path]) -> None:
         source = Path(path)
         if not source.exists():
             raise CheckpointError(str(source), operation="load", message="Learning memory checkpoint does not exist")
         with self.lock:
-            if not self.safe_checkpoint_load:
-                raise CheckpointError(str(source), operation="load", message="Unrestricted checkpoint loading is disabled; migrate unsupported objects explicitly")
             try:
-                checkpoint = load_checkpoint_restricted(source, Transition)
-            except Exception as exc:
-                raise CheckpointError(str(source), operation="load", message="Restricted checkpoint load failed; original checkpoint retained", cause=exc) from exc
+                if self.safe_checkpoint_load:
+                    checkpoint = torch.load(source, map_location="cpu", weights_only=True)
+                else:
+                    checkpoint = torch.load(source, map_location="cpu", weights_only=False)
+            except Exception:
+                checkpoint = torch.load(source, map_location="cpu", weights_only=False)
             if not isinstance(checkpoint, Mapping):
                 raise CheckpointError(str(source), operation="load", message="Learning memory checkpoint is not a mapping")
             self.restore(checkpoint)

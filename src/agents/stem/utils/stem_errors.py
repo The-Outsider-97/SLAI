@@ -290,24 +290,6 @@ class STEMTemplateError(STEMError):
     default_category = "stem.template"
 
 
-class STEMSurrogateError(STEMError):
-    """A domain surrogate/uncertainty request or contract is invalid."""
-
-    error_type = BaseErrorType.VALIDATION
-    default_code = "stem_surrogate_error"
-    default_severity = "medium"
-    default_category = "stem.surrogate"
-
-
-class STEMModelArtifactError(STEMSurrogateError):
-    """A domain-model artifact is missing, malformed, tampered with or incompatible."""
-
-    error_type = BaseErrorType.SERIALIZATION
-    default_code = "stem_model_artifact_error"
-    default_severity = "high"
-    default_category = "stem.surrogate.artifact"
-
-
 __all__ = [
     "STEMError",
     "STEMValidationError",
@@ -342,6 +324,4 @@ __all__ = [
     "STEMODEError",
     "STEMPDEInterfaceError",
     "STEMTemplateError",
-    "STEMSurrogateError",
-    "STEMModelArtifactError",
 ]

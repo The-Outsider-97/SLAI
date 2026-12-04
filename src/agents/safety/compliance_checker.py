@@ -99,7 +99,7 @@ class ComplianceChecker:
         self.report_thresholds = dict(self.compliance_config.get("report_thresholds", {}))
         self.weights = dict(self.compliance_config.get("weights", {}))
         self._validate_configuration()
-        self.memory = memory if memory is not None else SecureMemory.shared()
+        self.memory = memory or SecureMemory.shared()
         if self.enable_memory_bootstrap:
             self.memory.bootstrap_if_empty()
         self.control_evaluators: Dict[str, Callable[[Mapping[str, Any], str, str], ControlEvaluation]] = {
@@ -228,11 +228,7 @@ class ComplianceChecker:
                 "name": get_nested(self.compliance_framework, "documentInfo.name", get_nested(self.compliance_framework, "documentInfo.title", "Safety Compliance Framework")),
                 "fingerprint": self.framework_fingerprint,
             },
-            "assurance_scope": "Internal operational control indicators; NOT a legal compliance determination and not certification.",
-            # Audit 4.10: a high operational score must never be read as GDPR / EU AI Act compliance.
-            "legal_compliance": "not_determined",
-            "regulatory_assessment_source": "GovernanceAgent.compliance_report() (evidence-driven, per-requirement, no scores)",
-            "operational_status": status,
+            "assurance_scope": "Internal evidence-based control assessment; not legal certification.",
             "sections": sections_out,
             "overall_score": clamp_score(overall),
             "status": status,
