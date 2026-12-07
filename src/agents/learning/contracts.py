@@ -192,6 +192,16 @@ class Transition:
         """True when the executed action is the one the policy chose, so its log-probability may be credited."""
         return self.executed_action is None or self.executed_action == self.action
 
+    def creditable_for(self, behavior_fingerprint: str) -> bool:
+        """True when this decision may receive a REINFORCE gradient against the policy whose behaviour is ``behavior_fingerprint``.
+
+        Two conditions, both required: the executed action is the sampled one (``on_policy``) and the decision was sampled by the
+        *same* behaviour (parameters and temperature) that the update is about to differentiate.  A decision recorded under another
+        or an unknown (empty) ``policy_version`` was drawn with a different probability than the update would recompute, so crediting
+        it would be an unannounced off-policy update.
+        """
+        return bool(self.policy_version) and self.policy_version == behavior_fingerprint and self.on_policy
+
 
 @dataclass(frozen=True)
 class EpisodeRecord:
@@ -266,6 +276,9 @@ class LearningUpdateResult:
     baseline: Optional[float] = None
     entropy: Optional[float] = None
     invalid_values: int = 0
+    stale_policy_episodes: int = 0          # episodes whose decisions were sampled by another behaviour than the one updated: no gradient credit
+    stale_policy_transitions: int = 0       # decisions in those episodes (their rewards still feed the baseline)
+    unversioned_policy_transitions: int = 0  # of those, decisions that carried no behaviour version at all (legacy / hand-built)
     parameter_hash_before: Optional[str] = None
     parameter_hash_after: Optional[str] = None
     state_hash_before: Optional[str] = None

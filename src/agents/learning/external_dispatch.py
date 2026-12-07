@@ -28,6 +28,7 @@ from .softmax_policy import PolicyHyperparameters
 OPS = ("configure", "start_episode", "decide", "feedback", "executed", "end_episode", "abort_episode", "set_mode", "flush",
        "checkpoint", "restore", "status", "reward_report", "metadata")
 
+# The same allowlist binds configuration and its reuse identity, including semantic schema.
 _CONFIG_KEYS = ("seed", "mode", "learning_enabled", "min_episodes_per_update", "max_episodes_per_update", "evaluate_greedy",
                 "checkpoint_dir", "autosave_every_updates", "restore_on_start", "max_live_episodes", "max_decisions_per_episode",
                 "max_pending_episodes", "schema_fingerprint")
