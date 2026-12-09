@@ -1,0 +1,14 @@
+{
+  "name": "communication-center-client",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SLAI Communication Center web client (strict TypeScript on the shared SLAI UI kit, no bundler, no framework)",
+  "type": "module",
+  "scripts": {
+    "start": "python -m applications.communication_center",
+    "build": "node ../tools/build/build-static.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test:py": "python -m unittest discover -s tests -t ../.. -v"
+  },
+  "devDependencies": { "typescript": "^5.6.0" }
+}

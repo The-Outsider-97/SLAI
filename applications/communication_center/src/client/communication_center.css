@@ -1,0 +1,38 @@
+/* Layout for the Communication Center; colours, type and controls come from the shared SLAI kit (slai-ui.css). */
+body { margin: 0; overflow: auto; }
+.gate { max-width: 26rem; margin: 10vh auto; padding: 0 1rem; }
+.gate .card { display: grid; gap: 0.8rem; }
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.7rem; padding: 0.7rem 1.2rem; border-bottom: 1px solid var(--border); background: var(--surface); }
+.top h1 { font-size: 1.1rem; margin: 0; }
+nav { padding: 0.8rem 1.2rem 0; }
+.tabs button.active { font-weight: 600; }
+.panel { padding: 0.8rem 1.2rem 2rem; display: grid; gap: 0.8rem; }
+.records, .records-output, .admin { display: grid; gap: 0.8rem; }
+.filter-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: 0.6rem; margin-bottom: 0.6rem; }
+.table-wrap { overflow-x: auto; }
+table.data { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+table.data th, table.data td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--hairline); vertical-align: top; }
+td.actions .btn { margin: 0 0.3rem 0.3rem 0; }
+code.params { display: inline-block; max-width: 28rem; overflow-wrap: anywhere; font-size: 0.8rem; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; margin: 0 0 0.8rem; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.payload { max-height: 22rem; overflow: auto; padding: 0.7rem; border: 1px solid var(--border); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.badge.cls-restricted { border-color: var(--danger); color: var(--danger); }
+.badge.cls-confidential { border-color: var(--accent); color: var(--accent); }
+.agent-graph { display: block; width: 100%; max-width: 40rem; margin: 0 auto; }
+.agent-graph .edge { stroke: var(--muted); opacity: 0.7; }
+.agent-graph .arrow-head { fill: var(--muted); }
+.agent-graph .node { cursor: pointer; }
+.agent-graph .node circle { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+.agent-graph .node:focus-visible circle { stroke: var(--focus); stroke-width: 4; }
+.agent-graph text { fill: var(--text); font-size: 13px; }
+.sessions { display: grid; grid-template-columns: minmax(12rem, 18rem) 1fr; gap: 0.8rem; align-items: start; }
+.session-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.3rem; }
+.session-item { display: flex; width: 100%; gap: 0.5rem; justify-content: space-between; align-items: center; padding: 0.4rem 0.6rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); cursor: pointer; text-align: left; }
+.session-item.active { border-color: var(--accent); }
+.session-detail { display: grid; gap: 0.6rem; min-width: 0; }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+.steps li { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: baseline; }
+.checks { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; }
+@media (max-width: 42rem) { .sessions { grid-template-columns: 1fr; } }

@@ -50,6 +50,8 @@ from .governance.delegation_guard import check_delegable
 from .runtime_contracts import *
 from checkpointing.checkpoint_manager import CheckpointManager # pyright: ignore[reportMissingImports]
 from logs.logger import get_logger, PrettyPrinter # pyright: ignore[reportMissingImports]
+from src.communication.communication_integration import observe_execution, safe_identifier
+from src.communication.communication_manager import installed_communication
 
 logger = get_logger("SLAI Base Agent")
 printer = PrettyPrinter()
@@ -907,10 +909,15 @@ class BaseAgent(abc.ABC):
             return self._execute_governed(input_data)  # raises the lifecycle error; nothing is authorised for an inactive agent
         # The authorisation scope stays open for the whole execution: side effects (subprocess, network, file, export) inherit
         # it at the effect boundary instead of being evaluated again, and a revocation mid-run is seen at the next effect.
-        with governed_execution(self.name, input_data) as decision:
-            result = self._execute_governed(input_data)
-            # Marking and release conditions are enforced inside the scope: the authorisation is still live for them.
-            return result if self._is_failure_result(result) else gate_after(self.name, input_data, result, decision)
+        # Communication records the request and its outcome (metadata only) when a runtime is installed; otherwise a no-op.
+        with observe_execution(self.name, input_data) as observed:
+            with governed_execution(self.name, input_data) as decision:
+                result = self._execute_governed(input_data)
+                if self._is_failure_result(result):
+                    observed.failed()
+                    return result
+                # Marking and release conditions are enforced inside the scope: the authorisation is still live for them.
+                return gate_after(self.name, input_data, result, decision)
 
     def _execute_governed(self, input_data: Any) -> Any:
         """Execute with accurate outcomes and side-effect-safe retries."""
@@ -1748,6 +1755,21 @@ class BaseAgent(abc.ABC):
 
     def broadcast(self, key: str, value: Any) -> None:
         self.shared_memory.set(key, value)
+
+    @property
+    def communication(self) -> Any:
+        """This agent's protected endpoint, or None until a CommunicationRuntime is installed."""
+        runtime = installed_communication()
+        if runtime is None:
+            return None
+        return runtime.endpoint(safe_identifier(self.name))
+
+    def send_message(self, recipient: str, kind: str, payload: Dict[str, Any], **fields: Any) -> str:
+        """Send through the protected channel. Fails closed when no channel is installed."""
+        endpoint = self.communication
+        if endpoint is None:
+            raise BaseStateError("No communication runtime is installed.", component=self.name)
+        return endpoint.send(recipient, kind, payload, **fields)
 
     def is_similar(self, task_data_1: Any, task_data_2: Any) -> bool:
         if type(task_data_1) is not type(task_data_2):

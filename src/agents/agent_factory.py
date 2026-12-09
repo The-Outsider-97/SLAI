@@ -43,6 +43,8 @@ from .runtime_contracts import *
 from ..utils.configuration import bind_config
 from .factory.runtime_ownership import KeyedSingleFlight
 from logs.logger import PrettyPrinter, get_logger  # pyright: ignore[reportMissingImports]
+from src.communication.communication_integration import safe_identifier
+from src.communication.communication_manager import installed_communication
 
 logger = get_logger("Agent Factory")
 printer = PrettyPrinter()
@@ -933,6 +935,7 @@ class AgentFactory:
 
         proxy = self._create_oopa_proxy(agent_type, metadata, exc)
         try:
+            self._register_communication(proxy)
             record = self._store_instance(
                 metadata,
                 proxy,
@@ -1135,6 +1138,16 @@ class AgentFactory:
             if cfg.get("require_for_agent_creation"):
                 raise
 
+    @staticmethod
+    def _register_communication(instance: Any) -> None:
+        """Give every constructed agent, including ones registered later, an address on the protected channel."""
+        runtime = installed_communication()
+        name = getattr(instance, "name", None)
+        if runtime is not None and isinstance(name, str):
+            name = safe_identifier(name)
+            if not runtime.is_registered(name):
+                runtime.register(name)
+
     def create(self, agent_type: str, shared_memory: Any = None, **kwargs: Any) -> Any:
         """Create or retrieve an agent instance by registered agent type.
 
@@ -1229,6 +1242,7 @@ class AgentFactory:
                     raise
                 try:
                     self._verify_action_surface(normalized, instance)
+                    self._register_communication(instance)
                     record = self._store_instance(metadata, instance, scope_id, ephemeral=ephemeral)
                 except Exception:
                     self._close_unmanaged_instance(instance, metadata.identity)

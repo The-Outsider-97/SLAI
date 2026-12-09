@@ -17,6 +17,7 @@ import uuid
 
 from dataclasses import asdict, dataclass, field, is_dataclass
 from enum import Enum
+from functools import wraps
 from pathlib import Path
 from threading import Event, RLock
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence
@@ -24,6 +25,7 @@ from typing import Any, Callable, Dict, Mapping, Optional, Sequence
 from .runtime_contracts import RuntimeLifecycle, RuntimeStatus
 from ..utils.configuration import bind_config
 from logs.logger import get_logger  # pyright: ignore[reportMissingImports]
+from src.communication.communication_integration import observe_execution
 
 
 logger = get_logger("Autonomous Control Loop")
@@ -293,6 +295,20 @@ def _is_success(payload: Mapping[str, Any]) -> bool:
     )
 
 
+def _within_run(stage: Callable[..., Any]) -> Callable[..., Any]:
+    """Let the Communication records of one stage carry its run ID as session."""
+
+    @wraps(stage)
+    def invoke(self: Any, payload: Mapping[str, Any]) -> Any:
+        self._run_id = payload.get("run_id")
+        try:
+            return stage(self, payload)
+        finally:
+            self._run_id = None
+
+    return invoke
+
+
 class FactoryAutonomousStages:
     """Lazy adapters from the fixed loop stages to factory-managed agent facades."""
 
@@ -311,6 +327,7 @@ class FactoryAutonomousStages:
         self.config = config
         self._agents: Dict[str, Any] = {}
         self._last_failed_agent_name: Optional[str] = None
+        self._run_id: Optional[str] = None
 
     def _agent(self, name: str) -> Any:
         if name not in self._agents:
@@ -324,14 +341,21 @@ class FactoryAutonomousStages:
             raise ControlLoopContractError("Control-loop goal must remain a mapping")
         return dict(goal)
 
-    @staticmethod
-    def _call(agent: Any, method_name: str, *args: Any, **kwargs: Any) -> Any:
+    def _call(self, agent: Any, method_name: str, *args: Any, **kwargs: Any) -> Any:
         method = getattr(agent, method_name, None)
         if not callable(method):
             raise ControlLoopContractError(
                 f"{type(agent).__name__} does not expose required callable {method_name}()"
             )
-        return method(*args, **kwargs)
+        # The loop calls agent methods directly, so BaseAgent.execute never sees these calls. Communication records
+        # them here (a no-op without a runtime); a refused or failed required record stops the stage.
+        context = {"session_id": self._run_id} if self._run_id else {}
+        with observe_execution(getattr(agent, "name", None) or type(agent).__name__, context) as observed:
+            result = method(*args, **kwargs)
+            failed = getattr(agent, "_is_failure_result", None)
+            if callable(failed) and failed(result):
+                observed.failed()
+            return result
 
     def _call_agent(self, agent_name: str, method_name: str, *args: Any, **kwargs: Any) -> Any:
         """Invoke one named agent and retain its identity on failure."""
@@ -344,6 +368,7 @@ class FactoryAutonomousStages:
             raise
 
 
+    @_within_run
     def reason(self, payload: Mapping[str, Any]) -> Mapping[str, Any]:
         goal = self._goal(payload)
         objective = goal.get("objective") or goal.get("goal") or goal.get("name")
@@ -462,6 +487,7 @@ class FactoryAutonomousStages:
             preconditions=[lambda _state: True],
         )
 
+    @_within_run
     def plan(self, payload: Mapping[str, Any]) -> Mapping[str, Any]:
         goal = self._goal(payload)
         planning_task = self._planning_task(goal)
@@ -471,6 +497,7 @@ class FactoryAutonomousStages:
         serialized = [_safe_value(item) for item in plan]
         return {"status": "success", "plan": serialized, "planning_task": _safe_value(planning_task)}
 
+    @_within_run
     def authorize(self, payload: Mapping[str, Any]) -> Mapping[str, Any]:
         goal = self._goal(payload)
         plan_output = payload.get("plan", {})
@@ -608,6 +635,7 @@ class FactoryAutonomousStages:
             "alignment": dict(alignment_result),
         }
 
+    @_within_run
     def execute(self, payload: Mapping[str, Any]) -> Mapping[str, Any]:
         goal = self._goal(payload)
         execution_task = goal.get("execution_task")
@@ -640,6 +668,7 @@ class FactoryAutonomousStages:
             raise ControlLoopContractError("ExecutionAgent.perform_task() must return a mapping")
         return dict(result)
 
+    @_within_run
     def evaluate(self, payload: Mapping[str, Any]) -> Mapping[str, Any]:
         goal = self._goal(payload)
         evaluation_params = goal.get("evaluation_params")
@@ -688,6 +717,7 @@ class FactoryAutonomousStages:
     
         return normalized
 
+    @_within_run
     def handle(self, payload: Mapping[str, Any]) -> Mapping[str, Any]:
         failed_stage = str(payload.get("failed_stage", "")).strip().lower()
     

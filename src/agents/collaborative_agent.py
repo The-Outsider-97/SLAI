@@ -54,6 +54,8 @@ from .collaborative.project_coordination import ProjectCoordinationStore
 from .collaborative.policy_engine import PolicyDecision, PolicyEngine
 from .collaborative.task_contracts import TaskContractRegistry
 from .planning.workflow_runtime import AuthorizationContext
+from src.communication.communication_integration import protect_message
+from src.communication.communication_manager import installed_communication
 from .collaborative.utils.collaboration_error import *
 from .collaborative.utils.collaborative_helpers import *
 from logs.logger import get_logger, PrettyPrinter  # pyright: ignore[reportMissingImports]
@@ -658,7 +660,13 @@ class CollaborativeAgent(BaseAgent):
                            auth: AuthorizationContext, **kwargs: Any) -> Dict[str, Any]:
         if self.project_store is None:
             raise RuntimeError("project collaboration store is not configured")
-        message = self.project_store.send_message(recipient_id, message_type, payload, auth=auth, **kwargs)
+        auth.require(auth.project_id, "collaboration:message")
+        # The project store stays authoritative for project coordination. Communication records first and hands the
+        # store the Privacy-sanitized content, so a refusal means nothing is delivered. A no-op without a runtime.
+        content = protect_message(auth.actor_id, recipient_id, message_type, payload, session_id=auth.project_id,
+                                  task_id=kwargs.get("task_id"), correlation_id=kwargs.get("correlation_id"),
+                                  dedupe_key=kwargs.get("idempotency_key"))
+        message = self.project_store.send_message(recipient_id, message_type, content, auth=auth, **kwargs)
         self._inter_agent_hint(auth.project_id, recipient_id, "message", message["message_id"])
         return message
 
@@ -676,8 +684,17 @@ class CollaborativeAgent(BaseAgent):
                               auth: AuthorizationContext, **kwargs: Any) -> Dict[str, Any]:
         if self.project_store is None:
             raise RuntimeError("project collaboration store is not configured")
+        auth.require(auth.project_id, "collaboration:handoff")
+        idempotency_key = kwargs.get("idempotency_key")
+        details = kwargs.get("details")
+        content = protect_message(auth.actor_id, recipient_id, "HANDOFF",
+                                  {"capability": capability, "objective": objective, "details": details or {}},
+                                  session_id=auth.project_id, task_id=task_id,
+                                  dedupe_key=None if idempotency_key is None else f"handoff:{idempotency_key}")
+        if details is not None:
+            kwargs["details"] = content["details"]
         handoff = self.project_store.prepare_handoff(
-            recipient_id, task_id, capability, objective, auth=auth, **kwargs)
+            recipient_id, task_id, content["capability"], content["objective"], auth=auth, **kwargs)
         self._inter_agent_hint(auth.project_id, recipient_id, "handoff", handoff["handoff_id"])
         return handoff
 
@@ -696,6 +713,17 @@ class CollaborativeAgent(BaseAgent):
                                  auth: AuthorizationContext, **kwargs: Any) -> Dict[str, Any]:
         if self.project_store is None:
             raise RuntimeError("project collaboration store is not configured")
+        if installed_communication() is not None:
+            auth.require(auth.project_id, "collaboration:handoff")
+            current = self.project_store.get_handoff(handoff_id, auth=auth)
+            peer = current["sender_id"] if auth.actor_id == current["recipient_id"] else current["recipient_id"]
+            content = protect_message(auth.actor_id, peer, "HANDOFF_" + action.upper(),
+                                      {"handoff_id": handoff_id, "reason": kwargs.get("reason"),
+                                       "result_refs": kwargs.get("result_refs")},
+                                      session_id=auth.project_id, task_id=current["task_id"],
+                                      correlation_id=handoff_id)
+            if kwargs.get("reason") is not None:
+                kwargs["reason"] = content["reason"]
         handoff = self.project_store.transition_handoff(handoff_id, action, auth=auth, **kwargs)
         other = handoff["sender_id"] if auth.actor_id == handoff["recipient_id"] else handoff["recipient_id"]
         self._inter_agent_hint(auth.project_id, other, "handoff", handoff_id)

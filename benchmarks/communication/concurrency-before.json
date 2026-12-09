@@ -1,0 +1,61 @@
+{
+ "runs": 3,
+ "results": {
+  "warm_1_writers_200_appends": {
+   "n": 200,
+   "median_ms": {
+    "median": 3.954,
+    "min": 3.868,
+    "max": 3.977
+   },
+   "p95_ms": {
+    "median": 5.538,
+    "min": 5.33,
+    "max": 5.839
+   },
+   "max_ms": {
+    "median": 6.6,
+    "min": 5.8,
+    "max": 10.1
+   },
+   "wall_s": {
+    "median": 0.83,
+    "min": 0.82,
+    "max": 0.86
+   },
+   "per_s": {
+    "median": 241,
+    "min": 232,
+    "max": 244
+   }
+  },
+  "warm_4_writers_200_appends": {
+   "n": 200,
+   "median_ms": {
+    "median": 20.949,
+    "min": 16.157,
+    "max": 22.344
+   },
+   "p95_ms": {
+    "median": 28.222,
+    "min": 22.095,
+    "max": 29.14
+   },
+   "max_ms": {
+    "median": 32.8,
+    "min": 29.5,
+    "max": 33.3
+   },
+   "wall_s": {
+    "median": 1.03,
+    "min": 0.88,
+    "max": 1.13
+   },
+   "per_s": {
+    "median": 194,
+    "min": 177,
+    "max": 227
+   }
+  }
+ }
+}

@@ -11,12 +11,35 @@ SCHEMA = 'slai.communication.v1'
 EXTENSION = 'slai.communication'
 MAX_PAYLOAD_BYTES = 64 * 1024
 KINDS = frozenset({'request', 'response', 'event', 'task', 'audit', 'provenance',
-                   'governance', 'security', 'learning', 'transaction', 'diagnostic'})
+                   'governance', 'security', 'learning', 'transaction', 'diagnostic',
+                   'experiment_evidence'})       # ExperimentationEngine's evidence hand-off
 CLASSIFICATIONS = frozenset({'internal', 'confidential', 'restricted'})
+PERMISSIONS = frozenset({'read', 'export', 'audit.read', 'accounts.manage', 'keys.manage',
+                         'retention.manage', 'integrity.verify'})
+# Metadata an index entry copies from its record; scope and filters are evaluated on exactly these.
+INDEX_FIELDS = ('sender', 'recipient', 'kind', 'classification', 'session_id', 'task_id',
+                'correlation_id', 'timestamp')
 _IDENTIFIER = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}\Z')
 _SECRET_FIELDS = frozenset({'password', 'passphrase', 'api_key', 'apikey', 'secret',
                             'token', 'access_token', 'refresh_token', 'authorization',
                             'private_key', 'encryption_key', 'credentials', 'chain_of_thought'})
+
+
+class CommunicationIntegrityError(ValueError):
+    """Protected records, audit history or state no longer match what the service committed."""
+
+
+class UpgradeRequired(ValueError):
+    """The service directory uses an older state version; run the explicit upgrade."""
+
+
+def timestamp_us(value: str) -> int:
+    """Microseconds since the Unix epoch for an aware ISO 8601 timestamp."""
+    stamp = datetime.fromisoformat(value)
+    if stamp.tzinfo is None:
+        raise ValueError('Timestamp must carry a UTC offset')
+    delta = stamp - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return (delta.days * 86_400 + delta.seconds) * 1_000_000 + delta.microseconds
 
 
 def identifier(value: str) -> str:

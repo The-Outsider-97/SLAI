@@ -90,6 +90,7 @@ from .factory.agent_meta_data import AgentMetaData
 from .factory.factory_cache import FactoryCache
 from .factory.operations import validate_specialist_spec
 from .runtime_contracts import is_retry_safe
+from src.communication.communication_integration import observe_execution
 from src.utils.configuration import bind_config # type: ignore
 from logs.logger import get_logger, PrettyPrinter  # pyright: ignore[reportMissingImports]
 
@@ -675,8 +676,11 @@ class OrchestratorAgent(BaseAgent):
                     if owns_retries:
                         return method(**dict(params))
                     governed_input = params["task_data"] if len(params) == 1 and "task_data" in params else dict(params)
-                    with governed_execution(normalized, governed_input) as decision:
-                        return gate_after(normalized, governed_input, method(**dict(params)), decision)
+                    # Direct delegation bypasses BaseAgent.execute, so Communication records it here.
+                    with observe_execution(getattr(agent, "name", None) or normalized, governed_input,
+                                           caller=getattr(self, "name", "orchestrator")):
+                        with governed_execution(normalized, governed_input) as decision:
+                            return gate_after(normalized, governed_input, method(**dict(params)), decision)
                 except PermissionError:
                     # Authorization and output-release denials are terminal.
                     raise

@@ -1,248 +1,414 @@
 # SLAI Communication
 
-## Purpose and verified baseline
+SLAI's protected channel for messages between agents, subsystems and applications. Every message is a native SLDC package,
+encrypted and signed, entered in a hash-chained audit ledger and readable by people only through an authenticated, scoped and
+audited service.
 
-A compact, additive infrastructure subsystem for canonical structured inter-agent messages, native encrypted SLDC journaling, scoped human inspection, access auditing and archive key lifecycle. It is not an agent, message router, new file format or replacement for Governance, Privacy, Shared Memory, Secure Memory, AgentFactory, Orchestrator, Network or LSTP.
+It is not an agent, a router, a file format or a policy engine. Privacy detects, Governance decides, the identity authority
+authenticates, SLDC does the cryptography, and LSTP defines packet semantics.
 
-Repository baseline checked on 28 November 2026: all 18 visible branch heads were compared. `SLAI-v.2.5` at `3d63e7ca45923d37cd3232a59223ea4532e2fae7` (26 November 2026) was newer than `main` at `f4d8dff9bea64d719c43186dde8fed6fbef53991` (15 November). No GitHub releases were returned; tags could not be enumerated through the connector. Native `src/utils/sldc.py` blob `7fb8357ecbabf867713edf95e4ebbebe366ef75d` exposes package creation, X25519 and password recipients, Ed25519 signatures, encrypted reads/writes and inspection. `requirements.txt` already includes `cryptography`. The newer branch also includes `src/agents/governance/agent_gate.py`, `delegation_guard.py`, `effect_boundary.py`, and `utils/identity.py`. These are existing runtime authorities; this package does not claim integration with them.
+**Status (9 December 2026): not yet production ready.** The subsystem works and is tested on Linux. It has not run on Windows,
+no SLAI launcher installs the runtime yet, and legal compliance is not established. The findings, coverage matrix, benchmarks and
+the full assessment are in [`docs/audits/2026-12-09-communication-readiness.md`](../../docs/audits/2026-12-09-communication-readiness.md).
+
+## Contents
+
+[Layout](#layout) · [Trust model](#trust-model) · [Install](#install-and-set-up) · [Runtime](#runtime-integration) ·
+[Records and schemas](#records-and-sldc-schemas) · [Accounts and permissions](#accounts-scope-and-permissions) ·
+[Keys](#key-lifecycle) · [Audit and integrity](#audit-and-integrity) · [Retention and deletion](#retention-deletion-and-data-subjects) ·
+[Backup and recovery](#backup-restore-and-recovery) · [Upgrade and migration](#upgrade-and-migration) ·
+[Communication Center](#communication-center) · [Performance](#performance) · [Testing](#testing) · [Limits](#limits)
 
 ## Layout
 
 ```text
 src/communication/
-  __init__.py                 # public sender-bound API
-  __main__.py                 # trusted local operator CLI
-  communication_types.py      # validated message schema
-  communication_manager.py    # runtime policy, sanitization and delivery callbacks
-  communication_security.py   # account scopes, credentials, epochs, state lock
-  communication_storage.py    # signed SLDC journal and trusted read/audit facade
-  communication_service.py    # host-provided Linux Unix socket, read-only protocol
-  README.md                   # this document
+  __init__.py                    public sender-bound API
+  __main__.py                    operator command line
+  communication_types.py         message schema and shared errors
+  communication_manager.py       sanitize, authorize, record, deliver, acknowledge, recover
+  communication_security.py      service credentials, accounts, passwords, sessions, key epochs, lock
+  communication_storage.py       signed SLDC journal, queries, export, audited disclosure
+  communication_ledger.py        hash-chained audit ledger and external anchors
+  communication_index.py         rebuildable metadata index derived from the ledger
+  communication_lifecycle.py     retention, holds, deletion, key migration, verification, recovery, backup, upgrade
+  communication_admin.py         named administrators and two-person approval
+  communication_integration.py   Privacy, Governance, agent, application, asset and LSTP adapters
+  communication_migration.py     import of older JSON and SQLite records
+  communication_service.py       Linux Unix-socket host for isolated readers and senders
 ```
 
-No new runtime dependencies, custom cryptographic algorithms, parallel event bus or new persistence format. SLDC may use JSON internally in its native container; there are no standalone JSON communication files. The message schema `slai.communication.v1` is unchanged. The service state, account vault and access audit schemas are versioned independently as `v2`; the earlier package's shared-key vault architecture is intentionally incompatible.
+The core needs Python 3.10 or later and `cryptography`. Governance, Privacy and LSTP are imported only by the adapters that use them.
 
-## Trust model — essential before deployment
+## Trust model
 
-**Only a trusted service/operator OS identity may read or write the service directory or obtain the `CommunicationJournal`/`KeyStore` objects.** Human users authenticate with username/password via a trusted adapter that exposes only `view()`. Account vaults contain an authentication token, not archive decryption keys. The token is checked against the protected state; no plaintext password is stored. The local CLI is for trusted operators and testing: running it directly as an untrusted OS user with access to `service.env` would bypass the security boundary. Do not distribute that file, the state file, or private service objects to readers. This package does not include an authenticated network server or GUI. A production adapter must authenticate requests, rate-limit, protect transport, avoid password/output logging and bind the actual SLAI identity and Governance policy. In-process Python code is not an isolation boundary.
+The **service identity** is the operating-system account that owns the service directory. It can read every record and every key.
+Anything running in a process that holds a `CommunicationJournal` or `KeyStore` has that power; Python objects are not a security
+boundary.
 
-Admin methods are intentionally service-only, not granted to ordinary human reading accounts. The CLI records the effective POSIX UID or Windows domain-qualified account from the OS. The optional `operator_id` argument must equal that identity. Hosts that supplied an application-level name must omit it or supply the matching OS principal. A shared service identity cannot identify the individual administrator behind a request; step-up and approval integration remain outstanding. No role is inferred from usernames (e.g. `board` or `auditor`).
+| Who | Gets | Never gets |
+|---|---|---|
+| Person using the Communication Center or a reader socket | Records inside their scope, after authentication and audit | Keys, service files, other people's scope |
+| Agent behind a sender socket (`CommunicationSenderService`) | Sending as its mapped identity | The journal, reading, choosing a sender |
+| Agent in the runtime process | An `AgentEndpoint` bound to its name | Protection against hostile code in the same process |
+| Named administrator | The administrative actions of their permissions | Their own account, unapproved destructive actions, root keys |
+| Operator (service OS identity) | Everything, recorded as `uid:N` or `windows:DOMAIN\user` | Nothing is withheld |
 
-Use a directory outside the Git checkout with restrictive NTFS ACLs (Windows) or owner-only mode (POSIX). POSIX permissions are checked for directory and service credential file; Windows ACLs are **not verified by the code**. Set and test them under the actual OS identities before use. Protect backups, terminal output, crash dumps and process environment. The root fingerprint is public but must be pinned independently. Root/state keys reside in OS-protected `service.env`; they are not human passwords. They need a secure OS key store or equivalent hardened service deployment for production.
+* On Windows only the service directory gets an ACL from the code. Restrict the credential, anchor and backup folders yourself.
+* Keep the service directory outside the Git checkout. On POSIX the code requires owner-only directories and files and rejects
+  symlinks and hard links. On Windows `init` removes ACL inheritance and grants the service account, SYSTEM and Administrators
+  (`icacls`); **later ACL changes are not detected by the code**.
+* `service.env` holds the root signing seed and the state key in clear text, protected only by file permissions. Keep it outside
+  the service directory with `--credentials` (or `SLAI_COMM_CREDENTIALS`), so that a copy of the data is not enough to read it.
+  There is no DPAPI, keyring or HSM integration.
+* Pin the root fingerprint somewhere the service identity cannot write (`SLAI_COMM_TRUSTED_ROOT`).
+* Human passphrases are never stored. A passphrase opens a per-account SLDC vault holding a random token; vaults contain no archive keys.
 
-## Installation and initial configuration (PowerShell)
+## Install and set up
 
-From a checkout of the target branch, use its existing Python environment with the repository cryptography dependency installed. Run the native suites before initializing service storage.
+PowerShell, from a checkout of `SLAI-v.2.5`:
 
 ```powershell
 Set-Location 'G:\GAIA\AI\SLAI'
-python -m unittest discover -s tests -p 'test_communication*.py' -v
-python -m unittest discover -s tests -p 'test_sldc.py' -v
+python -m unittest discover -s tests -p "test_communication*.py" -v      # run this before creating real data
+
+$env:SLAI_COMM_SERVICE_DIR = "$env:LOCALAPPDATA\SLAI-communication\service"   # parent folder must exist
+$env:SLAI_COMM_CREDENTIALS = "$env:LOCALAPPDATA\SLAI-communication\secrets\service.env"
+$env:SLAI_COMM_ANCHOR_DIR  = "D:\slai-anchors"                                 # ideally another disk or account
+New-Item -ItemType Directory -Force (Split-Path $env:SLAI_COMM_SERVICE_DIR), (Split-Path $env:SLAI_COMM_CREDENTIALS)
+
+python -m src.communication --service-dir $env:SLAI_COMM_SERVICE_DIR init     # prints the root fingerprint
+$env:SLAI_COMM_TRUSTED_ROOT = '<the fingerprint, copied and verified>'
+
+# one reader and two administrators (two are needed for approvals)
+python -m src.communication --service-dir $env:SLAI_COMM_SERVICE_DIR add-user --user auditor `
+    --agents '*' --sessions '*' --kinds '*' --classifications internal confidential --permissions read export audit.read
+foreach ($name in 'admin_a','admin_b') {
+  python -m src.communication --service-dir $env:SLAI_COMM_SERVICE_DIR add-user --user $name `
+      --agents '*' --sessions '*' --kinds '*' --classifications '*' `
+      --permissions accounts.manage keys.manage retention.manage integrity.verify
+}
 ```
 
-For a **new** service directory (parent must exist), use the same OS identity for setup and local tests:
-
-```powershell
-cd G:\GAIA\AI\SLAI
-$Service = Join-Path $env:LOCALAPPDATA 'SLAI-communication-service'
-python -m src.communication --service-dir "$Service" init
-```
-
-The command returns the root signing fingerprint; verify and pin it independently, then set the public pin for subsequent commands:
-
-```powershell
-$env:SLAI_COMM_TRUSTED_ROOT = '<verified fingerprint>'
-```
-
-Service directory:
-
-```text
-service.env                  # private root signing seed and state encryption keypair
-state.sldc                   # encrypted, root-signed account/epoch state
-.lock                        # cooperating-process advisory lock
-accounts/<user>-<generation>.sldc   # password-encrypted, root-signed authentication vault
-journal/<epoch>/<message-id>.sldc    # archive-encrypted, epoch-signed immutable message
-audit/<epoch>/<event-id>.sldc       # independently audit-encrypted, root-signed event
-```
-
-There is no permissive/default user or automatic full-access account. Store credentials outside source control. Backup the **entire** service directory coherently while stopped or under an exclusive lock, and retain the root pin separately. Restore tests are required before reliance on backups; rollback to a stale backup can revive revoked credentials and keys, so quarantine and reconcile against independent state/audit anchors before reopening.
-
-## Scoped human access
-
-Four dimensions are required and combined with logical AND. Within a dimension values are ORed. `['*']` is an explicit unrestricted wildcard; `[]` denies the dimension. The agent dimension matches either sender or recipient. Classifications are exact values (`internal`, `confidential`, `restricted`), not implicit clearance hierarchies. `kinds` uses the existing eleven communication kinds. Scope changes take effect on the next authenticated read; no cached human sessions are provided. Query filters further narrow the scope and out-of-scope explicit filters are denied. A trusted adapter may pass a Governance read-policy callback; it receives only already-scoped records and can deny but not grant beyond scope. A callback is not a substitute for OS isolation or end-to-end Governance integration.
-
-```powershell
-# Explicitly full-reading Board account; not a service administrator
-python -m src.communication --service-dir "$Service" add-user --user board --agents '*' --sessions '*' --kinds '*' --classifications '*'
-# Narrow Provenance account
-python -m src.communication --service-dir "$Service" add-user --user provenance_auditor --agents provenance_agent --sessions '*' --kinds provenance --classifications internal
-# Replace permissions (all four dimensions required)
-python -m src.communication --service-dir "$Service" set-scope --user provenance_auditor --agents provenance_agent --sessions project_1 --kinds provenance --classifications internal
-# View with own credentials, subject to scope
-python -m src.communication --service-dir "$Service" view --user provenance_auditor --agent provenance_agent --limit 50
-```
-
-The operator CLI accepts exact filters `--sender`, `--recipient`, `--task`, `--correlation`, `--classification` and `--record-id`. Filters intersect with current scope and the existing agent, kind and session filters. Authorization runs again after journal commit immediately before delivery. A policy change at that point raises `DeliveryError` with the archived message ID and suppresses dispatch. Host policies must support repeated checks.
-
-On POSIX, Communication propagates directory sync errors for journal, audit, state and credential writes. A sync failure after publication leaves the outcome uncertain. Reconcile the existing record or administrative intent before retrying. Windows power-loss durability and filesystem behavior require deployment testing.
-
-A password is requested interactively. `view` returns up to 1000 records per request (default 100). The `next_cursor` is a position, not a credential, and is rechecked against current permissions. Pass it to `--after` for the next page. Ordering is lexicographic by epoch and message UUID, **not chronological**. Pages are not a stable snapshot; concurrent additions before the cursor may be missed. Human reads omit revoked epochs, do not expose unauthorized counts, and never return audit/state/private credentials. The caller must not provide its own policy callback or be permitted to invoke arbitrary service methods.
-
-## Key lifecycle and revocation
-
-```powershell
-python -m src.communication --service-dir "$Service" status
-python -m src.communication --service-dir "$Service" rotate-keys
-python -m src.communication --service-dir "$Service" rotate-password --user provenance_auditor
-python -m src.communication --service-dir "$Service" revoke-user --user provenance_auditor
-# Deliberate reactivation only; re-check scope before reactivating.
-python -m src.communication --service-dir "$Service" rotate-password --user provenance_auditor --reactivate
-# If a journal epoch is suspected compromised, use its ID from status:
-python -m src.communication --service-dir "$Service" revoke-epoch --epoch '<epoch-id>'
-```
-
-- **Active:** one epoch encrypts and signs new communications; independent X25519 keys encrypt that epoch's audit records.
-- **Retired:** normal rotation creates a new epoch, retires the prior one, removes the prior signing seed from current state, and retains decryption keys and trusted signer fingerprint for historical records. No bulk rewrite or password prompts are required. Stale service instances reload current state under the lock before writing or reading.
-- **Revoked:** normal human reads skip the epoch completely. Revoking the current epoch atomically creates a replacement. Records and decryption keys remain available to trusted operators for preservation/forensics; this is quarantine, not deletion. Audit records remain readable by the trusted operator using separate audit encryption keys and root signatures.
-- **Account revocation/password rotation:** new account generations replace old tokens; the current signed state selects the valid generation. Revocation immediately denies subsequent requests in cooperating service processes. Old password vaults remain encrypted on disk but are no longer accepted by current state. Reactivation explicitly creates a new generation and preserves assigned scope. Previously disclosed plaintext cannot be revoked.
-
-Root signing/state encryption keys are **not** rotated by `rotate-keys`; these anchor the control plane. If root or state key compromise is suspected, stop the service, isolate it, preserve evidence and conduct a separately approved trust-root migration/re-encryption with independent verification. Automated root migration, HSM integration, cryptographic erasure and multi-party approval are not included. Retired private encryption keys are retained for historical access; their compromise exposes corresponding ciphertext. Removing a seed from active state does not erase backups or memory. A compromised old signing seed can forge old records until the epoch is revoked; signatures alone cannot establish trustworthy historical time or completeness.
-
-## Access audit
-
-The service writes immutable signed, encrypted SLDC events for authentication success/failure, scope/policy decisions, query/integrity errors, exact returned record IDs, operator status/audit reads, and administrative change intent/completion. Audits omit passwords, raw message payloads and raw query strings. They contain account/record identifiers and therefore remain sensitive. The number of filtered records is recorded only in the operator audit. Audit encryption is independent of communication encryption. Audit write failure prevents a human read from returning any records. Failed attempts before state can be loaded or before a request reaches the service cannot be recorded by this journal; use host monitoring as well.
-
-```powershell
-python -m src.communication --service-dir "$Service" audit --limit 100
-```
-
-An administrative change records intent, atomically writes state, then writes completion. A state-write error attempts to record an uncertainty event against the actually readable state. A crash or failure between these operations can leave an intent without completion; inspect `status` and reconcile before retrying. Audit records are individually tamper-evident, not a cryptographically complete sequence: deletion, rollback or filesystem bypass are not independently detected. Add external signed checkpoints/anchors and retention/hold policy before regulated production deployment. Audit reading is itself audited; paginating a live audit can encounter new audit records. No audit export endpoint is included.
+`--credentials`, `--anchor-dir` and `--trusted-root` default to the three environment variables above. Passphrases are asked at a
+hidden prompt (15 to 1024 characters). `python -m src.communication --help` lists every command; commands that change or delete
+data only report what they would do until `--apply` is given.
 
 ## Runtime integration
 
-The previous `AgentCommunication` send API is preserved. The journal constructor now takes service directory and independent root fingerprint rather than a fixed public encryption key and signer. It reloads active keys for every write, avoiding stale-key writes after rotation. All authorization, classification, privacy and actual delivery remain with existing SLAI authorities. Example below uses placeholders for runtime adapters, not invented existing methods:
+Nothing is recorded until the process that composes SLAI installs a runtime. **No launcher in the repository does this yet.**
+The supported composition lets Privacy sanitize and Governance authorize every message:
 
 ```python
 from pathlib import Path
-from src.communication import AgentCommunication
+from src.agents.governance.classification_evidence import PrivacyClassifierAdapter
+from src.agents.governance.core import GovernanceCore
+from src.agents.privacy.data_id import DataID
+from src.communication import install_communication
+from src.communication.communication_integration import PrivacySanitizer, governed_runtime
 from src.communication.communication_storage import CommunicationJournal
 
-journal = CommunicationJournal(Path(r'C:\private\SLAI-communication-service'), trusted_root_pin)
-client = AgentCommunication(
-    sender='provenance_agent',
-    journal=journal,
-    authorize=verified_governance_adapter,  # exact sanitized record -> bool
-    sanitize=verified_privacy_adapter,      # record -> validated record
-    deliver=verified_runtime_router,      # recipient, record -> None
-)
-message_id = client.send(
-    'orchestrator_agent', 'provenance', {'artifact_id': 'example'},
-    session_id='project_1', classification='internal',
-)
+core = GovernanceCore.shared(governance_state_dir)          # your Governance deployment and master key
+data_id = DataID()
+core.classification.attach_classifier(PrivacyClassifierAdapter(data_id))
+
+def identity_for(agent: str):
+    # How agent identities are issued is a deployment decision. The principal must be "agent:<name>".
+    token = core.identity.issue(f"agent:{agent}", TENANT, actor_type="agent", ttl_seconds=60)
+    return core.identity.verify(token)
+
+journal = CommunicationJournal(Path(service_dir), root_pin, credentials_path=credentials, anchor_dir=anchors)
+install_communication(governed_runtime(journal, core, tenant_id=TENANT, identity_for=identity_for,
+                                       activity_id="act-comm", destination_country="NL",
+                                       sanitizer=PrivacySanitizer(data_id)))
 ```
 
-`AgentCommunication` validates, sanitizes, authorizes, durably records, then invokes delivery. A `DeliveryError` means recorded but delivery failed or is uncertain; receiver acknowledgments and idempotent retry are host responsibilities. Use references for large/sensitive assets. Do not send raw credentials, hidden reasoning, or decrypted restricted payloads into uncontrolled SharedMemory broadcasts. Native Governance gate and identity APIs must be integrated and tested against the latest branch, not blindly mapped to these illustrative callbacks. Avoid invoking reentrant storage calls from policy callbacks while the journal lock is held.
+Before the first message you must register the processing activity (`act-comm` here) in Governance with a lawful basis, the purpose
+`agent_coordination`, the operations `SHARE` and `STORE`, and **every recipient name**, including `runtime` and `application`.
+Without it Governance refuses content it cannot establish as non-personal, and with the default `execution_records="required"`
+agent executions are refused too. Start a trial with `execution_records="best_effort"` if that is too strict, knowing that failed
+records are then only logged.
 
-Linux service hosts can instantiate `CommunicationReaderService(journal, uid_to_account, authorize_read)` and pass an accepted stream to `serve_connection(connection)`. The host owns admission limits, the protected socket directory, worker pool, socket ACLs, authoritative policy and service identity. No listener starts on import. Each request is one UTF-8 JSON object ending in a newline, at most 8192 bytes, with `password` and optional query fields from `view`. The page size is at most 25. The service resolves the account from kernel peer credentials and a one-to-one UID mapping. It ignores environment usernames and rejects client-supplied account names, callbacks, paths and administrative actions. Every accepted query reauthenticates under the state lock. Scope and the host's mandatory per-record policy apply before disclosure. Successful replies carry `ok`, `records` and `next_cursor`. All rejected requests return only `{"ok":false}`. The service never logs the password. Hosts must restrict access to the socket, disable credential capture and avoid sharing reader UIDs.
+Once installed:
 
-Failed passwords for mapped local readers trigger a persisted delay of 1–64 seconds. Attempts during the delay cannot extend it. State is shared by cooperating processes with the same journal and clock. A successful authentication clears the throttle. Direct operator calls are outside this broker. Deployment-wide abuse detection, failover across independent hosts, transport on Windows and authenticated export are still open.
+| Where | What happens |
+|---|---|
+| `BaseAgent.execute` | A `task` and a `response` record (status and timing, never content). A required record that fails stops the run or withholds its result |
+| `BaseAgent.communication`, `BaseAgent.send_message` | The agent's own endpoint |
+| `AgentFactory.create` | Registers the new agent's name, including agents defined later |
+| `OrchestratorAgent` direct delegation | Recorded once |
+| `AutonomousControlLoop` stage calls (`FactoryAutonomousStages`) | A `task` and a `response` record per agent call, with the run ID as session |
+| `CollaborativeAgent` project messages and handoffs | Sanitized and recorded **before** the project store delivers them |
+| `applications/tools/agents.py` `AgentHub.call` and `AgentHub.timed` | Recorded with caller `application` |
+| Negotiation and Experimentation engines | Send through the endpoint that the host binds to them |
 
-## Upgrade from the previous package and legacy JSON
+Endpoint use:
 
-**Do not run `init` against an old vault or delete legacy keys.** Prior account vaults shared an archive decryption key, so rotating their passwords cannot revoke keys already obtained. The new state/account/epoch schemas are intentionally incompatible. `-Upgrade` replaces only source, not old journals or vaults. Establish a fresh private service directory; preserve the original vault/journal and independent old signer pin. Revoke old filesystem access; assess any previously copied keys as exposed. An approved migration must verify old encrypted signatures and exact message schemas, import under the new key epoch with stable message IDs and record counts, verify historical access permissions and integrity, and securely retire or quarantine old material only after acceptance. No automatic migration is provided because old key distribution cannot be inferred. Legacy JSON-backed domain state (including Provenance) must be migrated through its authoritative persistence adapter, not dumped into this communication journal. Preserve domain queries, graph edges, checkpoints and rollback.
+```python
+planner = runtime.register("planner")
+worker = runtime.register("worker")      # a bounded in-memory inbox; or register("name", handler, idempotent=True)
+message = planner.send("worker", "request", {"goal": "g"}, session_id="s1", task_id="t1",
+                       classification="confidential", idempotency_key="plan-1")
+for item in worker.receive():
+    worker.respond(item, {"done": True})
+    worker.acknowledge(item["id"])
+runtime.recover()       # after a restart: deliver recorded-but-undelivered messages
+```
 
-## Verification and release gates
+Delivery rules: the record is committed before the recipient sees it. A `DeliveryError` carries the ID of a message that is
+recorded but not known to be delivered. Handlers run in the sender's thread and are retried (at most 10 times) only when they
+raise `RetryableDelivery`. `recover()` repeats uncertain deliveries only to recipients registered as `idempotent`, and evaluates
+policy again. The same `idempotency_key` never records twice.
 
-Run in the actual latest SLAI checkout:
+Large files stay where they are: `asset_reference(path)` puts a SHA-256, size and format in the message, `verify_asset` checks it.
+`lstp_payload` and `lstp_packet` carry LSTP packets inside ordinary messages.
+
+## Records and SLDC schemas
+
+A message (`slai.communication.v1`, extension `slai.communication`) has exactly these fields: `schema`, `id` (UUID hex),
+`timestamp` (UTC), `sender`, `recipient`, `kind`, `payload`, `session_id`, `task_id`, `correlation_id`, `classification`.
+
+* Kinds: `request`, `response`, `event`, `task`, `audit`, `provenance`, `governance`, `security`, `learning`, `transaction`,
+  `diagnostic`, `experiment_evidence`.
+* Classifications: `internal`, `confidential`, `restricted`. They are exact labels, not a hierarchy.
+* Payload: plain JSON, at most 64 KiB and 16 levels. Field names such as `password`, `token`, `api_key`, `private_key`,
+  `credentials` or `chain_of_thought` are rejected. This catches field names, not secrets inside free text.
+
+| Artifact | Extension / schema | Protection |
+|---|---|---|
+| Message `journal/<epoch>/<id>.sldc` | `slai.communication` v1 | Encrypted to the epoch, signed by the epoch |
+| State `state.sldc` (accounts, epochs, retention, approvals) | `slai.communication-state` v3 | Encrypted to the state key, signed by the root |
+| Sessions and throttling `access.sldc` | `slai.communication-access` v1 | State key, root |
+| Account vault `accounts/<user>-<generation>.sldc` | `slai.communication-vault`, account v2 | Passphrase (scrypt), root; digest pinned in state |
+| Ledger entry `audit/chain-N/<seq>.sldc` | `slai.communication-ledger` v1 | Encrypted to the epoch's audit key, root |
+| Anchor (outside the service) | `slai.communication-anchor` v1 | Signed, not encrypted (hashes and counters only) |
+| Index snapshot `index/*.sldc` | `slai.communication-index` v1 | Audit key, root; disposable |
+| Export | `slai.communication-export` v1 | Requester's passphrase, root |
+| Root succession | `slai.communication-root-succession` | Signed by old and new root |
+| Deletion tombstones | `slai.communication-tombstones` v1 | State key, root |
+| Migration source backup | `slai.communication-migration-backup` | Backup passphrase, root |
+
+SLDC records are authoritative. The ledger says what was committed; the index is derived from the ledger and can be deleted.
+
+## Accounts, scope and permissions
+
+**Scope** limits which records an account can see. `agents` (sender or recipient), `sessions`, `kinds` and `classifications` are
+required, `tasks` is optional. All dimensions must permit a record. `*` permits everything in a dimension, an empty list nothing.
+Scope applies before records, metadata or cursors are returned; people are never told how many records they could not see.
+
+**Permissions** are independent of scope:
+
+| Permission | Allows |
+|---|---|
+| `read` | Search and view records in scope |
+| `export` | Export records in scope |
+| `audit.read` | Read audit events (record routing metadata is removed from them) |
+| `accounts.manage` | Add, scope, permit, expire, reset, revoke accounts; end sessions |
+| `keys.manage` | Rotate, revoke, re-encrypt and destroy archive epochs |
+| `retention.manage` | Retention rules, holds, purge, erasure |
+| `integrity.verify` | Run full verification |
+
+`audit.read` and the administrative permissions are service wide; record scope does not narrow them.
+
+**Two administrators** are needed for: adding an account, resetting a passphrase, changing scope, permissions or expiry, revoking or
+destroying an epoch, changing retention rules, releasing a hold, purge and erasure. One suffices for the protective actions
+(revoke an account, end sessions, rotate keys, place a hold) and for re-encrypting a retired epoch. Approvals name the exact
+parameters (never a passphrase), expire after 24 hours and work once. Administrators cannot change their own account. Records of a
+**revoked** epoch can be brought back only by the operator. A Governance hook can add refusals, never permissions.
+
+**Authentication.** scrypt vaults; identical handling of unknown and wrong; 5 free failures, then delays doubling to 64 s, and a
+lock after 100 consecutive failures (a passphrase reset clears it). At most four password derivations run at once per process.
+Sessions: 8 hours, 15 minutes idle, 5 per account. Scope, permissions, expiry and revocation are read from current state on every
+request, so they apply to open sessions. New passphrases need 15 characters ([NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b/authenticators),
+single factor); 14-character passphrases created earlier still sign in. There is no compromised-password blocklist.
+
+**Identity binding.** `--principal-id` ties an account to a verified SLAI human identity: signing in, password-only `view` and
+changing the passphrase then also need an identity token. The command line cannot supply one; use the Communication Center started
+with `--governance-state`, or the Python API.
+
+## Key lifecycle
+
+| Key | Purpose | Rotation |
+|---|---|---|
+| Root signing key and state encryption key | Sign state, ledger, anchors, exports; protect state | `rotate-root` (host only). New fingerprint to pin; all sessions end; history stays verifiable through signed successions |
+| Epoch record key pair | Encrypt messages | `rotate-keys` |
+| Epoch signing key | Sign messages | `rotate-keys`; the retired seed is removed from state |
+| Epoch audit key pair | Encrypt ledger and index | `rotate-keys`; retained for history |
+
+Epoch states: **active** (one), **retired** (readable), **revoked** (hidden from people), **destroyed** (record key erased).
+
+```text
+python -m src.communication --service-dir D rotate-keys
+python -m src.communication --service-dir D revoke-epoch  --epoch ID    # suspected compromise: quarantine
+python -m src.communication --service-dir D rewrap-epoch  --epoch ID    # move verified records to the current keys
+python -m src.communication --service-dir D destroy-epoch --epoch ID    # only once no record depends on it
+python -m src.communication --service-dir D rotate-root
+```
+
+`rewrap-epoch` accepts only bytes whose digest the ledger committed when they were written, so material forged later with a
+stolen epoch key is refused. Writers and readers reload state under the lock, so a running process never writes with an old key.
+
+**Suspected compromise.** Account: `revoke-user` or `rotate-password`. Epoch key: `revoke-epoch`, then `verify`, then decide per
+record whether to `rewrap-epoch`. Service credentials: stop everything, preserve the directory, verify against an anchor made
+before the suspected time, `rotate-root` and `rotate-keys`. An attacker who held the root key could have rewritten any history
+that no independent anchor covers.
+
+## Audit and integrity
+
+Every service event is one ledger entry: authentication, decisions, disclosures (with the exact record IDs), delivery outcomes,
+account, key, retention and verification actions. An entry contains the SHA-256 of its predecessor. Passphrases, tokens, keys,
+payloads and search terms are not written. **A disclosure is committed to the ledger before data is returned**; if that fails,
+nothing is returned.
+
+A chain detects change, gaps and reordering inside the history it holds. Only an **anchor** kept elsewhere detects that the newest
+part was removed or that the whole directory was put back to an earlier state. With `--anchor-dir` the service writes an anchor at
+least every 100 entries and after administrative changes. A folder on another disk protects against loss or replacement of the
+service directory. Because the service writes it, protection against the service identity itself needs a copy that identity
+cannot change: copy anchors there regularly, or run `anchor`, store the printed checkpoint independently and check later with
+`verify --anchor-file`. Entries newer than the last independent anchor are not protected against removal.
+
+```text
+python -m src.communication --service-dir D verify          # full check; exit code 2 on any problem
+python -m src.communication --service-dir D audit --limit 100
+```
+
+Normal operation checks new ledger entries and every record it returns. Older entries covered by an index snapshot are
+re-verified only by `verify`; schedule it. On an integrity failure the service refuses further work: preserve the directory,
+do not edit files, run `verify`.
+
+The design is a linear hash chain, as in classic secure audit logs: simple, and verification costs time proportional to history.
+A Merkle history tree ([Crosby and Wallach, 2009](https://www.usenix.org/conference/usenixsecurity09/technical-sessions/presentation/efficient-data-structures-tamper-evident))
+would give short proofs to third-party auditors, which SLAI does not currently have.
+
+## Retention, deletion and data subjects
+
+```text
+python -m src.communication --service-dir D retention --rule internal:diagnostic:30 --rule *:*:365
+python -m src.communication --service-dir D hold --type session --value s1 --reason CASE-12
+python -m src.communication --service-dir D purge              # preview
+python -m src.communication --service-dir D purge --apply
+python -m src.communication --service-dir D find-subject       # term typed at a hidden prompt, not logged
+python -m src.communication --service-dir D erase --record-id ID --reason REQUEST-7 --apply
+```
+
+* No rules means nothing is deleted. The most specific matching rule applies, the shortest among equals. Purge is never automatic:
+  schedule it.
+* Legal holds (agent, session, task, record, all) block purge, erasure and migration rollback.
+* Deletion is entered in the ledger first (the record disappears from queries), then the file is removed; `recover` finishes an
+  interrupted deletion. Index snapshots are rebuilt.
+* **What remains:** the ledger keeps IDs, participants, session, task, type, classification, time and digests of deleted records;
+  existing backups and exports are not changed. Run `export-tombstones` after deletions, keep it apart from backups, and after any
+  restore run `reconcile-tombstones --apply`. `destroy-epoch` erases a record key from current state, not from older copies.
+* If the system is high-risk under the EU AI Act, logs must in general be kept at least six months; check rules against that and
+  against data-protection limits before applying them. See the assessment.
+* Right of access: find the records, then export them with an account whose scope covers them. Rectification is not supported:
+  records are immutable; add a correcting record or erase.
+
+## Backup, restore and recovery
+
+```text
+python -m src.communication --service-dir D backup --destination NEW_FOLDER   # prints a checkpoint; excludes service.env
+```
+
+Back up `service.env` separately and keep the checkpoint apart from both. To restore: copy the backup to an isolated folder,
+supply the credential file, then `verify`, `verify-backup --expected CHECKPOINT` and `reconcile-tombstones`. **A restored old
+backup revives accounts, passphrases and keys that were revoked later**: compare with a recent anchor and repeat revocations before
+serving. Restoring is a rollback, and a newer anchor will correctly report it.
+
+| Interruption | What is left | Action |
+|---|---|---|
+| While appending a message | A record file without ledger entry | Repeating the send with the same `idempotency_key` adopts it; otherwise `recover` reports it and with `--apply` adopts or discards |
+| While delivering | A recorded message with no completed outcome | `runtime.recover()` |
+| While deleting | A ledger intent, files partly present | `recover --apply` |
+| During `rotate-root` | Staged `service.env.next` | Completed or discarded automatically on the next start; pin the new root if it completed |
+| During `upgrade` | Still the old format | Run the upgrade again |
+| Administrative change | Intent without result in the audit | Check `status` before repeating |
+
+Writes are flushed and atomically replaced, and POSIX directories are synchronized. Power loss on real hardware and NTFS
+durability are untested.
+
+## Upgrade and migration
+
+**Service format.** Services created before this version use state v2 and are refused until upgraded. Stop all writers, then:
+
+```text
+python -m src.communication --service-dir D upgrade                                  # preview
+python -m src.communication --service-dir D upgrade --apply --backup-to NEW_FOLDER
+```
+
+Record files are not rewritten. Existing accounts keep their scope and get the `read` permission only. Roll back by restoring the
+backup with the unchanged credential file; messages written after the upgrade are then lost.
+
+**Older records** (`migrate --kind ...`): `project-coordination` (SQLite), `quality-journal` and `safety-audit` (JSON lines),
+`dialogue-context` (JSON).
+
+```text
+python -m src.communication --service-dir D migrate --kind dialogue-context --source FILE                 # dry run
+python -m src.communication --service-dir D migrate --kind dialogue-context --source FILE --apply --backup-dir NEW
+python -m src.communication --service-dir D migrate-verify   --manifest NEW\BATCH.manifest.json
+python -m src.communication --service-dir D migrate-rollback --manifest NEW\BATCH.manifest.json --apply
+python -m src.communication --service-dir D migrate-restore  --manifest NEW\BATCH.manifest.json --destination COPY
+```
+
+Sources are only read. Applying first writes an encrypted, signed copy of the source and proves it restores. IDs, timestamps
+(with how they were obtained), relationships and a digest of each original are preserved; secret-named fields are withheld;
+items too large for a message stay in the backup only. Repeating a migration imports nothing twice and does not bring back
+deleted records. Records are labelled `confidential`. **The originals stay in place**: removing them, and pointing the code that
+writes them at Communication, is a separate decision. `import-record` imports one approved record from an older native service.
+
+Not covered: Provenance, Governance and other domain databases (they remain authoritative), training data, collaboration
+snapshots and reader memory files.
+
+## Communication Center
+
+`applications/communication_center/` is a loopback web interface to the journal: sign-in, timeline, agent graph, sessions, search,
+message detail with integrity status, export, audit and administration. See its README. The command-line launch does not wire
+`authorize_read` or Governance hooks; a host that needs them constructs `CommunicationCenter(journal, authorize_read=..., governance=...)`.
+
+For Linux hosts, `CommunicationReaderService` and `CommunicationSenderService` serve one request per connected Unix socket,
+identifying the peer by kernel credentials. The host owns the socket, its permissions and admission.
+
+## Performance
+
+Measured on one 2-CPU Linux machine, Python 3.13, real `fsync` (median of three runs; the previous version in brackets).
+Method and raw results: [`benchmarks/communication/`](../../benchmarks/communication/) and the readiness assessment.
+
+| Operation | Time |
+| --- | --- |
+| Send with delivery | 8 ms (11 ms) |
+| Append, one warm writer | 5.4 ms (4.0 ms), about 180 per second (240) |
+| Append, four processes writing at once | 43 ms (21 ms), about 90 per second (190) |
+| Append while someone signs in and reads | 6 ms (498 ms) |
+| Search page of 25, signed in | 32 ms (not available) |
+| Sign-in or password-authenticated view | about 0.4 s (same) |
+| Full verification of 2,400 records | 6 s (not available) |
+| Disk, 2,000 records | 10.6 MB (5.3 MB) |
+
+**The channel suits coordination and audit traffic, not high-frequency telemetry.** All writers share one lock, and each process
+verifies the entries other processes wrote, so aggregate throughput falls as writer processes are added. Prefer one writing
+process; send large content as references.
+
+## Testing
 
 ```powershell
-python -m unittest discover -s tests -p test_communication_unit.py -v
-python -m unittest discover -s tests -p test_communication_native.py -v
-```
-
-Isolated tests exercise sender binding, policy denial, sanitization and storage/delivery errors. Native tests exercise scoped reads, password-protected accounts, no archive key in vault, rotation, stale instance behavior, revocation, restart, duplicate IDs, audit content and failure-before-disclosure, tamper rejection, independent audit encryption, named operator attribution, cooperating-thread rotation and pagination. The packaging environment could read the repository via GitHub but could not download native SLDC into its runtime; native crypto tests remain unexecuted against that code. See package README for actual verification results.
-
-Remaining gates: native SLDC and Windows lock/ACL verification, actual Governance and identity integration, all-agent/application coverage, service deployment and rate limiting, rollback/deletion detection and external trust anchors, named admin audit, retention and deletion workflows, migration, crash/power-loss and concurrent stress tests, performance benchmarks (the lock serializes reads and writes; state is reloaded and signed SLDC files are individually written), and end-to-end compliance assessment. The small concurrent-thread test does not replace multi-process or Windows stress verification. No claim of production readiness or regulatory certification is made.
-
-## Incremental filesystem hardening and verification
-
-The service now checks ownership, owner-only permissions, regular-file type and single-link status on opened POSIX service files, including the lock, account vaults, state and journals. Final-component symlinks are rejected at open and FIFOs do not block the reader. Reads are bounded by the opened file size and reject a size change. On Windows, final-component reparse checks are best effort and do not verify NTFS ACLs or prevent all path races. Parent-directory path traversal, trusted service deployment, credential storage, independent anchors and full OS-identity tests remain release blockers. Authentication errors suppress the underlying exception chain; cross-host throttling and timing protection remain pending.
-
-The repository now includes isolated facade regressions and native SLDC tests at the two documented test paths. Native execution and full repository regression verification remain mandatory; adding tests is not evidence that they passed. No production data or keys were migrated or rotated by this change.
-
-
-## Managed directory hardening and process-level regression
-
-The service rejects a symlink/reparse point at the service root or any managed accounts, journal, audit or epoch directory. On POSIX these directories must also be owned by the effective service user and have no group/other permissions. Managed root and area checks run before and after acquiring the service lock; epoch checks run before journal/audit traversal and writes. These checks do not defend against an attacker able to replace ancestor directories or race the trusted service identity; deploy with a protected parent and an isolated service user. Missing lazy epoch directories still cannot be distinguished from deletion without an independent anchor. Windows reparse checks are not NTFS ACL verification.
-
-The native suite additionally covers directory substitution and a spawn-based two-process duplicate-message race against the actual SLDC engine. These tests are release evidence only once executed successfully. Full native, multi-process stress, Windows ACL, external anchor, governance, service and other architectural gates remain open.
-
-
-## Release evidence for the update based on 4a3cd33
-
-| Requirement | Evidence and remaining gate |
-| --- | --- |
-| P0.1 native reliability | Native archive rotation, revocation, duplicate-process race, failed audit and POSIX directory-sync tests. Physical power-cut recovery and Windows results outstanding. |
-| P0.2 runtime policy | Exact record checked before append and immediately before dispatch. Host identity, trusted classification, Privacy and effects integration across runtime paths outstanding. |
-| P0.3 human access | Linux socket-pair integration covers successful read, peer mapping, policy denial, malformed operation, backoff and revocation. Host deployment, export and Windows broker outstanding. |
-| P0.4 OS isolation | Private POSIX inode and directory tests pass. Separate-user deployment, NTFS DACL verification, backup and secret-store provisioning outstanding. |
-| P0.5 migration | Current ProvenanceStore uses its JSON adapter. No approved legacy cutover, signed migration manifest or rollback round trip. |
-| P1.1 root/state keys | Operational epochs tested. Independent root succession and recoverable state-key migration outstanding. |
-| P1.2 audit continuity | Signed events and durable append tested. No independent witness for deletion, truncation or state rollback. |
-| P1.3 administrators | Local audit binds to the effective OS principal. Named human delegation behind shared service accounts, step-up and dual control outstanding. |
-| P1.4 authentication | Durable bounded backoff per kernel-bound local reader. Cross-host protection, audit growth under abuse and operational recovery outstanding. |
-| P1.5 retention | Deployment policy, holds, erasure across backups and restore reconciliation outstanding. |
-| P1.6 agents and apps | BaseAgent.broadcast writes directly to Shared Memory. AgentFactory, Orchestrator, dynamic subagents and CADCon lack verified end-to-end Communication integration. |
-| P2.1 search | Exact filters and four-dimensional scope tested. Chronological snapshot pagination, date ranges and rebuildable protected index outstanding. |
-| P2.2 performance | See benchmarks/communication for both raw samples and reproduction script. Single Linux worker, 25 records, 25 reads of 10. Median append 2.38 to 2.24 ms and read 332.94 to 330.23 ms. No performance conclusion from one paired run. Sustained concurrency and resource profiling outstanding. |
-| P2.3 graphical inspection | No integrated graphical application verified. |
-
-Local verification used Python 3.12.14 and cryptography 50.0.0. All 17 Communication and 148 SLDC engine tests passed. No runtime dependency was added. To repeat the measurement from the repository root, set PYTHONPATH to the checkout under test and execute `python benchmarks/communication/bench_journal.py --records 25`. Baseline branch discovery found 18 heads and no advertised tags. This update targets the explicitly requested branch.
-
-### P0 follow-up to the Windows state replacement failure
-
-The supplied Windows run passed six sender tests and all 148 original SLDC tests. Six native Communication tests passed, four platform-specific tests skipped, and account creation in the administrator test failed while replacing state.sldc. The traceback identifies WinError 5 at atomic replacement. It does not identify the process or permission responsible.
-
-The writer now retries Windows errors 5, 32 and 33 at publication, reusing the flushed temporary file. There are at most six attempts and 465 ms of requested backoff. Persistent denial propagates to the caller. The state transaction records uncertainty where the audit is writable. Inspect status and matching audit operation IDs before retrying an administrative operation.
-
-| Gate | Additional coverage | Outstanding evidence |
-| --- | --- | --- |
-| P0.1 native reliability | Deterministic transient and persistent publication failures, original-file preservation, Windows-only real open-handle regression, and abrupt child-process exit on both sides of state replacement during revocation. Restart checks the signed account state and incomplete audit intent. | Real Windows rerun of the updated suites, physical power-cut tests on target storage, and operational reconciliation of interrupted transactions. An exit before replacement can leave an encrypted staging file. |
-| P0.4 OS isolation | The Linux CI job uses a separate unprivileged OS identity and a readable positive control. It checks that the second identity cannot open service keys, state, locks, accounts, audit or journal files for reading or writing, or create a file in the service root. | Successful execution on a host with a provisioned second identity, Windows NTFS permissions, secret-provider provisioning and backup isolation. |
-
-On Windows, run the PowerShell unittest commands in the installation section. On a Linux test host with passwordless sudo access to nobody, set SLAI_TEST_SECOND_UID=1 to enable the second-identity test. Only its disposable fixture parent is made traversable. CI includes Python 3.13 alongside 3.10 and 3.12.
-
-## Operating the changes based on 35b6459
-
-**Release status on 29 November 2026: blocked.** The maintained branch is `SLAI-v.2.5`. The following procedures apply to this patch. Earlier evidence sections describe earlier revisions.
-
-### Storage, delivery and access
-
-The service publishes a flushed native SLDC file by same-directory atomic replacement under its exclusive writer lock. For new records the service first rejects an existing destination. All writers must cooperate with that lock or use the service. A crash can leave an encrypted staging file. Preserve it during investigation. The POSIX service propagates directory synchronization errors. A reported publication failure can still require reconciliation by ID.
-
-The sender facade checks the host policy on the sanitized envelope at both storage and dispatch. When the process has installed the Governance effect boundary, both operations require enforce mode, a current lease, and a sender and recipient matching the tracked context. Replacing the authority invalidates an already-bound sender. Deployments using only the older policy callback must establish equivalent identity, classification, purpose and revocation controls themselves. Dispatch writes encrypted audit events under the message ID. A returned callback establishes local handler completion. End-recipient acknowledgment requires evidence from the recipient. An intent without a terminal result, or an uncertain result, requires investigation before replay.
-
-Linux hosts can expose a dedicated agent socket through `CommunicationSenderService({uid: facade})`. Pass each connected Unix stream to `serve_connection` with the host's authorized execution context. Assign one isolated OS principal per agent identity. The client sends one UTF-8 JSON object followed by a newline containing recipient, kind, payload and session_id, plus optional task_id and correlation_id. Only the host sets the sender, sanitizer, classification policy and delivery callback. Never hand an agent the journal object. The existing reader socket remains password protected and read-only. Socket admission, queue bounds and worker deployment are host responsibilities. For both protocols a disconnect after submission can leave the outcome unknown.
-
-Exact message-ID queries authenticate, check every applicable scope and read the candidate path per non-revoked epoch. Other queries retain the existing traversal. Callers must account for UUID-order pagination during concurrent appends.
-
-### Backup, recovery and migration
-
-1. Stop intake, drain writers and keep the service quiescent. Under the service account, run `python -m src.communication --service-dir PATH backup-checkpoint` with the independently verified root fingerprint set in `SLAI_COMM_TRUSTED_ROOT`. Keep the reported digest and backup time in separately controlled storage. Even a normal audited read changes the digest.
-2. Copy the complete service directory, preserving access controls, to a protected backup. Restore into an isolated directory. Before serving requests, run `python -m src.communication --service-dir RESTORED_PATH verify-backup --expected DIGEST`. A mismatch requires investigation. The checkpoint covers committed credential, state, account, audit and journal file names and bytes. Lock files, temporary files, ACLs and external secrets require separate handling. Independently check archive freshness and all revocations since the checkpoint before cutover.
-3. For a reviewed legacy **encrypted native Communication v1 record**, stage an owner-private source copy and obtain its independently trusted signer fingerprint, X25519 private key and an approved source SHA-256 inventory entry. Review classification, recipients and destination scopes before approving that entry. The command prompts for the source key using a hidden terminal input.
-4. Run `python -m src.communication --service-dir PATH import-record --source SOURCE --source-signer FINGERPRINT --approved-sha256 DIGEST`. The default dry run returns the message ID and pending or already-present status. Repeat with `--apply` for an approved record. Reconcile every approved source ID and digest to an imported or identical existing record, then verify scoped access. Conflicts, revoked destination history, verification failures and unsupported document content require investigation. Preserve the source. Generic JSON and Provenance domain stores require their own source adapters.
-5. For code rollback, stop intake and reverse the source patch after checking for later edits. Native state and message schemas remain readable by the baseline. Reverting removes the new enforcement, IPC, audit and verification paths. Keep the service offline until the previous deployment controls are revalidated. Rolling back code does not roll back imported records. Restoring an older state can revive revoked access.
-
-### Reproduce the release evidence
-
-From the repository root with the project dependencies installed, use the same commands in PowerShell or Bash.
-
-```
 python -m unittest discover -s tests -p "test_communication*.py" -v
-python -m unittest discover -s tests -p "test_sldc.py" -v
-python -m unittest discover -s tests/compliance -t . -v
-python -m pytest -q
+python -m unittest discover -s applications/communication_center/tests -t . -v      # UI tests need Playwright and a built client
+python -m unittest discover -s tests -p test_sldc.py -v
 ```
 
-For the benchmark, run `python -m benchmarks.communication.bench_journal --records 25` from the root. For separate-user Linux CI, use the existing workflow's explicit second-UID step. On a disposable elevated Windows CI runner, run `./tests/verify_communication_ntfs.ps1`. The script creates a temporary account and archive, exercises an authorized read, and probes direct reads, writes and file creation from the second account. Production directories and accounts are outside this test.
+Tests use real SLDC cryptography. Governance, Privacy and agent tests skip when their dependencies are missing; a skip is not a pass.
+Two tests need extra setup: `SLAI_TEST_SECOND_UID=1` (Linux with passwordless `sudo` to `nobody`) and `SLAI_COMM_BASELINE`
+(a checkout of `dd75cfc3` for the upgrade test). `tests/verify_communication_ntfs.ps1` is for a disposable elevated Windows runner.
+CI: `.github/workflows/communication-native.yml`.
+
+## Limits
+
+* Windows: not executed during this work. NTFS isolation, file replacement while handles are open, and the polling lock (several
+  writer processes may starve one another) need testing.
+* One host. No replication, failover or cross-host throttling; the lock file must not be on a network share.
+* The service identity and in-process code are fully trusted. Machine keys are protected by file permissions only.
+* Without an external anchor, removal of the newest history is undetectable.
+* Privacy detection is heuristic and does not find every personal datum in free text; declare sensitive content `restricted`.
+* Execution records carry metadata, not content. Agent identities are class names. `SharedMemory.publish` and `broadcast`,
+  direct `perform_task` calls and applications with their own call paths are not recorded.
+* Disclosed data cannot be recalled; deletion does not reach copies outside the service.
