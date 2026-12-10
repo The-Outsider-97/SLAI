@@ -29,6 +29,15 @@ class CommunicationIntegrityError(ValueError):
     """Protected records, audit history or state no longer match what the service committed."""
 
 
+class DeliveryConflict(PermissionError):
+    """A delivery claim was refused. ``reason``: held (in flight elsewhere), uncertain (an earlier
+    attempt may have had its effect), final (already complete) or exhausted (attempt limit reached)."""
+
+    def __init__(self, reason: str):
+        super().__init__(f'Delivery claim refused: {reason}')
+        self.reason = reason
+
+
 class UpgradeRequired(ValueError):
     """The service directory uses an older state version; run the explicit upgrade."""
 

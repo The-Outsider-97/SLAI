@@ -27,7 +27,7 @@ from .communication_security import (AuthenticationThrottled, KeyStore, _private
                                      sync_directory, username, utc, validate_permissions, validate_scope,
                                      write_signed)
 from .communication_types import (CLASSIFICATIONS, EXTENSION, INDEX_FIELDS, KINDS, CommunicationIntegrityError,
-                                  identifier, message_id, timestamp_us, validate_message)
+                                  DeliveryConflict, identifier, message_id, timestamp_us, validate_message)
 
 logger = get_logger('SLAI Communication Journal')
 
@@ -36,9 +36,26 @@ EPOCH_EXTENSION = 'slai.communication-epoch'
 EXPORT_EXTENSION = 'slai.communication-export'
 EXPORT_SCHEMA = 'slai.communication-export.v1'
 MAX_RESULTS = 1000
-DELIVERY_STATUSES = ('intent', 'queued', 'returned', 'not_dispatched', 'uncertain', 'acknowledged')
+DELIVERY_STATUSES = ('intent', 'queued', 'returned', 'not_dispatched', 'uncertain', 'acknowledged',
+                     'failed', 'quarantined')
 # 'queued' counts: an in-memory inbox is lost on restart, so the message is not yet processed.
 UNDELIVERED = ('intent', 'queued', 'not_dispatched', 'uncertain')
+# One durable state machine. None is committed and never dispatched. 'intent' is an open claim (a lease);
+# the others are what the claim's holder recorded. 'failed' (attempts exhausted) and 'acknowledged' are final;
+# 'quarantined' leaves only by an operator's reconcile().
+DELIVERY_TRANSITIONS = {
+    None: frozenset({'intent', 'quarantined'}),
+    'intent': frozenset({'queued', 'returned', 'acknowledged', 'not_dispatched', 'uncertain', 'quarantined'}),
+    'not_dispatched': frozenset({'intent', 'failed', 'quarantined'}),
+    'uncertain': frozenset({'intent', 'acknowledged', 'not_dispatched', 'failed', 'quarantined'}),
+    'queued': frozenset({'intent', 'acknowledged', 'failed', 'quarantined'}),
+    'returned': frozenset({'acknowledged', 'quarantined'}),
+    'acknowledged': frozenset(),
+    'failed': frozenset(),
+    'quarantined': frozenset({'not_dispatched', 'acknowledged', 'failed'}),
+}
+RESOLUTIONS = ('acknowledged', 'not_dispatched', 'failed', 'quarantined')
+MAX_LEASE_SECONDS = 3600
 _CURSOR = re.compile(r'c1\.(\d{1,15})\.(-?\d{1,19})\.([0-9a-f]{32})\Z')
 
 
@@ -308,14 +325,27 @@ class CommunicationJournal(LifecycleOperations):
         path = self._append_locked(record, epoch, state['epochs'][epoch])
         return path, self._index_entry(record, epoch, path)
 
-    def append(self, record: dict[str, Any], *, dispatch: bool = False) -> Path:
-        """Durably commit one record. ``dispatch=True`` also records the delivery intent."""
+    @staticmethod
+    def _lease(spec: dict | None) -> dict | None:
+        """The lease a claim carries: an ID the holder must present, who holds it, and when it lapses."""
+        if spec is None:
+            return None
+        seconds = spec.get('seconds', 60)
+        if (set(spec) - {'id', 'holder', 'seconds'} or type(seconds) is not int or not 1 <= seconds <= MAX_LEASE_SECONDS):
+            raise ValueError('Invalid delivery lease')
+        return {'id': message_id(spec['id']), 'holder': identifier(spec['holder']),
+                'expires': round(time.time() + seconds, 3)}
+
+    def append(self, record: dict[str, Any], *, dispatch: bool = False, lease: dict | None = None) -> Path:
+        """Durably commit one record. ``dispatch=True`` also records the delivery intent (the first claim)."""
         record = validate_message(record)
         with self.store.locked():
             state = self._state()
             path, indexed = self._publish_record(state, record)
             details = {'record_id': record['id'], 'correlation_id': record['correlation_id'], 'index': indexed}
             if dispatch:
+                if lease is not None:
+                    details['lease'] = self._lease(lease)
                 self._audit(state, record['sender'], 'dispatch', 'intent', operation_id=record['id'], details=details)
             else:
                 self._audit(state, record['sender'], 'record', 'committed', details=details)
@@ -419,14 +449,91 @@ class CommunicationJournal(LifecycleOperations):
         return self._decode_record(data, indexed['id'], indexed['epoch'], state['epochs'][indexed['epoch']])
 
     # -- delivery bookkeeping -----------------------------------------------------------------------
-    def audit_delivery(self, record: dict, status: str) -> None:
-        """Record the service's dispatch outcome without storing message bodies in audit."""
+    def _delivery_entry(self, record_id: str) -> dict:
+        entry = self.index.entries.get(record_id)
+        if entry is None:
+            raise KeyError('Communication record is not committed')
+        return entry
+
+    @staticmethod
+    def _lease_expired(entry: dict) -> bool:
+        lease = entry.get('lease')
+        return lease is None or lease['expires'] <= time.time()
+
+    def _delivery_event(self, state: dict, record: dict, status: str, **details: Any) -> None:
+        self._audit(state, record['sender'], 'dispatch', status, operation_id=record['id'],
+                    details={'record_id': record['id'], 'correlation_id': record['correlation_id'], **details})
+
+    def audit_delivery(self, record: dict, status: str, *, lease_id: str | None = None,
+                       lease: dict | None = None) -> None:
+        """Record one delivery transition (never message bodies).
+
+        A claim ('intent') may carry a new lease. An outcome of a claim must present that claim's lease
+        ID: once another worker has claimed the message, the earlier holder is fenced and refused.
+        """
         if status not in DELIVERY_STATUSES:
             raise ValueError('Invalid dispatch status')
         with self.store.locked():
             state = self._state()
-            self._audit(state, record['sender'], 'dispatch', status, operation_id=record['id'],
-                        details={'record_id': record['id'], 'correlation_id': record['correlation_id']})
+            entry = self.index.entries.get(record['id'])
+            current = entry['delivery'] if entry else None
+            if entry is not None and status not in DELIVERY_TRANSITIONS.get(current, frozenset()):
+                self._audit(state, record['sender'], 'dispatch_refused', 'denied', operation_id=record['id'],
+                            reason='transition', details={'record_id': record['id'], 'from': current, 'to': status})
+                raise DeliveryConflict('final' if not DELIVERY_TRANSITIONS.get(current) else 'transition')
+            held = entry.get('lease') if entry else None
+            if (status != 'intent' and current == 'intent' and held is not None and lease_id != held['id']):
+                self._audit(state, record['sender'], 'dispatch_refused', 'denied', operation_id=record['id'],
+                            reason='fenced', details={'record_id': record['id'], 'to': status})
+                raise DeliveryConflict('held')
+            extra = {'lease': self._lease(lease)} if status == 'intent' and lease is not None else {}
+            self._delivery_event(state, record, status, **extra)
+
+    def claim_delivery(self, record_id: str, lease: dict, *, idempotent: bool, max_attempts: int = 5) -> str:
+        """Atomically claim a recorded message for one (further) dispatch attempt; returns the lease ID.
+
+        Refused (DeliveryConflict) while another claim is live ('held'), after completion ('final'), when
+        attempts are exhausted (recorded as 'failed') and, unless the recipient is idempotent, when an earlier
+        attempt may already have had its effect ('uncertain': a claim that lapsed or an outcome never recorded).
+        """
+        message_id(record_id)
+        with self.store.locked():
+            state = self._state()
+            entry = self._delivery_entry(record_id)
+            record = {'id': record_id, 'sender': entry['sender'], 'correlation_id': entry.get('correlation_id')}
+            current = entry['delivery']
+            if current == 'intent':
+                if not self._lease_expired(entry) and entry.get('lease') is not None:
+                    raise DeliveryConflict('held')
+                self._delivery_event(state, record, 'uncertain', reason='lease_lapsed')   # the holder may have acted
+                current = 'uncertain'
+            if current in ('acknowledged', 'returned', 'failed', 'quarantined'):
+                raise DeliveryConflict('final')
+            if entry['attempts'] >= max_attempts:
+                self._delivery_event(state, record, 'failed', reason='attempts_exhausted')
+                raise DeliveryConflict('exhausted')
+            if current == 'uncertain' and not idempotent:
+                raise DeliveryConflict('uncertain')
+            self._delivery_event(state, record, 'intent', lease=self._lease(lease))
+            return lease['id']
+
+    def resolve_delivery(self, record_id: str, resolution: str, *, resolver: str, note: str = '') -> None:
+        """A trusted operator's decision about a delivery nobody can establish automatically; audited."""
+        message_id(record_id); identifier(resolver)
+        if resolution not in RESOLUTIONS or not isinstance(note, str) or len(note) > 500:
+            raise ValueError('Invalid delivery resolution')
+        with self.store.locked():
+            state = self._state()
+            entry = self._delivery_entry(record_id)
+            current = entry['delivery']
+            if current == 'intent' and not self._lease_expired(entry):
+                raise DeliveryConflict('held')
+            if current not in ('intent', 'uncertain', 'quarantined', 'queued', 'not_dispatched'):
+                raise DeliveryConflict('final')
+            record = {'id': record_id, 'sender': entry['sender'], 'correlation_id': entry.get('correlation_id')}
+            self._audit(state, resolver, 'dispatch_resolved', 'committed', operation_id=record_id,
+                        details={'record_id': record_id, 'from': current, 'to': resolution, 'note': note})
+            self._delivery_event(state, record, resolution, reason='resolved')
 
     def record_presence(self, record_id: str) -> str:
         """'present', 'removed' (deliberately deleted) or 'absent'. Metadata for trusted hosts."""
@@ -445,7 +552,8 @@ class CommunicationJournal(LifecycleOperations):
             entry = self.index.entries.get(record_id)
             if entry is None:
                 return None
-            return {'delivery': entry['delivery'], 'attempts': entry['attempts']}
+            return {'delivery': entry['delivery'], 'attempts': entry['attempts'],
+                    'lease_live': entry['delivery'] == 'intent' and not self._lease_expired(entry)}
 
     def read_committed(self, record_id: str, *, purpose: str) -> dict | None:
         """Trusted-runtime read of one committed record (idempotency and redelivery); audited."""

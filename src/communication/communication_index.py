@@ -24,6 +24,8 @@ logger = get_logger('SLAI Communication Index')
 INDEX_EXTENSION = 'slai.communication-index'
 INDEX_SCHEMA = 'slai.communication-index.v1'
 CHUNK_ENTRIES = 5000
+DELIVERY_STATES = frozenset({'intent', 'queued', 'returned', 'not_dispatched', 'uncertain', 'acknowledged',
+                             'failed', 'quarantined'})
 SNAPSHOT_MINIMUM_INTERVAL = 500
 _CHUNK = re.compile(r'(\d{12})-(\d{4})\.sldc\Z')
 
@@ -60,14 +62,18 @@ class CommunicationIndex:
             entry = dict(indexed, ts=timestamp_us(indexed['timestamp']),
                          seq=previous['seq'] if previous else event['seq'],
                          delivery=previous['delivery'] if previous else None,
-                         attempts=previous['attempts'] if previous else 0)
+                         attempts=previous['attempts'] if previous else 0,
+                         lease=previous.get('lease') if previous else None)
             self._insert(entry)
         if action == 'dispatch':
             entry = self.entries.get(event['operation_id'])
-            if entry is not None:
+            if entry is not None and status in DELIVERY_STATES:
                 entry['delivery'] = status
                 if status == 'intent':
                     entry['attempts'] += 1
+                    entry['lease'] = details.get('lease')
+                else:
+                    entry['lease'] = None
         elif action in ('purge', 'erase'):
             for record_id in details.get('record_ids', ()):
                 if status == 'intent':
