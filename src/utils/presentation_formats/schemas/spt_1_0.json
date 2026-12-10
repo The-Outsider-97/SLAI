@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://slai.local/schemas/spt_1_0.json",
+  "title": "SLAI Presentation 1.0",
+  "type": "object",
+  "required": ["format_id", "version", "profile", "document_id", "revision", "title", "locale", "canvas", "theme", "masters", "layouts", "sections", "slide_order", "slides", "elements", "assets", "playback", "metadata", "extensions"],
+  "properties": {
+    "format_id": {"const": "slai.spt"},
+    "version": {"const": "1.0.0"},
+    "profile": {"const": "slai.spt/1.0"},
+    "document_id": {"type": "string", "format": "uuid"},
+    "revision": {"type": "integer", "minimum": 1},
+    "title": {"type": "string", "maxLength": 512},
+    "locale": {"type": "string", "maxLength": 64},
+    "canvas": {"type": "object"},
+    "theme": {"type": "object"},
+    "masters": {"type": "array", "minItems": 1},
+    "layouts": {"type": "array", "minItems": 1},
+    "sections": {"type": "array"},
+    "slide_order": {"type": "array", "items": {"type": "string", "format": "uuid"}, "uniqueItems": true},
+    "slides": {"type": "array", "minItems": 1},
+    "elements": {"type": "object"},
+    "assets": {"type": "object"},
+    "playback": {"type": "object"},
+    "metadata": {"type": "object"},
+    "extensions": {"type": "object"}
+  },
+  "additionalProperties": false
+}

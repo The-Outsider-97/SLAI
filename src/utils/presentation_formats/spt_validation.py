@@ -1,0 +1,97 @@
+"""Structural and semantic validation for complete SPT documents."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from .spt_elements import validate_element
+from .spt_slides import validate_slide
+from .spt_styles import validate_theme
+from .spt_timeline import validate_timeline
+from .spt_transitions import validate_transition
+from .spt_types import DEFAULT_LIMITS, Issue, ValidationReport
+from .utils.spt_errors import SchemaError, SPTError, ValidationError
+from .utils.spt_helpers import require_id
+
+
+def validate_document(document, *, mode="strict", limits=DEFAULT_LIMITS, max_issues=200):
+    issues = []; checks = []
+    def run(name, fn, path):
+        checks.append(name)
+        try: fn()
+        except SPTError as exc:
+            issues.append(Issue("error", exc.code, str(exc), exc.path or path, exc.context))
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            issues.append(Issue("error", ValidationError.code, str(exc), path, {}))
+    required = {"format_id", "version", "profile", "document_id", "revision", "title", "locale",
+                "canvas", "theme", "masters", "layouts", "sections", "slide_order", "slides", "elements",
+                "assets", "playback", "metadata", "extensions"}
+    run("root", lambda: (_ for _ in ()).throw(ValidationError("invalid presentation fields"))
+        if not isinstance(document, dict) or set(document) != required else None, "/")
+    if issues: return ValidationReport(None, None, mode, tuple(issues), tuple(checks))
+    run("identity", lambda: require_id(document["document_id"], "document id"), "/document_id")
+    run("format", lambda: (_ for _ in ()).throw(ValidationError("unsupported SPT identity/version"))
+        if document["format_id"] != "slai.spt" or document["version"] != "1.0.0" or document["profile"] != "slai.spt/1.0" else None, "/version")
+    if type(document["revision"]) is not int or document["revision"] < 1:
+        issues.append(Issue("error", ValidationError.code, "revision must be a positive integer", "/revision"))
+    run("theme", lambda: validate_theme(document["theme"]), "/theme")
+    masters = {m.get("id"): m for m in document["masters"] if isinstance(m, dict)}
+    layouts = {l.get("id"): l for l in document["layouts"] if isinstance(l, dict)}
+    slide_map = {s.get("id"): s for s in document["slides"] if isinstance(s, dict)}
+    if len(masters) != len(document["masters"]) or len(layouts) != len(document["layouts"]) or len(slide_map) != len(document["slides"]):
+        issues.append(Issue("error", ValidationError.code, "duplicate or invalid master/layout/slide id", "/"))
+    for m in document["masters"]:
+        run("master", lambda m=m: require_id(m["id"]), "/masters")
+    for layout in document["layouts"]:
+        run("layout", lambda l=layout: require_id(l["id"]) if l.get("master_id") in masters else (_ for _ in ()).throw(ValidationError("layout master is missing")), "/layouts")
+    if document["slide_order"] != [s.get("id") for s in document["slides"]] or len(set(document["slide_order"])) != len(document["slide_order"]):
+        issues.append(Issue("error", ValidationError.code, "slide order must exactly match stored slides", "/slide_order"))
+    section_slides = set(); section_ids = set()
+    for section in document["sections"]:
+        if (not isinstance(section, dict) or set(section) != {"id", "name", "slide_ids"}
+                or any(i not in slide_map for i in section.get("slide_ids", []))):
+            issues.append(Issue("error", ValidationError.code, "invalid presentation section", "/sections")); continue
+        run("section", lambda s=section: require_id(s["id"], "section id"), "/sections")
+        if section.get("id") in section_ids:
+            issues.append(Issue("error", ValidationError.code, "duplicate section id", "/sections"))
+        section_ids.add(section.get("id"))
+        if section_slides & set(section["slide_ids"]):
+            issues.append(Issue("error", ValidationError.code, "a slide cannot belong to multiple sections", "/sections"))
+        section_slides.update(section["slide_ids"])
+    if len(document["slides"]) > limits.max_slides or len(document["elements"]) > limits.max_objects:
+        issues.append(Issue("error", "spt.resource_limit", "presentation exceeds slide/object budget", "/"))
+    asset_ids = set(document["assets"])
+    for asset_id, record in document["assets"].items():
+        if (not isinstance(record, dict) or record.get("id") != asset_id or record.get("path") != f"assets/{asset_id}"
+                or not isinstance(record.get("sha256"), str) or asset_id != "sha256-" + record.get("sha256", "")
+                or type(record.get("length")) is not int or record["length"] < 0):
+            issues.append(Issue("error", ValidationError.code, "invalid content-addressed asset record", f"/assets/{asset_id}"))
+    for eid, element in document["elements"].items():
+        run("element", lambda e=element, i=eid: validate_element(e, asset_ids=asset_ids) if e.get("id") == i else (_ for _ in ()).throw(ValidationError("element key/id mismatch")), f"/elements/{eid}")
+    all_ids = set(document["elements"])
+    for slide in document["slides"]:
+        run("slide", lambda s=slide: validate_slide(s, layout_ids=set(layouts), element_ids=all_ids), "/slides")
+        run("transition", lambda s=slide: validate_transition(s["transition"]), "/slides/transition")
+        run("timeline", lambda s=slide: validate_timeline(s["timeline"], object_ids=set(s["object_ids"]),
+            max_tracks=limits.max_tracks, max_keyframes=limits.max_keyframes), "/slides/timeline")
+    parents = {eid: e["parent_id"] for eid, e in document["elements"].items() if e["parent_id"] is not None}
+    for eid, parent in parents.items():
+        seen = {eid}; current = parent
+        while current is not None:
+            if current not in document["elements"]: issues.append(Issue("error", "spt.reference", "group parent is missing", f"/elements/{eid}/parent_id")); break
+            if current in seen: issues.append(Issue("error", ValidationError.code, "cyclic element group", f"/elements/{eid}/parent_id")); break
+            seen.add(current); current = parents.get(current)
+    if mode == "strict":
+        checks.append("json-schema-2020-12")
+        try:
+            from jsonschema import Draft202012Validator, FormatChecker
+            schema_path = Path(__file__).with_name("schemas") / "spt_1_0.json"
+            schema = json.loads(schema_path.read_text(encoding="utf-8"))
+            validator = Draft202012Validator(schema, format_checker=FormatChecker())
+            for error in sorted(validator.iter_errors(document), key=lambda e: tuple(str(p) for p in e.path))[:max_issues]:
+                path = "/" + "/".join(str(p) for p in error.path)
+                issues.append(Issue("error", SchemaError.code, error.message, path, {}))
+        except ImportError:
+            issues.append(Issue("error", SchemaError.code, "jsonschema dependency is unavailable", "/", {}))
+    return ValidationReport(document["document_id"], document["revision"], mode,
+                            tuple(issues[:max_issues]), tuple(dict.fromkeys(checks)))

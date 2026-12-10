@@ -1,0 +1,254 @@
+"""SPT document lifecycle, revisions, persistence, history and service boundary."""
+from __future__ import annotations
+
+import threading
+from copy import deepcopy
+from hashlib import sha256
+from pathlib import Path
+
+from src.utils.spatial_formats.common.atomic import file_sha256, write_bytes_atomic
+from src.utils.spatial_formats.common.errors import ConflictError as SpatialConflictError
+
+from .spt_container import dumps_package, loads_package
+from .spt_elements import new_element, text_payload
+from .spt_embeds import asset_record, validate_native_bytes
+from .spt_interchange import slide_to_svg
+from .spt_operations import apply_operations
+from .spt_rendering import compile_slide
+from .spt_slides import new_layout, new_master, new_slide
+from .spt_styles import DEFAULT_THEME
+from .spt_types import ApplyResult, SaveResult
+from .spt_validation import validate_document
+from .utils.spt_errors import ConflictError, ReadOnlyDocumentError, SecurityError, ValidationError
+from .utils.spt_helpers import new_id
+
+
+def _new_data(title, *, locale="en", width=960.0, height=540.0, document_id=None):
+    master = new_master(); layout = new_layout(master["id"]); slide = new_slide(layout["id"], title="Title slide")
+    return {"format_id": "slai.spt", "version": "1.0.0", "profile": "slai.spt/1.0",
+            "document_id": document_id or new_id(), "revision": 1, "title": str(title), "locale": str(locale),
+            "canvas": {"width": float(width), "height": float(height), "unit": "pt", "origin": "top-left"},
+            "theme": deepcopy(DEFAULT_THEME), "masters": [master], "layouts": [layout], "sections": [],
+            "slide_order": [slide["id"]], "slides": [slide], "elements": {}, "assets": {},
+            "playback": {"mode": "manual", "loop": False, "reduced_motion": False},
+            "metadata": {}, "extensions": {}}
+
+
+class SPTDocument:
+    """Editable native presentation. Read-only open is the safe default."""
+    def __init__(self, data, assets=None, *, path=None, source_sha256=None, read_only=False, history_limit=100):
+        self._data = deepcopy(data); self._assets = dict(assets or {}); self._path = Path(path) if path else None
+        self._source_sha256 = source_sha256; self._saved_revision = data["revision"] if source_sha256 else None
+        self._read_only = read_only; self._closed = False; self._lock = threading.RLock()
+        self._undo = []; self._redo = []; self._history_limit = history_limit; self._idempotency = {}
+
+    @classmethod
+    def new(cls, title="Untitled", *, locale="en", width=960.0, height=540.0, document_id=None):
+        data = _new_data(title, locale=locale, width=width, height=height, document_id=document_id)
+        validate_document(data).raise_for_errors(); return cls(data)
+
+    @classmethod
+    def open(cls, path, *, mode="read"):
+        if mode not in {"read", "write"}: raise ValidationError("mode must be read or write")
+        raw = Path(path).read_bytes(); package = loads_package(raw)
+        validate_document(package.document).raise_for_errors()
+        return cls(package.document, package.assets, path=Path(path).absolute(), source_sha256=sha256(raw).hexdigest(),
+                   read_only=(mode == "read"))
+
+    @classmethod
+    def from_bytes(cls, raw, *, mode="write"):
+        if mode not in {"read", "write"}: raise ValidationError("mode must be read or write")
+        package = loads_package(bytes(raw)); validate_document(package.document).raise_for_errors()
+        return cls(package.document, package.assets, source_sha256=sha256(bytes(raw)).hexdigest(),
+                   read_only=(mode == "read"))
+
+    @property
+    def document_id(self): return self._data["document_id"]
+    @property
+    def revision(self): return self._data["revision"]
+    @property
+    def title(self): return self._data["title"]
+    @property
+    def read_only(self): return self._read_only
+    @property
+    def dirty(self): return self._saved_revision is None or self.revision != self._saved_revision
+    @property
+    def path(self): return self._path
+
+    def _writable(self):
+        if self._closed: raise ReadOnlyDocumentError("presentation is closed")
+        if self._read_only: raise ReadOnlyDocumentError("presentation is read-only")
+
+    def close(self): self._closed = True
+    def __enter__(self): return self
+    def __exit__(self, *args): self.close(); return False
+
+    def inspect(self):
+        return {"format_id": "slai.spt", "version": "1.0.0", "document_id": self.document_id,
+                "revision": self.revision, "title": self.title, "slides": len(self._data["slides"]),
+                "objects": len(self._data["elements"]), "assets": len(self._assets), "read_only": self._read_only,
+                "dirty": self.dirty}
+
+    def validate(self, mode="strict", *, max_issues=200): return validate_document(self._data, mode=mode, max_issues=max_issues)
+    def dumps(self): self.validate().raise_for_errors(); return dumps_package(self._data, self._assets)
+    def content_digest(self): return sha256(self.dumps()).hexdigest()
+
+    def apply(self, operations, *, expected_revision=None, operation_id=None):
+        self._writable()
+        with self._lock:
+            if operation_id and operation_id in self._idempotency: return self._idempotency[operation_id]
+            before = deepcopy(self._data)
+            work, result = apply_operations(before, operations, expected_revision=expected_revision,
+                                            operation_id=operation_id)
+            validate_document(work).raise_for_errors()
+            self._undo.append((deepcopy(self._data), deepcopy(self._assets))); self._undo = self._undo[-self._history_limit:]
+            self._data = work; self._redo.clear()
+            if operation_id: self._idempotency[operation_id] = result
+            return result
+
+    def undo(self):
+        self._writable()
+        with self._lock:
+            if not self._undo: raise ConflictError("nothing to undo")
+            self._redo.append((deepcopy(self._data), deepcopy(self._assets)))
+            data, assets = self._undo.pop(); data["revision"] = self.revision + 1
+            self._data, self._assets = data, assets
+            return ApplyResult(self.revision, (self.document_id,), warnings=("undo created a new semantic revision",))
+
+    def redo(self):
+        self._writable()
+        with self._lock:
+            if not self._redo: raise ConflictError("nothing to redo")
+            self._undo.append((deepcopy(self._data), deepcopy(self._assets)))
+            data, assets = self._redo.pop(); data["revision"] = self.revision + 1
+            self._data, self._assets = data, assets
+            return ApplyResult(self.revision, (self.document_id,), warnings=("redo created a new semantic revision",))
+
+    def save(self, path=None, *, overwrite=False, expected_revision=None, expected_sha256=None):
+        self._writable(); destination = Path(path or self._path or "")
+        if not str(destination): raise ValidationError("save path is required")
+        if destination.suffix.lower() != ".spt": raise ValidationError("SPT files require the .spt extension")
+        if expected_revision is not None and expected_revision != self.revision: raise ConflictError("unexpected presentation revision")
+        if destination.exists():
+            current = file_sha256(destination)
+            pinned = expected_sha256 or (self._source_sha256 if self._path and destination.absolute() == self._path.absolute() else None)
+            if pinned is not None and current != pinned: raise ConflictError("presentation changed on disk")
+        raw = self.dumps(); loads_package(raw)
+        replaced = destination.exists()
+        try: digest = write_bytes_atomic(destination, raw, overwrite=overwrite)
+        except SpatialConflictError as exc: raise ConflictError(str(exc), path=str(destination)) from exc
+        self._path = destination.absolute(); self._source_sha256 = digest; self._saved_revision = self.revision
+        return SaveResult(str(self._path), digest, len(raw), self.document_id, self.revision, replaced)
+
+    def add_asset(self, raw, *, media_type=None, filename=None, rights=None):
+        self._writable(); record = asset_record(bytes(raw), media_type=media_type, filename=filename, rights=rights)
+        with self._lock:
+            if record["id"] in self._data["assets"]: return record["id"]
+            self._undo.append((deepcopy(self._data), deepcopy(self._assets)))
+            self._data["assets"][record["id"]] = record; self._assets[record["id"]] = bytes(raw); self._data["revision"] += 1
+        return record["id"]
+
+    def _add_asset_element(self, slide_id, raw, make_element, *, media_type=None, filename=None, rights=None):
+        """Publish an asset and its first referencing object as one semantic revision."""
+        self._writable(); raw = bytes(raw)
+        record = asset_record(raw, media_type=media_type, filename=filename, rights=rights)
+        element = make_element(record["id"])
+        with self._lock:
+            work = deepcopy(self._data); staged_assets = dict(self._assets)
+            work["assets"].setdefault(record["id"], record); staged_assets.setdefault(record["id"], raw)
+            work, _result = apply_operations(work, [{"op": "add_element", "slide_id": slide_id,
+                                                     "element": element}], expected_revision=self.revision)
+            validate_document(work).raise_for_errors()
+            self._undo.append((deepcopy(self._data), deepcopy(self._assets))); self._undo = self._undo[-self._history_limit:]
+            self._data, self._assets = work, staged_assets; self._redo.clear()
+        return element["id"]
+
+    def add_slide(self, title="Untitled slide", *, index=None, expected_revision=None):
+        op = {"op": "add_slide", "title": title}
+        if index is not None: op["index"] = index
+        result = self.apply([op], expected_revision=expected_revision)
+        return next(i for i in result.changed_ids if i != self.document_id)
+
+    def add_text(self, slide_id, text, bounds, *, style=None, alt_text=None):
+        element = new_element("text", bounds, payload=text_payload(text), style=style,
+                              role="paragraph", alt_text=alt_text)
+        self.apply([{"op": "add_element", "slide_id": slide_id, "element": element}])
+        return element["id"]
+
+    def add_shape(self, slide_id, bounds, *, shape="rectangle", style=None, alt_text=None):
+        element = new_element("shape", bounds, payload={"shape": shape}, style=style,
+                              role="decorative" if alt_text is None else "image", alt_text=alt_text)
+        self.apply([{"op": "add_element", "slide_id": slide_id, "element": element}]); return element["id"]
+
+    def add_image(self, slide_id, raw, bounds, *, media_type=None, filename=None, alt_text, fit="contain", style=None):
+        return self._add_asset_element(slide_id, raw,
+            lambda asset_id: new_element("image", bounds, payload={"asset_id": asset_id, "fit": fit},
+                                         style=style, role="image", alt_text=alt_text),
+            media_type=media_type, filename=filename)
+
+    def add_table(self, slide_id, rows, bounds, *, style=None, alt_text=None):
+        element = new_element("table", bounds, payload={"rows": rows}, style=style,
+                              role="table", alt_text=alt_text)
+        self.apply([{"op": "add_element", "slide_id": slide_id, "element": element}]); return element["id"]
+
+    def add_chart(self, slide_id, series, bounds, *, chart_type="bar", categories=None, style=None, alt_text):
+        element = new_element("chart", bounds, payload={"chart_type": chart_type, "categories": categories or [],
+                              "series": series}, style=style, role="chart", alt_text=alt_text)
+        self.apply([{"op": "add_element", "slide_id": slide_id, "element": element}]); return element["id"]
+
+    def add_equation(self, slide_id, source, bounds, *, syntax="latex", style=None, alt_text=None):
+        element = new_element("equation", bounds, payload={"source": source, "syntax": syntax}, style=style,
+                              role="equation", alt_text=alt_text)
+        self.apply([{"op": "add_element", "slide_id": slide_id, "element": element}]); return element["id"]
+
+    def add_native_embed(self, slide_id, kind, raw, bounds, *, alt_text, view=None, filename=None):
+        validate_native_bytes(kind, bytes(raw))
+        return self._add_asset_element(slide_id, raw,
+            lambda asset_id: new_element(kind, bounds, payload={"asset_id": asset_id, "view": view or {}},
+                                         role="image", alt_text=alt_text),
+            filename=filename, media_type={"sldc": "application/vnd.slai.sldc+zip",
+                "sdrw": "application/vnd.slai.sdrw+zip", "sgeo": "application/vnd.slai.sgeo+zip"}[kind])
+
+    def query_slides(self, *, text=None, include_hidden=True, limit=100):
+        rows = []
+        for slide in self._data["slides"]:
+            haystack = slide["title"] + " " + " ".join(str(self._data["elements"][i]["payload"]) for i in slide["object_ids"])
+            if (include_hidden or not slide["hidden"]) and (text is None or text.casefold() in haystack.casefold()):
+                rows.append({"id": slide["id"], "title": slide["title"], "hidden": slide["hidden"],
+                             "object_count": len(slide["object_ids"])} )
+            if len(rows) >= limit: break
+        return rows
+
+    def compile_slide(self, slide_id, **kwargs): return compile_slide(self._data, slide_id, **kwargs)
+    def to_svg(self, slide_id, **kwargs): return slide_to_svg(self._data, slide_id, **kwargs)
+    def to_agent_bundle(self, *, include_text=True, limit=100):
+        slides = []
+        for item in self._data["slides"][:limit]:
+            row = {"id": item["id"], "title": item["title"], "hidden": item["hidden"], "objects": []}
+            for eid in item["reading_order"]:
+                element = self._data["elements"][eid]
+                record = {"id": eid, "kind": element["kind"], "role": element["accessibility"]["role"],
+                          "alt_text": element["accessibility"]["alt_text"]}
+                if include_text and element["kind"] == "text": record["paragraphs"] = deepcopy(element["payload"].get("paragraphs", []))
+                row["objects"].append(record)
+            slides.append(row)
+        return {"format": "slai.spt/1.0", "document_id": self.document_id, "revision": self.revision,
+                "digest": self.content_digest(), "title": self.title, "slides": slides}
+
+
+class SPTService:
+    """Host boundary: every privileged action requires an explicit authorization callback."""
+    SCOPES = frozenset({"read", "edit", "comment", "present", "export", "share"})
+
+    def __init__(self, authorize):
+        if not callable(authorize): raise TypeError("authorize callback is required")
+        self._authorize = authorize
+
+    def _check(self, scope, context, document):
+        if scope not in self.SCOPES or not self._authorize(scope, context, document.document_id, document.revision):
+            raise SecurityError("SPT operation is not authorized", context={"scope": scope})
+
+    def query(self, document, context, **kwargs): self._check("read", context, document); return document.query_slides(**kwargs)
+    def apply(self, document, operations, context, **kwargs): self._check("edit", context, document); return document.apply(operations, **kwargs)
+    def present(self, document, slide_id, context, **kwargs): self._check("present", context, document); return document.compile_slide(slide_id, **kwargs)
+    def export_svg(self, document, slide_id, context, **kwargs): self._check("export", context, document); return document.to_svg(slide_id, **kwargs)
