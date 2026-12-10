@@ -38,6 +38,7 @@ SECURITY_HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Resource-Policy": "same-origin",
     "Permissions-Policy": "geolocation=(), camera=(), microphone=()",
 }
+OPEN_TARGET = re.compile(r"[a-z]{3,12}:[0-9a-f]{1,64}")      # what a link may ask the page to open: "reminder:<id>"
 TOOLS_FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.(?:css|woff2|svg|png)$")
 ASSET_FILE = re.compile(r"^(?:[A-Za-z0-9_-]{1,24}/)?[A-Za-z0-9][A-Za-z0-9 _.-]{0,80}\.(?:png|svg|ico|jpg|jpeg|webp|mp3|ogg|wav)$")
 MIME_FIX = {".js": "text/javascript", ".mjs": "text/javascript", ".svg": "image/svg+xml", ".json": "application/json", ".css": "text/css",
@@ -173,7 +174,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/" and "token" in query:                  # token exchange: /?token=...  ->  cookie, then a clean URL
                 if hmac.compare_digest(query["token"].encode(), options.token.encode()):
                     cookie = f"{identity.cookie}={options.token}; Path=/; HttpOnly; SameSite=Strict"
-                    return self._send(Response(302, b"", "text/plain", {"Location": "/", "Set-Cookie": cookie}))
+                    # A link that asks to show one thing (a phone notification opening its reminder) keeps that one value, and only if it is plain.
+                    wanted = query.get("open", "")
+                    where = f"/?open={wanted}" if OPEN_TARGET.fullmatch(wanted) else "/"
+                    return self._send(Response(302, b"", "text/plain", {"Location": where, "Set-Cookie": cookie}))
                 return self._send(Response(403, identity.locked_page, "text/html; charset=utf-8"))
             if not self._authorised():
                 if path.startswith("/api/"):
