@@ -14,8 +14,9 @@ geometry engines.
 - Package paths, member count, compressed/unpacked size, duplicate members,
   JSON duplicate keys, finite numbers, references and semantic invariants are
   validated before a document is exposed.
-- Slide content is inert data. SPT never executes scripts/macros, follows links,
-  fetches remote resources or grants access based on a file path.
+- Slide actions contain an internal slide UUID. Opening a deck leaves them inert.
+  The presenter activates them explicitly. External resources and executable
+  actions are outside the format.
 - Deterministic canonical JSON and ZIP metadata make unencrypted packages
   byte-identical for identical content. Encryption/signatures are intentionally
   delegated to maintained SLDC/communication facilities.
@@ -37,15 +38,46 @@ copy, commits once, increments the semantic revision once and returns changed
 IDs. Stale expected revisions fail. Undo/redo also create new semantic
 revisions. `SPTService` requires host authorization for read/edit/present/export.
 
-## Current capability boundary
+## Interactive editing and playback
 
-Implemented: deterministic native package I/O, slide/element CRUD, text/shapes,
-assets, theme/master/layout cascade, declarative animation, basic transitions,
-pure timeline evaluation, logical display lists, SVG static export, validation,
-atomic saves, optimistic concurrency, undo/redo, authorized service operations,
-agent summaries and communication artifact references.
+Launch the local editor and three-slide example with `python -m applications.spt --demo`.
+The guide covers visual editing, speaker notes, branching and the feature comparison with Microsoft PowerPoint. [Editor guide](../../../applications/spt/README.md)
 
-Not yet implemented: full GUI/editor/player, font shaping backend, PPTX/ODP
-adapters, PDF/video export, media decoding, advanced morph, collaboration
-transport, encryption/signing directly in SPT, and application-specific SLAI
-Writer/SPADRA UI wiring. `capabilities()` reports these honestly.
+```python
+detail = deck.add_slide("Entrance detail")
+link = deck.add_text(slide_id, "Explore the entrance", {"x": 80, "y": 260, "width": 360, "height": 50})
+deck.apply([
+    {"op": "update_slide", "slide_id": detail, "updates": {"hidden": True}},
+    {"op": "set_slide_link", "element_id": link, "target_slide_id": detail},
+], expected_revision=deck.revision)
+show = deck.start_show(reduced_motion=True)
+show.control("activate", target=link)
+assert show.frame()["slide_id"] == detail
+show.control("back")
+```
+
+`slide_details()` returns detached authored objects. `compile_slide(authored=True)`
+returns the editing view. `start_show()` binds navigation to a document revision.
+A show can advance a cue, jump, activate a visible link, go back, pause, or blank.
+The history retains the most recent 1,024 slide visits. Presenter frames include
+speaker notes. Audience frames omit notes. The controller accepts a monotonic
+clock for reproducible playback tests.
+
+For equal animation orders, array order breaks ties. Each on-click cue consumes
+one click. A with-previous cue uses the preceding effect’s start, including its
+delay. An after-previous cue uses its end. Subsequent replacements on one
+property may start on a later click or after the previous cue. A pending
+replacement keeps the previous visible state until its start. Reduced motion
+applies triggered final values without interpolation.
+
+The manifest declares `slide-links` for internal slide actions and
+`ordered-builds` for successive replacements on the same object property.
+Existing decks that use neither keep their original native encoding. Earlier
+readers reject unknown required features. New readers validate the declaration
+against the authored content.
+
+Native package I/O, revisioned edits, undo/redo, logical display lists, static SVG
+export, artifact references and service authorization remain available through
+the Python facade. PPTX/ODP adapters, PDF/video export, advanced morph, cloud
+co-authoring and integration into the separate Writer/SPADRA interfaces remain
+open. `capabilities()` exposes machine-readable editor, playback and interchange support.

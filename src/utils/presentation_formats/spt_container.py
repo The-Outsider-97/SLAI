@@ -7,6 +7,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 
 from .spt_types import DEFAULT_LIMITS
+from .spt_timeline import has_ordered_replacements
 from .utils.spt_errors import (
     IntegrityError,
     ResourceLimitError,
@@ -21,6 +22,15 @@ FORMAT_ID = "slai.spt"
 VERSION = "1.0.0"
 PROFILE = "slai.spt/1.0"
 _STAMP = (1980, 1, 1, 0, 0, 0)
+
+
+def _requirements(elements, slides):
+    features = []
+    if any(has_ordered_replacements(s["timeline"]["tracks"]) for s in slides):
+        features.append("ordered-builds")
+    if any("action" in item for item in elements.values()):
+        features.append("slide-links")
+    return features
 
 
 @dataclass(frozen=True)
@@ -67,7 +77,7 @@ def dumps_package(document, assets=None) -> bytes:
                  for path, raw in sorted(parts.items())]
     manifest = {"format_id": FORMAT_ID, "version": VERSION, "profile": PROFILE,
                 "document_id": document["document_id"], "revision": document["revision"],
-                "requires": [], "parts": inventory}
+                "requires": _requirements(document["elements"], document["slides"]), "parts": inventory}
     manifest_raw = canonical_json(manifest)
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", allowZip64=True) as archive:
@@ -78,6 +88,15 @@ def dumps_package(document, assets=None) -> bytes:
 
 
 def loads_package(raw: bytes, *, limits=DEFAULT_LIMITS) -> SPTPackage:
+    try:
+        return _load(raw, limits=limits)
+    except zipfile.BadZipFile as exc:
+        raise IntegrityError("damaged SPT package member") from exc
+    except (AttributeError, IndexError, KeyError, TypeError, RecursionError) as exc:
+        raise SchemaError("invalid SPT package structure") from exc
+
+
+def _load(raw, *, limits):
     if not isinstance(raw, bytes): raise SchemaError("SPT package input must be bytes")
     if len(raw) > limits.max_archive_bytes: raise ResourceLimitError("SPT archive exceeds size limit")
     try: archive = zipfile.ZipFile(io.BytesIO(raw), "r")
@@ -99,13 +118,15 @@ def loads_package(raw: bytes, *, limits=DEFAULT_LIMITS) -> SPTPackage:
                 raise ResourceLimitError("SPT member compression ratio exceeds limit")
         if sum(i.file_size for i in infos) > limits.max_unpacked_bytes:
             raise ResourceLimitError("SPT unpacked size exceeds limit")
-        if set(names) < {"mimetype", "manifest.json", "presentation.json"}:
+        if not {"mimetype", "manifest.json", "presentation.json"} <= set(names):
             raise SchemaError("SPT package is missing required members")
         if archive.read("mimetype") != MIMETYPE: raise SchemaError("invalid SPT mimetype")
         manifest = load_json(archive.read("manifest.json"), label="manifest")
         if (manifest.get("format_id"), manifest.get("version"), manifest.get("profile")) != (FORMAT_ID, VERSION, PROFILE):
             raise UnsupportedFeatureError("unsupported SPT format/version/profile")
-        if manifest.get("requires"): raise UnsupportedFeatureError("unknown required SPT features")
+        requires = manifest.get("requires", [])
+        if not isinstance(requires, list) or not all(isinstance(s, str) and s in {"ordered-builds", "slide-links"} for s in requires):
+            raise UnsupportedFeatureError("unknown required SPT features")
         inventory = manifest.get("parts")
         if not isinstance(inventory, list): raise SchemaError("invalid SPT part inventory")
         declared = {}
@@ -127,11 +148,18 @@ def loads_package(raw: bytes, *, limits=DEFAULT_LIMITS) -> SPTPackage:
     for path in sorted(p for p in list(blobs) if p.startswith("slides/") and p.endswith(".json")):
         payload = load_json(blobs.pop(path), label=path)
         if not isinstance(payload, dict) or set(payload) != {"slide", "elements"}: raise SchemaError("invalid slide part")
-        slides.append(payload["slide"])
+        slide = payload["slide"]
+        if path != f"slides/{slide['id']}.json" or {item["id"] for item in payload["elements"]} != set(slide["object_ids"]):
+            raise SchemaError("slide part identity or element ownership mismatch")
+        slides.append(slide)
         for element in payload["elements"]:
             if element.get("id") in elements: raise SchemaError("duplicate element id across slide parts")
             elements[element["id"]] = element
     slide_by_id = {s["id"]: s for s in slides}
+    if len(slide_by_id) != len(slides) or set(slide_by_id) != set(metadata["slide_order"]):
+        raise SchemaError("slide order and stored slide parts disagree")
+    if sorted(requires) != _requirements(elements, slides):
+        raise SchemaError("manifest does not match the features used by the presentation")
     try: slides = [slide_by_id[i] for i in metadata["slide_order"]]
     except (KeyError, TypeError) as exc: raise SchemaError("slide order references missing slide parts") from exc
     assets = {}
@@ -139,7 +167,10 @@ def loads_package(raw: bytes, *, limits=DEFAULT_LIMITS) -> SPTPackage:
         path = record.get("path")
         if path not in blobs: raise IntegrityError("asset part is missing")
         if len(blobs[path]) > limits.max_asset_bytes: raise ResourceLimitError("SPT asset exceeds size limit")
-        assets[asset_id] = blobs.pop(path)
+        data = blobs.pop(path)
+        if record["sha256"] != declared[path]["sha256"] or record["length"] != len(data):
+            raise IntegrityError("asset bytes do not match their content address")
+        assets[asset_id] = data
     if blobs: raise SchemaError("unclaimed SPT package parts", context={"paths": sorted(blobs)})
     metadata.update({"slides": slides, "elements": elements})
     if manifest["document_id"] != metadata.get("document_id") or manifest["revision"] != metadata.get("revision"):

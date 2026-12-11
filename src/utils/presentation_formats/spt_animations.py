@@ -59,6 +59,8 @@ def validate_track(track, *, object_ids, max_keyframes=100_000):
         raise ValidationError("animation keyframes must include offsets 0 and 1")
     if prop in {"visible", "fill_color"} and easing != "step":
         raise ValidationError("discrete animation properties require step easing")
+    if type(track.get("order", 0)) is not int:
+        raise ValidationError("animation order must be an integer")
     out = deepcopy(track)
     out.update({"easing": easing, "trigger": trigger, "duration": duration, "delay": delay,
                 "repeat": repeat, "fill": track.get("fill", "both"),
@@ -80,31 +82,24 @@ def _ease(value, kind):
     return value * value * (3 - 2 * value)
 
 
-def _color(a, b, t):
-    channels = 4 if len(a) == 9 else 3
-    av = [int(a[1+i*2:3+i*2], 16) for i in range(channels)]
-    bv = [int(b[1+i*2:3+i*2], 16) for i in range(channels)]
-    return "#" + "".join(f"{round(x+(y-x)*t):02x}" for x, y in zip(av, bv))
-
-
-def evaluate_track(track, time_seconds, *, start_time=0.0):
-    start = start_time + track["delay"]
-    duration = track["duration"]
+def evaluate_track(track, time_seconds, *, start_time=0.0, reduced_motion=False):
+    start = start_time + track.get("delay", 0)
+    duration = 0 if reduced_motion else track.get("duration", 1)
     local = time_seconds - start
-    total = duration * track["repeat"]
+    total = duration * track.get("repeat", 1)
+    fill = track.get("fill", "both")
     if local < 0:
-        return track["keyframes"][0]["value"] if track["fill"] in {"backwards", "both"} else None
-    if duration == 0:
+        return track["keyframes"][0]["value"] if fill in {"backwards", "both"} else None
+    if duration == 0 and local == 0:
         return track["keyframes"][-1]["value"]
     if local >= total:
-        return track["keyframes"][-1]["value"] if track["fill"] in {"forwards", "both"} else None
+        return track["keyframes"][-1]["value"] if fill in {"forwards", "both"} else None
     progress = (local % duration) / duration
     frames = track["keyframes"]
     for left, right in pairwise(frames):
-        if left["offset"] <= progress <= right["offset"]:
+        if left["offset"] <= progress < right["offset"]:
             span = right["offset"] - left["offset"]
-            u = _ease((progress - left["offset"]) / span, track["easing"])
-            if track["property"] == "visible": return left["value"]
-            if track["property"] == "fill_color": return _color(left["value"], right["value"], u)
+            u = _ease((progress - left["offset"]) / span, track.get("easing", "linear"))
+            if track["property"] in {"visible", "fill_color"}: return left["value"]
             return left["value"] + (right["value"] - left["value"]) * u
     return frames[-1]["value"]

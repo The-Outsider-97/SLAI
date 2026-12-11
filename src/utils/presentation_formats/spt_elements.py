@@ -38,6 +38,64 @@ def text_payload(text="", *, paragraphs=None):
     return {"paragraphs": json_safe(paragraphs), "overflow": "clip", "fit": "none"}
 
 
+def _edit_runs(runs, text):
+    """Keep styling on the unchanged prefix and suffix of one paragraph."""
+    old = "".join(r["text"] for r in runs)
+    if old == text:
+        return runs
+    prefix = 0
+    while prefix < min(len(old), len(text)) and old[prefix] == text[prefix]:
+        prefix += 1
+    suffix = 0
+    while suffix < min(len(old), len(text)) - prefix and old[-1-suffix] == text[-1-suffix]:
+        suffix += 1
+    result = []
+    def append(template, value):
+        if not value:
+            return
+        record = {**template, "text": value}
+        if result and {**result[-1], "text": value} == record:
+            result[-1]["text"] += value
+        else:
+            result.append(record)
+    start = 0
+    insertion_style = runs[0] if runs else {"style": {}}
+    for run in runs:
+        if start < prefix:
+            append(run, run["text"][:prefix-start])
+            insertion_style = run
+        start += len(run["text"])
+    append(insertion_style, text[prefix:len(text)-suffix])
+    start = 0
+    for run in runs:
+        end = start + len(run["text"])
+        if end > len(old)-suffix:
+            append(run, run["text"][max(0, len(old)-suffix-start):])
+        start = end
+    return result or [{**insertion_style, "text": ""}]
+
+
+def edit_text(payload, value):
+    if not isinstance(value, str):
+        raise ValidationError("text must be a string")
+    paragraphs = payload["paragraphs"]
+    lines = value.split("\n")
+    originals = ["".join(r["text"] for r in p["runs"]) for p in paragraphs]
+    if "\n".join(originals) == value:
+        return payload
+    # Anchor unchanged trailing paragraphs when a paragraph is inserted or removed.
+    tail = 0
+    while tail < min(len(lines), len(originals)) and lines[-tail-1] == originals[-tail-1]:
+        tail += 1
+    edited = []
+    for i, line in enumerate(lines[:len(lines)-tail]):
+        base = paragraphs[i] if i < len(paragraphs)-tail else {"style": {}, "runs": []}
+        edited.append({**base, "runs": _edit_runs(base["runs"], line)})
+    if tail:
+        edited.extend(paragraphs[-tail:])
+    return {**payload, "paragraphs": edited}
+
+
 def new_element(kind: str, element_bounds: dict, *, payload=None, element_id=None, style=None,
                 name=None, role="none", alt_text=None, parent_id=None, z_index=0,
                 locked=False, visible=True, element_transform=None):
@@ -62,11 +120,18 @@ def new_element(kind: str, element_bounds: dict, *, payload=None, element_id=Non
 def validate_element(value: dict, *, asset_ids=frozenset()):
     required = {"id", "kind", "name", "bounds", "transform", "parent_id", "z_index", "style",
                 "visible", "locked", "accessibility", "payload"}
-    if not isinstance(value, dict) or set(value) != required:
+    if not isinstance(value, dict) or set(value) - {"action"} != required:
         raise ValidationError("invalid presentation element fields")
+    if "action" in value:
+        action = value["action"]
+        if not isinstance(action, dict) or set(action) != {"slide_id"}:
+            raise ValidationError("a slide action requires a single slide_id")
+        require_id(action["slide_id"], "action slide id")
     require_id(value["id"])
     if value["kind"] not in KINDS or not isinstance(value["name"], str):
         raise ValidationError("invalid presentation element")
+    if not isinstance(value["style"], dict) or not isinstance(value["payload"], dict):
+        raise ValidationError("style and payload must be objects")
     bounds(value["bounds"]); transform(value["transform"]); json_safe(value["style"]); json_safe(value["payload"])
     if value["parent_id"] is not None: require_id(value["parent_id"], "parent_id")
     if type(value["z_index"]) is not int or type(value["visible"]) is not bool or type(value["locked"]) is not bool:
@@ -81,6 +146,11 @@ def validate_element(value: dict, *, asset_ids=frozenset()):
     kind = value["kind"]
     if kind == "text":
         if not isinstance(payload.get("paragraphs"), list): raise ValidationError("text payload requires paragraphs")
+        for paragraph in payload["paragraphs"]:
+            if not isinstance(paragraph, dict) or not isinstance(paragraph.get("runs"), list):
+                raise ValidationError("a paragraph requires text runs")
+            if any(not isinstance(run, dict) or not isinstance(run.get("text"), str) for run in paragraph["runs"]):
+                raise ValidationError("a text run requires a string")
     elif kind == "image":
         if asset_id is None: raise ValidationError("image payload requires an asset_id")
         if payload.get("fit", "contain") not in {"contain", "cover", "stretch", "none"}: raise ValidationError("invalid image fit")

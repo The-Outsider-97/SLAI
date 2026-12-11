@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 from pathlib import Path
 
 from .spt_elements import validate_element
@@ -12,6 +13,13 @@ from .spt_transitions import validate_transition
 from .spt_types import DEFAULT_LIMITS, Issue, ValidationReport
 from .utils.spt_errors import SchemaError, SPTError, ValidationError
 from .utils.spt_helpers import require_id
+
+
+@lru_cache(maxsize=1)
+def _schema_validator():
+    from jsonschema import Draft202012Validator, FormatChecker
+    schema_path = Path(__file__).with_name("schemas") / "spt_1_0.json"
+    return Draft202012Validator(json.loads(schema_path.read_text(encoding="utf-8")), format_checker=FormatChecker())
 
 
 def validate_document(document, *, mode="strict", limits=DEFAULT_LIMITS, max_issues=200):
@@ -68,14 +76,25 @@ def validate_document(document, *, mode="strict", limits=DEFAULT_LIMITS, max_iss
             issues.append(Issue("error", ValidationError.code, "invalid content-addressed asset record", f"/assets/{asset_id}"))
     for eid, element in document["elements"].items():
         run("element", lambda e=element, i=eid: validate_element(e, asset_ids=asset_ids) if e.get("id") == i else (_ for _ in ()).throw(ValidationError("element key/id mismatch")), f"/elements/{eid}")
+        if isinstance(element.get("action"), dict) and element["action"].get("slide_id") not in slide_map:
+            issues.append(Issue("error", "spt.reference", "An object links to a missing slide. Remove or change its slide link first.", f"/elements/{eid}/action"))
     all_ids = set(document["elements"])
+    owners = {}
     for slide in document["slides"]:
         run("slide", lambda s=slide: validate_slide(s, layout_ids=set(layouts), element_ids=all_ids), "/slides")
         run("transition", lambda s=slide: validate_transition(s["transition"]), "/slides/transition")
         run("timeline", lambda s=slide: validate_timeline(s["timeline"], object_ids=set(s["object_ids"]),
             max_tracks=limits.max_tracks, max_keyframes=limits.max_keyframes), "/slides/timeline")
+        for eid in slide["object_ids"]:
+            if eid in owners:
+                issues.append(Issue("error", "spt.reference", "an object belongs to multiple slides", "/slides"))
+            owners[eid] = slide["id"]
+    if owners.keys() != all_ids:
+        issues.append(Issue("error", "spt.reference", "every object must belong to a slide", "/elements"))
     parents = {eid: e["parent_id"] for eid, e in document["elements"].items() if e["parent_id"] is not None}
     for eid, parent in parents.items():
+        if owners.get(parent) != owners.get(eid):
+            issues.append(Issue("error", "spt.reference", "parent and child must belong to one slide", f"/elements/{eid}/parent_id"))
         seen = {eid}; current = parent
         while current is not None:
             if current not in document["elements"]: issues.append(Issue("error", "spt.reference", "group parent is missing", f"/elements/{eid}/parent_id")); break
@@ -84,10 +103,7 @@ def validate_document(document, *, mode="strict", limits=DEFAULT_LIMITS, max_iss
     if mode == "strict":
         checks.append("json-schema-2020-12")
         try:
-            from jsonschema import Draft202012Validator, FormatChecker
-            schema_path = Path(__file__).with_name("schemas") / "spt_1_0.json"
-            schema = json.loads(schema_path.read_text(encoding="utf-8"))
-            validator = Draft202012Validator(schema, format_checker=FormatChecker())
+            validator = _schema_validator()
             for error in sorted(validator.iter_errors(document), key=lambda e: tuple(str(p) for p in e.path))[:max_issues]:
                 path = "/" + "/".join(str(p) for p in error.path)
                 issues.append(Issue("error", SchemaError.code, error.message, path, {}))

@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>SPT · SLAI Presentation</title>
+        <link rel="stylesheet" href="/studio.css" />
+        <script type="module" src="/editor.js"></script>
+    </head>
+    <body>
+        <header class="topbar">
+            <strong class="brand">SPT<span> / </span></strong>
+            <h1 id="deckHeading">SLAI Presentation</h1>
+            <div class="actions">
+                <button id="newDeck">New</button><button id="openDeck">Open</button>
+                <button id="saveDeck">Save .spt</button><button class="primary" id="present">Present</button>
+            </div>
+        </header>
+        <main class="workspace">
+            <aside class="slides">
+                <div class="section-head">
+                    <h2>Slides</h2>
+                    <button id="addSlide" aria-label="Add slide">+ Slide</button>
+                </div>
+                <ol id="slideList"></ol>
+                <div class="slide-tools">
+                    <button id="duplicateSlide">Duplicate</button><button id="removeSlide">Remove</button>
+                    <button id="earlier">Move up</button><button id="later">Move down</button>
+                </div>
+                <details>
+                    <summary>Presentation settings</summary>
+                    <form id="deckForm">
+                        <label>Presentation title<input id="deckTitle" maxlength="512" required /></label>
+                        <div class="pair">
+                            <label
+                                >Width (pt)<input id="canvasW" type="number" min=".01" step="any" required
+                            /></label>
+                            <label
+                                >Height (pt)<input id="canvasH" type="number" min=".01" step="any" required
+                            /></label>
+                        </div>
+                        <button>Apply settings</button>
+                    </form>
+                </details>
+            </aside>
+            <section class="workarea" aria-label="Slide editor">
+                <div class="toolbar">
+                    <button id="insertText">+ Text</button><button id="insertShape">+ Shape</button>
+                    <button id="insertImage">+ Image</button><span class="space"></span
+                    ><button id="undo">Undo</button><button id="redo">Redo</button>
+                </div>
+                <div class="canvas-wrap">
+                    <svg id="canvas" class="paper" role="group" aria-label="Slide canvas" tabindex="0"></svg>
+                </div>
+                <div class="canvas-foot">
+                    <div class="row">
+                        <label class="inline"><input id="snap" type="checkbox" checked /> Snap</label>
+                        <label class="inline"><input id="showGrid" type="checkbox" /> Show grid</label>
+                        <label class="inline"
+                            >Grid (pt)<input id="gridStep" type="number" min="1" max="360" step="1" value="8"
+                        /></label>
+                    </div>
+                    <span id="sizeLabel"></span>
+                </div>
+                <details class="notes">
+                    <summary>Speaker notes</summary>
+                    <form id="notesForm">
+                        <label>Private presenter notes<textarea id="notes" rows="3"></textarea></label
+                        ><button>Save notes</button>
+                    </form>
+                </details>
+            </section>
+            <aside class="inspector">
+                <h2>Slide</h2>
+                <form id="slideForm">
+                    <label>Slide title<input id="slideTitle" required maxlength="250" /></label>
+                    <div class="pair">
+                        <label>Background<input id="background" type="color" /></label>
+                        <label
+                            >Transition<select id="transition">
+                                <option>cut</option>
+                                <option>fade</option>
+                                <option>push</option>
+                                <option>wipe</option>
+                                <option>cover</option>
+                                <option>reveal</option>
+                            </select></label
+                        >
+                    </div>
+                    <div class="pair">
+                        <label
+                            >Duration (s)<input
+                                id="transitionTime"
+                                type="number"
+                                step=".05"
+                                min="0"
+                                max="60"
+                                required
+                        /></label>
+                        <label
+                            >Direction<select id="direction">
+                                <option>left</option>
+                                <option>right</option>
+                                <option>up</option>
+                                <option>down</option>
+                            </select></label
+                        >
+                    </div>
+                    <label class="inline"
+                        ><input id="hiddenSlide" type="checkbox" /> Skip in linear show</label
+                    ><button>Apply slide</button>
+                </form>
+                <div class="section-head">
+                    <h2>Objects</h2>
+                    <span id="count"></span>
+                </div>
+                <select id="objects" multiple size="4" aria-label="Objects on slide"></select>
+                <form id="objectForm" hidden>
+                    <label>Object name<input id="objectName" required /></label>
+                    <label id="textRow">Text<textarea id="objectText" rows="3"></textarea></label>
+                    <label id="shapeRow"
+                        >Shape<select id="shape">
+                            <option>rectangle</option>
+                            <option>ellipse</option>
+                            <option>triangle</option>
+                        </select></label
+                    >
+                    <div class="pair">
+                        <label>X (pt)<input id="x" type="number" step="any" required /></label
+                        ><label>Y (pt)<input id="y" type="number" step="any" required /></label>
+                    </div>
+                    <div class="pair">
+                        <label>Width (pt)<input id="w" type="number" min="0" step="any" required /></label
+                        ><label>Height (pt)<input id="h" type="number" min="0" step="any" required /></label>
+                    </div>
+                    <div class="pair">
+                        <label id="colorRow">Color<input id="color" type="color" /></label
+                        ><label id="fontRow"
+                            >Text size (pt)<input id="fontSize" type="number" step="any" min="1" max="1000"
+                        /></label>
+                    </div>
+                    <label>Alt text<input id="altText" /></label
+                    ><label>Link to slide<select id="linkTarget"></select></label>
+                    <label class="inline"><input id="objectLock" type="checkbox" /> Lock object</label
+                    ><button>Apply object</button>
+                </form>
+                <details id="arrangement">
+                    <summary>Arrange selection</summary>
+                    <div class="pair">
+                        <label
+                            >Axis<select id="axis">
+                                <option value="x">Horizontal</option>
+                                <option value="y">Vertical</option>
+                            </select></label
+                        >
+                        <label
+                            >Alignment<select id="alignment">
+                                <option value="start">Start</option>
+                                <option value="center">Center</option>
+                                <option value="end">End</option>
+                                <option value="distribute">Equal gaps</option>
+                            </select></label
+                        >
+                    </div>
+                    <div class="row">
+                        <button id="arrange">Arrange</button><button id="front">Bring to front</button
+                        ><button id="back">Send to back</button
+                        ><button id="deleteObject">Delete selected</button>
+                    </div>
+                </details>
+                <details id="animations">
+                    <summary>Animation sequence</summary>
+                    <ol id="tracks"></ol>
+                    <form id="animationForm">
+                        <label
+                            >Effect<select id="effect">
+                                <option value="in">Fade in</option>
+                                <option value="out">Fade out</option>
+                            </select></label
+                        >
+                        <label
+                            >Start<select id="trigger">
+                                <option value="on-click">On click</option>
+                                <option value="with-previous">With previous</option>
+                                <option value="after-previous">After previous</option>
+                                <option value="absolute">On entry</option>
+                            </select></label
+                        >
+                        <div class="pair">
+                            <label
+                                >Duration (s)<input
+                                    id="duration"
+                                    type="number"
+                                    min="0"
+                                    max="86400"
+                                    step=".05"
+                                    value=".4"
+                                    required
+                            /></label>
+                            <label
+                                >Delay (s)<input
+                                    id="delay"
+                                    type="number"
+                                    min="0"
+                                    max="86400"
+                                    step=".05"
+                                    value="0"
+                                    required
+                            /></label>
+                        </div>
+                        <div class="row">
+                            <button id="addEffect">Add effect</button
+                            ><button type="button" id="cancelTiming" hidden>Cancel timing edit</button>
+                        </div>
+                    </form>
+                </details>
+                <details>
+                    <summary>Presenting</summary>
+                    <label class="inline"><input id="reduce" type="checkbox" /> Reduce motion</label>
+                    <button id="presentHere">Present from this slide</button>
+                </details>
+            </aside>
+        </main>
+        <footer><span id="position"></span><span id="status" role="status" aria-live="polite"></span></footer>
+        <input hidden type="file" id="fileOpen" accept=".spt" />
+        <dialog id="imageDialog">
+            <form id="imageForm">
+                <h2>Insert image</h2>
+                <label
+                    >Image file<input
+                        type="file"
+                        id="imageFile"
+                        accept="image/png,image/jpeg,image/gif"
+                        required
+                /></label>
+                <label>Alt text<input id="imageDescription" maxlength="2000" required /></label>
+                <div class="row">
+                    <button type="button" id="cancelImage">Cancel</button
+                    ><button class="primary">Insert image</button>
+                </div>
+            </form>
+        </dialog>
+    </body>
+</html>

@@ -12,14 +12,32 @@
     "revision": {"type": "integer", "minimum": 1},
     "title": {"type": "string", "maxLength": 512},
     "locale": {"type": "string", "maxLength": 64},
-    "canvas": {"type": "object"},
+    "canvas": {
+      "type": "object", "required": ["width", "height", "unit", "origin"],
+      "properties": {
+        "width": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000000000},
+        "height": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000000000},
+        "unit": {"const": "pt"}, "origin": {"const": "top-left"}
+      }
+    },
     "theme": {"type": "object"},
     "masters": {"type": "array", "minItems": 1},
     "layouts": {"type": "array", "minItems": 1},
     "sections": {"type": "array"},
     "slide_order": {"type": "array", "items": {"type": "string", "format": "uuid"}, "uniqueItems": true},
     "slides": {"type": "array", "minItems": 1},
-    "elements": {"type": "object"},
+    "elements": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "object", "required": ["slide_id"], "additionalProperties": false,
+            "properties": {"slide_id": {"type": "string", "format": "uuid"}}
+          }
+        }
+      }
+    },
     "assets": {"type": "object"},
     "playback": {"type": "object"},
     "metadata": {"type": "object"},

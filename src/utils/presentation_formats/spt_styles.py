@@ -36,8 +36,15 @@ def resolve_style(document, slide, element):
     layouts = {l["id"]: l for l in document["layouts"]}
     layout = layouts[slide["layout_id"]]
     master = masters[layout["master_id"]]
-    result = merge(theme.get("object", {}), master.get("style", {}))
+    result = theme.get("object", {})
+    if element["kind"] == "text":
+        result = merge(result, theme.get("text", {}))
+    result = merge(result, master.get("style", {}))
     result = merge(result, layout.get("style", {}))
-    result = merge(result, slide.get("background", {}))
     result = merge(result, element.get("style", {}))
     return _tokens(result, theme.get("colors", {}))
+
+
+def resolve_background(document, slide):
+    colors = document["theme"].get("colors", {})
+    return _tokens({"fill": colors.get("background", "#ffffff"), **slide["background"]}, colors)

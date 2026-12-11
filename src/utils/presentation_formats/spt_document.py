@@ -14,6 +14,7 @@ from .spt_elements import new_element, text_payload
 from .spt_embeds import asset_record, validate_native_bytes
 from .spt_interchange import slide_to_svg
 from .spt_operations import apply_operations
+from .spt_playback import SlideShow
 from .spt_rendering import compile_slide
 from .spt_slides import new_layout, new_master, new_slide
 from .spt_styles import DEFAULT_THEME
@@ -97,8 +98,7 @@ class SPTDocument:
         self._writable()
         with self._lock:
             if operation_id and operation_id in self._idempotency: return self._idempotency[operation_id]
-            before = deepcopy(self._data)
-            work, result = apply_operations(before, operations, expected_revision=expected_revision,
+            work, result = apply_operations(self._data, operations, expected_revision=expected_revision,
                                             operation_id=operation_id)
             validate_document(work).raise_for_errors()
             self._undo.append((deepcopy(self._data), deepcopy(self._assets))); self._undo = self._undo[-self._history_limit:]
@@ -145,6 +145,8 @@ class SPTDocument:
         with self._lock:
             if record["id"] in self._data["assets"]: return record["id"]
             self._undo.append((deepcopy(self._data), deepcopy(self._assets)))
+            self._undo = self._undo[-self._history_limit:]
+            self._redo.clear()
             self._data["assets"][record["id"]] = record; self._assets[record["id"]] = bytes(raw); self._data["revision"] += 1
         return record["id"]
 
@@ -209,14 +211,49 @@ class SPTDocument:
             filename=filename, media_type={"sldc": "application/vnd.slai.sldc+zip",
                 "sdrw": "application/vnd.slai.sdrw+zip", "sgeo": "application/vnd.slai.sgeo+zip"}[kind])
 
+    @property
+    def playback_options(self):
+        return deepcopy(self._data["playback"])
+
+    def history_state(self):
+        return {"undo": bool(self._undo), "redo": bool(self._redo)}
+
+    def slide_details(self, slide_id, *, include_elements=True):
+        from .utils.spt_errors import ReferenceError
+        slide = next((s for s in self._data["slides"] if s["id"] == slide_id), None)
+        if slide is None:
+            raise ReferenceError("slide does not exist")
+        result = deepcopy(slide)
+        if include_elements:
+            result["elements"] = [deepcopy(self._data["elements"][i]) for i in slide["object_ids"]]
+        return result
+
+    def raster_asset(self, asset_id):
+        """Only recognized inert bitmap formats may be displayed by the local web client."""
+        from .spt_embeds import _detect_type
+        from .utils.spt_errors import ReferenceError
+        if asset_id not in self._assets:
+            raise ReferenceError("image does not exist")
+        raw = self._assets[asset_id]
+        mime = _detect_type(raw)
+        if mime not in {"image/png", "image/jpeg", "image/gif"}:
+            raise ValidationError("preview requires a PNG, JPEG or GIF image")
+        return mime, raw
+
+    def start_show(self, **kwargs):
+        with self._lock:
+            return SlideShow(self, **kwargs)
+
     def query_slides(self, *, text=None, include_hidden=True, limit=100):
         rows = []
         for slide in self._data["slides"]:
-            haystack = slide["title"] + " " + " ".join(str(self._data["elements"][i]["payload"]) for i in slide["object_ids"])
-            if (include_hidden or not slide["hidden"]) and (text is None or text.casefold() in haystack.casefold()):
+            if text is not None:
+                haystack = slide["title"] + " " + " ".join(str(self._data["elements"][i]["payload"]) for i in slide["object_ids"])
+                if text.casefold() not in haystack.casefold(): continue
+            if include_hidden or not slide["hidden"]:
                 rows.append({"id": slide["id"], "title": slide["title"], "hidden": slide["hidden"],
                              "object_count": len(slide["object_ids"])} )
-            if len(rows) >= limit: break
+            if limit is not None and len(rows) >= limit: break
         return rows
 
     def compile_slide(self, slide_id, **kwargs): return compile_slide(self._data, slide_id, **kwargs)

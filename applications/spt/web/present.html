@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>SPT · Slide show</title>
+        <link rel="stylesheet" href="/studio.css" />
+        <script type="module" src="/show.js"></script>
+    </head>
+    <body class="show">
+        <main id="stage" aria-label="Audience slide">
+            <svg id="screen" role="group" aria-label="Current slide" tabindex="0"></svg>
+            <p id="endMessage" role="status"></p>
+        </main>
+        <section id="console" hidden aria-label="Presenter controls">
+            <div class="section-head">
+                <div>
+                    <span id="progress"></span>
+                    <h1 id="showTitle"></h1>
+                </div>
+                <button id="exit">End show</button>
+            </div>
+            <div class="row">
+                <button data-control="back">Back</button
+                ><button data-control="next" class="primary">Next</button>
+                <button data-control="blank" aria-pressed="false">Black screen</button
+                ><button data-control="pause" aria-pressed="false">Pause</button>
+            </div>
+            <div class="row">
+                <a class="button" href="/present.html?audience=1" target="spt-audience" rel="noopener"
+                    >Open audience window</a
+                >
+                <button id="full">Fullscreen</button
+                ><label class="inline">Go to slide<select id="showSlides"></select></label
+                ><button id="jump">Go</button>
+            </div>
+            <h2>Speaker notes</h2>
+            <div id="showNotes"></div>
+            <p class="hint">← Back · → Next · B Black screen · Esc End show</p>
+            <p id="showStatus" role="status"></p>
+        </section>
+    </body>
+</html>

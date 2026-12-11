@@ -1,0 +1,162 @@
+"""Transient manual slideshow over an authored revision, with deterministic clock injection."""
+
+from __future__ import annotations
+
+from collections import deque
+from copy import deepcopy
+from functools import wraps
+from time import monotonic
+
+from .spt_timeline import active_until
+from .spt_transitions import evaluate_transition
+from .utils.spt_errors import ConflictError, ReferenceError, ValidationError
+
+
+def _at_show_revision(method):
+    @wraps(method)
+    def checked(show, *args, **kwargs):
+        with show.document._lock:
+            if show.document.revision != show.revision:
+                raise ConflictError("The presentation changed. Start the show again.")
+            return method(show, *args, **kwargs)
+
+    return checked
+
+
+class SlideShow:
+    def __init__(self, document, *, slide_id=None, reduced_motion=None, clock=monotonic):
+        self.document = document
+        self.revision = document.revision
+        self.clock = clock
+        self.reduced_motion = (
+            document.playback_options["reduced_motion"]
+            if reduced_motion is None
+            else reduced_motion
+        )
+        self._slides = {s["id"]: s for s in document.query_slides(limit=None)}
+        self._order = list(self._slides)
+        if slide_id is None:
+            slide_id = next((s for s in self._order if not self._slides[s]["hidden"]), None)
+            if slide_id is None:
+                raise ValidationError("All slides are hidden. Select a slide to present from here.")
+        self._history = deque(maxlen=1024)
+        self.blank = False
+        self.paused = False
+        self.ended = False
+        self.sequence = 0
+        self._outgoing = None
+        self._enter(slide_id)
+
+    def _enter(self, slide_id, elapsed=0.0, clicks=()):
+        if slide_id not in self._slides:
+            raise ReferenceError("slide does not exist")
+        self.slide_id = slide_id
+        self._slide = self.document.slide_details(slide_id, include_elements=False)
+        self._clicks = list(clicks)
+        self._cue_count = sum(
+            t.get("trigger") == "on-click" for t in self._slide["timeline"]["tracks"]
+        )
+        self._reset_clock(elapsed)
+        self.ended = False
+
+    def _reset_clock(self, elapsed):
+        self._offset = elapsed
+        self._started = self.clock()
+
+    def _elapsed(self):
+        return self._offset + (0 if self.paused else max(0.0, self.clock() - self._started))
+
+    def _scene(self, elapsed):
+        return self.document.compile_slide(
+            self.slide_id,
+            time_seconds=elapsed,
+            event_history=self._clicks,
+            reduced_motion=self.reduced_motion,
+        )
+
+    def _visit(self, target):
+        if target is not None and target not in self._slides:
+            raise ReferenceError("slide does not exist")
+        elapsed = self._elapsed()
+        self._history.append((self.slide_id, elapsed, tuple(self._clicks)))
+        self._outgoing = (
+            self._scene(elapsed) if target is not None and not self.reduced_motion else None
+        )
+        if target is None:
+            self.ended = True
+        else:
+            self._enter(target)
+
+    @_at_show_revision
+    def control(self, action, *, target=None, expected_sequence=None):
+        if expected_sequence is not None and expected_sequence != self.sequence:
+            raise ConflictError("Show position changed. Try again.")
+        if action == "blank":
+            self.blank = not self.blank
+        elif action == "pause":
+            self._reset_clock(self._elapsed())
+            self.paused = not self.paused
+        elif action == "back":
+            if not self.ended and self._clicks:
+                self._reset_clock(self._clicks.pop()["time"])
+                self._outgoing = None
+            elif self._history:
+                self._enter(*self._history.pop())
+                self._outgoing = None
+        elif self.ended:
+            return
+        elif action == "next":
+            if len(self._clicks) < self._cue_count:
+                self._clicks.append({"kind": "click", "time": self._elapsed()})
+            else:
+                remaining = self._order[self._order.index(self.slide_id) + 1 :]
+                self._visit(next((s for s in remaining if not self._slides[s]["hidden"]), None))
+        elif action == "jump":
+            if target not in self._slides:
+                raise ReferenceError("slide does not exist")
+            self._visit(target)
+        elif action == "activate":
+            commands = self._scene(self._elapsed())["commands"]
+            hit = next((c for c in commands if c["id"] == target and "action" in c), None)
+            if self.blank or hit is None or hit["style"].get("opacity", 1) == 0:
+                raise ValidationError("This object has no visible slide link.")
+            self._visit(hit["action"]["slide_id"])
+        else:
+            raise ValidationError("unknown show control")
+        self.sequence += 1
+
+    @_at_show_revision
+    def frame(self, *, presenter=False, since=None):
+        elapsed = self._elapsed()
+        transition = (
+            evaluate_transition(self._slide["transition"], elapsed) if self._outgoing else None
+        )
+        if transition and transition["progress"] >= 1:
+            self._outgoing = transition = None
+        moving = not (self.paused or self.blank or self.ended) and (
+            transition is not None
+            or elapsed
+            < active_until(self._slide["timeline"], elapsed, self._clicks, self.reduced_motion)
+        )
+        result = {
+            "sequence": self.sequence,
+            "moving": moving,
+            "slide_id": self.slide_id,
+            "blank": self.blank,
+            "ended": self.ended,
+            "paused": self.paused,
+        }
+        if since != self.sequence or moving:
+            result["scene"] = None if self.blank or self.ended else self._scene(elapsed)
+            if result["scene"] and transition:
+                result.update(transition=transition, outgoing=self._outgoing)
+        if presenter:
+            result.update(
+                title=self._slide["title"],
+                notes=deepcopy(self._slide["notes"]),
+                cue=len(self._clicks),
+                cue_count=self._cue_count,
+                number=self._order.index(self.slide_id) + 1,
+                total=len(self._order),
+            )
+        return result

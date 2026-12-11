@@ -5,6 +5,7 @@ from copy import deepcopy
 
 from .spt_animations import evaluate_track, validate_track
 from .utils.spt_errors import ValidationError
+from .utils.spt_helpers import finite
 
 
 def validate_timeline(value, *, object_ids, max_tracks=10_000, max_keyframes=200_000):
@@ -12,7 +13,6 @@ def validate_timeline(value, *, object_ids, max_tracks=10_000, max_keyframes=200
         raise ValidationError("timeline requires tracks and events")
     if len(value["tracks"]) > max_tracks: raise ValidationError("timeline track budget exceeded")
     clean = []
-    targets = set()
     count = 0; track_ids = set()
     for track in value["tracks"]:
         item = validate_track(track, object_ids=object_ids, max_keyframes=max_keyframes)
@@ -20,35 +20,74 @@ def validate_timeline(value, *, object_ids, max_tracks=10_000, max_keyframes=200
         track_ids.add(item["id"])
         count += len(item["keyframes"])
         if count > max_keyframes: raise ValidationError("timeline keyframe budget exceeded")
-        key = (item["target_id"], item["property"])
-        if key in targets and item["composition"] == "replace":
-            raise ValidationError("ambiguous replace tracks target the same property")
-        targets.add(key); clean.append(item)
+        clean.append(item)
     events = value["events"]
     if not isinstance(events, list) or any(not isinstance(e, dict) for e in events):
         raise ValidationError("timeline events must be structured records")
-    return {"tracks": sorted(clean, key=lambda x: (x["order"], x["id"])), "events": deepcopy(events)}
+    clean.sort(key=lambda x: x["order"])
+    seen = set()
+    for item in clean:
+        key = (item["target_id"], item["property"])
+        if item["composition"] == "replace" and key in seen and item["trigger"] not in {"on-click", "after-previous"}:
+            raise ValidationError("start another effect on this property on click or after the previous effect")
+        seen.add(key)
+    return {"tracks": clean, "events": deepcopy(events)}
 
 
-def evaluate_timeline(timeline, time_seconds, *, event_history=()):
-    clicks = [e for e in event_history if e.get("kind") == "click" and isinstance(e.get("time"), (int, float))]
-    state = {}
+def has_ordered_replacements(tracks):
+    seen = set()
+    for item in sorted(tracks, key=lambda t: t.get("order", 0)):
+        key = (item["target_id"], item["property"])
+        if key in seen and item.get("composition", "replace") == "replace":
+            return True
+        seen.add(key)
+    return False
+
+
+def _schedule(timeline, time_seconds, event_history, reduced_motion):
+    now = finite(time_seconds, "playhead", minimum=0)
+    clicks = [finite(e["time"], "click time", minimum=0) for e in event_history if e.get("kind") == "click"]
+    if any(left > right for left, right in zip(clicks, clicks[1:])):
+        raise ValidationError("clicks must be chronological")
+    pending = iter(t for t in clicks if t <= now)
     previous_start = previous_end = 0.0
-    for track in timeline["tracks"]:
-        trigger = track["trigger"]
-        if trigger == "absolute": start = 0.0
-        elif trigger == "with-previous": start = previous_start
-        elif trigger == "after-previous": start = previous_end
+    for track in sorted(timeline["tracks"], key=lambda item: item.get("order", 0)):
+        trigger = track.get("trigger", "absolute")
+        if trigger == "on-click": anchor = next(pending, None)
+        elif trigger == "with-previous": anchor = previous_start
+        elif trigger == "after-previous": anchor = previous_end
+        else: anchor = 0.0
+        if anchor is None:
+            previous_start = previous_end = None
         else:
-            index = sum(1 for t in timeline["tracks"] if t["order"] < track["order"] and t["trigger"] == "on-click")
-            if index >= len(clicks): continue
-            start = float(clicks[index]["time"])
-        value = evaluate_track(track, float(time_seconds), start_time=start)
-        previous_start, previous_end = start, start + track["delay"] + track["duration"] * track["repeat"]
+            previous_start = anchor + track.get("delay", 0)
+            previous_end = previous_start + (0 if reduced_motion else track.get("duration", 1) * track.get("repeat", 1))
+        yield track, anchor, previous_end
+
+
+def active_until(timeline, time_seconds, event_history, reduced_motion):
+    return max((end for _, _, end in _schedule(timeline, time_seconds, event_history, reduced_motion)
+                if end is not None), default=0.0)
+
+
+def evaluate_timeline(timeline, time_seconds, *, event_history=(), reduced_motion=False):
+    """Resolve cues in authored order. Seeking never consumes future clicks."""
+    state = {}
+    seen = set()
+    for track, anchor, _ in _schedule(timeline, time_seconds, event_history, reduced_motion):
+        key = (track["target_id"], track["property"])
+        subsequent = key in seen and track.get("composition", "replace") == "replace"
+        seen.add(key)
+        if subsequent and (anchor is None or time_seconds < anchor + track.get("delay", 0)):
+            continue
+        if anchor is None:
+            value = track["keyframes"][0]["value"] if track.get("fill", "both") in {"both", "backwards"} else None
+        else:
+            value = evaluate_track(track, time_seconds, start_time=anchor, reduced_motion=reduced_motion)
         if value is None: continue
         target = state.setdefault(track["target_id"], {})
         prop = track["property"]
-        if track["composition"] == "add" and isinstance(value, (int, float)):
+        if track.get("composition") == "add" and isinstance(value, (int, float)):
             target[prop] = target.get(prop, 0.0) + value
         else: target[prop] = value
     return state

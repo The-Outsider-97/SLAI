@@ -3,18 +3,18 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-from .spt_styles import resolve_style
+from .spt_styles import resolve_background, resolve_style
 from .spt_timeline import evaluate_timeline
 from .utils.spt_errors import ReferenceError
 
 
-def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), reduced_motion=False):
+def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), reduced_motion=False, authored=False):
     slides = {s["id"]: s for s in document["slides"]}
     slide = slides.get(slide_id)
     if slide is None: raise ReferenceError("slide does not exist")
     elements = document["elements"]
-    animated = {} if reduced_motion else evaluate_timeline(slide["timeline"], time_seconds,
-                                                            event_history=event_history)
+    animated = {} if authored else evaluate_timeline(slide["timeline"], time_seconds,
+                                                      event_history=event_history, reduced_motion=reduced_motion)
     commands = []
     def with_state(base):
         item = deepcopy(base); state = animated.get(item["id"], {})
@@ -44,11 +44,13 @@ def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), red
         style = resolve_style(document, slide, element)
         if "opacity" in state: style["opacity"] = state["opacity"]
         if "fill_color" in state: style["fill"] = state["fill_color"]
-        commands.append({"op": "draw", "id": object_id, "kind": element["kind"],
+        commands.append({"op": "draw", "id": object_id, "kind": element["kind"], "name": element["name"],
                          "bounds": element["bounds"], "transform": element["transform"],
                          "style": style, "payload": element["payload"],
                          "accessibility": element["accessibility"], "z_index": element["z_index"]})
-    commands.sort(key=lambda c: (c["z_index"], slide["object_ids"].index(c["id"])))
+        if "action" in element:
+            commands[-1]["action"] = element["action"]
+    commands.sort(key=lambda c: c["z_index"])
     return {"slide_id": slide_id, "revision": document["revision"], "canvas": deepcopy(document["canvas"]),
-            "background": deepcopy(slide["background"]), "commands": commands,
+            "background": resolve_background(document, slide), "commands": commands,
             "reading_order": list(slide["reading_order"])}
