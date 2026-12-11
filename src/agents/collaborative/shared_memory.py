@@ -784,6 +784,9 @@ class SharedMemory:
         self._ensure_open("publish")
         normalized_channel = self._normalize_channel(channel)
         payload = json_safe(message)
+        manager = sys.modules.get("src.communication.communication_integration")
+        if manager is not None:        # a channel designated by the host as carrying agent messages is recorded once
+            payload = manager.capture_publication(normalized_channel, payload)
         with self._lock:
             callbacks = self._matching_subscribers_locked(normalized_channel)
         for callback in callbacks:

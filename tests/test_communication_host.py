@@ -44,7 +44,7 @@ class HostCase(unittest.TestCase):
         self.core.classification.attach_classifier(PrivacyClassifierAdapter(self.data_id))
         self.core.activities.register(make_activity(
             'act-host', basis=LawfulBasis.LEGITIMATE_INTERESTS, purposes=('agent_coordination', 'communication_access'),
-            operations=(Operation.SHARE, Operation.STORE, Operation.RETRIEVE, Operation.PROCESS), recipients=AGENTS + ('communication_center',),
+            operations=(Operation.SHARE, Operation.STORE, Operation.RETRIEVE, Operation.PROCESS), recipients=AGENTS + ('communication_center', 'shared_memory.bus'),
             data_categories=(DataClass.PERSONAL, DataClass.NON_PERSONAL)), actor='test')
         self.addCleanup(stop_communication)
         self.addCleanup(install_communication, None)
@@ -187,6 +187,56 @@ class WorkflowTests(HostCase):
         self.assertEqual(runtime.recover()['delivered'], [])
         self.assertEqual(len(got), 1)
         self.assertEqual(len(self.stored()), 1)
+
+
+class SharedMemoryTests(HostCase):
+    def memory(self, **changes):
+        from src.agents.collaborative.shared_memory import SharedMemory
+        runtime = self.host(captured_channels=('agent.*',), **changes).start()
+        memory = SharedMemory()
+        self.addCleanup(memory.close) if hasattr(memory, 'close') else None
+        return runtime, memory
+
+    def test_a_designated_channel_is_recorded_once_sanitized_and_delivered_once(self):
+        runtime, memory = self.memory()
+        received = []
+        memory.subscribe('agent.planning', received.append, once=False)
+        count = memory.publish('agent.planning', {'note': 'contact jan.devries@example.org', 'n': 1})
+        self.assertEqual(count, 1)
+        self.assertEqual(len(received), 1)
+        records = self.stored()
+        self.assertEqual(len(records), 1)
+        self.assertNotIn('jan.devries@example.org', repr(records) + repr(received))
+        self.assertEqual(records[0]['payload']['channel'], 'agent.planning')
+
+    def test_telemetry_channels_are_not_recorded(self):
+        runtime, memory = self.memory()
+        memory.publish('task_events', {'event': 'task_started'})
+        self.assertEqual(self.stored(), [])
+
+    def test_a_subscriber_that_publishes_does_not_recurse_or_deadlock(self):
+        runtime, memory = self.memory()
+        memory.subscribe('agent.a', lambda value: memory.publish('agent.b', {'echo': value.get('n')}), once=False)
+        memory.publish('agent.a', {'n': 1})
+        self.assertEqual(len(self.stored()), 2)
+
+    def test_required_mode_refuses_to_publish_when_the_record_cannot_be_written(self):
+        from unittest import mock
+        runtime, memory = self.memory()
+        received = []
+        memory.subscribe('agent.planning', received.append, once=False)
+        with mock.patch.object(runtime.journal, 'append', side_effect=OSError('disk')):
+            with self.assertRaises(OSError):
+                memory.publish('agent.planning', {'n': 1})
+        self.assertEqual(received, [])
+
+    def test_nothing_changes_without_an_installed_runtime(self):
+        from src.agents.collaborative.shared_memory import SharedMemory
+        memory = SharedMemory()
+        received = []
+        memory.subscribe('agent.planning', received.append, once=False)
+        memory.publish('agent.planning', {'n': 1})
+        self.assertEqual(received, [{'n': 1}])
 
 
 class OperatorPolicyTests(HostCase):

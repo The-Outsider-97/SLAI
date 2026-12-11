@@ -7,6 +7,7 @@ heavy imports are lazy so that the communication core stays importable alone.
 from __future__ import annotations
 
 import hashlib
+from fnmatch import fnmatchcase
 import json
 import re
 import time
@@ -302,6 +303,39 @@ def protect_message(sender: Any, recipient: Any, message_type: str, content: dic
             raise
         logger.warning(f'Communication record skipped ({type(exc).__name__})')
         return content
+    finally:
+        _recording.reset(token)
+
+
+# -- Shared Memory channels -------------------------------------------------------------------------------
+SHARED_MEMORY_PRINCIPAL, SHARED_MEMORY_BUS = 'shared_memory', 'shared_memory.bus'
+
+
+def capture_publication(channel: Any, message: Any) -> Any:
+    """Record a Shared Memory publication on a channel the host designated as carrying agent messages.
+
+    Returns the message to deliver to subscribers (the Privacy-sanitized copy): a publication is recorded once,
+    then delivered once, by Shared Memory itself. Other channels are telemetry and are left alone (see the path
+    inventory). Re-entrant publications made while recording (a handler that publishes) are not recorded again.
+    """
+    runtime = installed_communication()
+    if (runtime is None or not runtime.captured_channels or runtime.execution_records == 'off'
+            or _recording.get() or not isinstance(message, dict) or not isinstance(channel, str)
+            or not any(fnmatchcase(channel, pattern) for pattern in runtime.captured_channels)):
+        return message
+    token = _recording.set(True)
+    try:
+        runtime.endpoint(SHARED_MEMORY_BUS)
+        record = runtime.endpoint(SHARED_MEMORY_PRINCIPAL).record(
+            SHARED_MEMORY_BUS, 'event', {'channel': channel, 'message': message}, session_id='shared_memory')
+        return record['payload']['message']
+    except PermissionError:
+        raise
+    except Exception as exc:
+        if runtime.execution_records == 'required':
+            raise
+        logger.warning(f'Shared Memory publication was not recorded ({type(exc).__name__})')
+        return message
     finally:
         _recording.reset(token)
 

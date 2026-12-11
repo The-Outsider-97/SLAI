@@ -314,7 +314,7 @@ class CommunicationRuntime:
                  authorization_scope: Callable[[Record], ContextManager] | None = None,
                  max_attempts: int = 3, retry_delay: float = 0.05, inbox_limit: int = 1000,
                  execution_records: str = 'required', lease_seconds: int = 60, max_total_attempts: int = 5,
-                 registration_policy: Callable[[str], bool] | None = None):
+                 registration_policy: Callable[[str], bool] | None = None, captured_channels: tuple[str, ...] = ()):
         if not callable(authorize) or not callable(sanitize):
             raise TypeError('A trusted policy and sanitizer are required')
         if (not 1 <= max_attempts <= 10 or not 0 <= retry_delay <= 5 or inbox_limit < 1
@@ -331,6 +331,9 @@ class CommunicationRuntime:
         self._max_attempts = max_attempts
         self._retry_delay = retry_delay
         self._inbox_limit = inbox_limit
+        if any(not isinstance(pattern, str) or not 0 < len(pattern) <= 128 for pattern in captured_channels):
+            raise ValueError('Invalid captured channel pattern')
+        self.captured_channels = tuple(captured_channels)   # Shared Memory channels that carry agent messages
         self._registration_policy = registration_policy   # who may hold an address at all (composition root)
         self._lease_seconds = lease_seconds           # must outlast one handler run, retries included
         self._max_total_attempts = max_total_attempts  # across restarts, enforced by the journal's claims

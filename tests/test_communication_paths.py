@@ -1,0 +1,80 @@
+"""Every call site of a communication primitive is classified, and the denominators are explicit."""
+import ast
+import functools
+import os
+import unittest
+from collections import Counter
+from pathlib import Path
+
+from src.communication.communication_paths import INVENTORY, PRIMITIVES
+
+ROOT = Path(__file__).resolve().parent.parent
+SKIP = ('/tests/', 'src/communication/')
+
+
+@functools.lru_cache(maxsize=1)
+def _sites():
+    found = Counter()
+    for top in ('src', 'applications'):
+        for directory, folders, files in os.walk(ROOT / top):
+            folders[:] = [name for name in folders if name not in ('node_modules', 'dist', '__pycache__', '.git')]
+            for name in files:
+                if name.endswith('.py'):
+                    _scan(Path(directory) / name, found)
+    return found
+
+
+def call_sites():
+    return _sites()
+
+
+def _scan(path, found):
+    relative = path.relative_to(ROOT).as_posix()
+    if any(part in '/' + relative for part in SKIP) or path.name.startswith('test_'):
+        return
+    try:
+        tree = ast.parse(path.read_text(encoding='utf-8', errors='ignore'))
+    except SyntaxError:
+        return
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in PRIMITIVES:
+            found[(relative, node.func.attr)] += 1
+
+
+class PathInventoryTests(unittest.TestCase):
+    def test_every_call_site_of_a_primitive_is_classified(self):
+        classified = {(entry.file, entry.primitive) for entry in INVENTORY}
+        unclassified = sorted(set(call_sites()) - classified)
+        self.assertEqual(unclassified, [], 'Classify new communication paths in communication_paths.INVENTORY '
+                                           '(a message must use the protected contract)')
+
+    def test_the_inventory_names_no_path_that_no_longer_exists(self):
+        stale = sorted((entry.file, entry.primitive) for entry in INVENTORY if (entry.file, entry.primitive) not in call_sites())
+        self.assertEqual(stale, [])
+
+    def test_a_message_path_is_never_exempt(self):
+        for entry in INVENTORY:
+            if entry.classification == 'message':
+                self.assertIn(entry.status, ('covered', 'designated'), entry)
+            if entry.status in ('covered', 'designated', 'governed'):
+                self.assertTrue(entry.via, entry)
+            if entry.status == 'exempt':
+                self.assertTrue(entry.why, entry)
+
+    def test_the_mechanisms_named_exist(self):
+        from src.communication import communication_integration
+        for entry in INVENTORY:
+            if entry.via in ('protect_message', 'capture_publication'):
+                self.assertTrue(callable(getattr(communication_integration, entry.via)), entry)
+
+    def test_denominators(self):
+        sites = call_sites()
+        by_status = Counter(entry.status for entry in INVENTORY)
+        self.assertEqual(sum(by_status.values()), len(INVENTORY))
+        self.assertEqual(len(sites), len(INVENTORY))
+        print(f"\ncommunication paths: {len(INVENTORY)} classified of {len(sites)} call-site groups "
+              f"({sum(sites.values())} calls); {dict(by_status)}")
+
+
+if __name__ == '__main__':
+    unittest.main()

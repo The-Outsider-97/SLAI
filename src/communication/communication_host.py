@@ -26,7 +26,8 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from logs.logger import get_logger
-from .communication_integration import (GovernanceCommunication, PrivacySanitizer, safe_identifier)
+from .communication_integration import (SHARED_MEMORY_BUS, SHARED_MEMORY_PRINCIPAL, GovernanceCommunication,
+                                        PrivacySanitizer, safe_identifier)
 from .communication_manager import CommunicationRuntime, install_communication, installed_communication
 from .communication_storage import CommunicationJournal
 
@@ -60,6 +61,7 @@ class HostSettings:
     activity_id: str | None = None           # an activity registered in Governance by the controller
     destination_country: str | None = None
     agents: tuple[str, ...] = ()             # extra approved endpoint names (applications, runtimes)
+    captured_channels: tuple[str, ...] = ()    # Shared Memory channels whose publications carry agent messages
     identity_ttl: int = 300
     lease_seconds: int = 60
 
@@ -79,6 +81,8 @@ class HostSettings:
             if env.get(variable):
                 values[key] = env[variable]
         known = {key: values[key] for key in cls.__dataclass_fields__ if key in values and values[key] is not None}
+        if 'captured_channels' in known:
+            known['captured_channels'] = tuple(str(name) for name in known['captured_channels'])
         if 'agents' in known:
             known['agents'] = tuple(safe_identifier(name) for name in known['agents'])
         return cls(**known)
@@ -227,12 +231,14 @@ class CommunicationHost:
             journal, authorize=policy.authorize, sanitize=self._sanitizer or PrivacySanitizer(),
             authorization_scope=policy.scope, lease_seconds=settings.lease_seconds,
             execution_records='required' if settings.mode == 'required' else 'best_effort',
-            registration_policy=self._may_register)
+            registration_policy=self._may_register, captured_channels=settings.captured_channels)
         return _Parts(journal, runtime, core, policy)
 
     def _approved(self, agent: str) -> bool:
         if agent in self._revoked:
             return False
+        if agent in (SHARED_MEMORY_PRINCIPAL, SHARED_MEMORY_BUS):
+            return bool(self.settings.captured_channels)       # approved exactly when channels are designated
         return agent in self.settings.agents or agent in self._agent_names()
 
     def _may_register(self, agent: str) -> bool:
