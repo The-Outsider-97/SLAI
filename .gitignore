@@ -60,3 +60,7 @@ fastlane/report.xml
 fastlane/Preview.html
 fastlane/screenshots/**/*.png
 fastlane/test_output
+
+# Local domain-model datasets, runs and promoted pairs (never published implicitly)
+data/domain_models/
+src/agents/stem/models/domain_pairs/

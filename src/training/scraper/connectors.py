@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import Iterator, Optional
 
 from .net import HttpClient, FetchError
@@ -33,6 +35,31 @@ class Candidate:
     attribution: str = ""  # author/credit string kept in the ledger, never in the .sldc
     meta: dict = field(default_factory=dict)
     alt_urls: tuple = ()
+
+
+class Deferred(Exception):
+    """An item cannot be fetched yet (not a failure); retry after ``delay`` seconds."""
+
+    def __init__(self, message: str, delay: float):
+        super().__init__(message)
+        self.delay = delay
+
+
+def ncbi_peak_wait(now: float) -> float:
+    """Seconds until NCBI's peak hours end, or 0 outside them. NCBI asks that scripts making more
+    than 100 requests avoid Monday-Friday 05:00-21:00 US Eastern. The US daylight-saving rule is
+    applied here because Windows Python often has no time-zone database."""
+    utc = datetime.fromtimestamp(now, timezone.utc)
+
+    def sunday(month: int, nth: int, hour: int) -> datetime:
+        first = datetime(utc.year, month, 1, tzinfo=timezone.utc)
+        return first + timedelta(days=(6 - first.weekday()) % 7 + 7 * (nth - 1), hours=hour)
+
+    summer = sunday(3, 2, 7) <= utc < sunday(11, 1, 6)
+    eastern = utc - timedelta(hours=4 if summer else 5)
+    if eastern.weekday() >= 5 or not 5 <= eastern.hour < 21:
+        return 0.0
+    return (eastern.replace(hour=21, minute=0, second=0, microsecond=0) - eastern).total_seconds()
 
 
 def classify_license(value: str) -> str:
@@ -162,9 +189,28 @@ class ArXiv(Connector):
 
 # ----------------------------------------------------------------------------- Europe PMC
 class PMC(Connector):
+    """Europe PMC for discovery and full text. Its XML for scanned back issues holds only page
+    images, so their OCR text is read from NCBI's PMC OAI-PMH service (``scanned_ocr``)."""
     name = "pmc"
-    hosts = ("www.ebi.ac.uk",)
+    hosts = ("www.ebi.ac.uk", "pmc.ncbi.nlm.nih.gov")
     requires_attribution_optin = False  # CC0 articles pass by default; CC BY ones are policy-blocked
+    clock = staticmethod(time.time)
+
+    def fetch(self, client, cand):
+        data = super().fetch(client, cand)
+        if not self.config.get("scanned_ocr", True) or b"scanned-page" not in data:
+            return data
+        if self.config.get("ncbi_off_peak_only", True):
+            wait = ncbi_peak_wait(self.clock())
+            if wait:
+                raise Deferred("scanned article: waiting for NCBI off-peak hours", wait)
+        base = self.base or "https://pmc.ncbi.nlm.nih.gov"
+        number = cand.ident.rsplit("PMC", 1)[-1]
+        record = client.get(f"{base}/api/oai/v1/mh/?verb=GetRecord"
+                            f"&identifier=oai:pubmedcentral.nih.gov:{number}&metadataPrefix=pmc").body
+        if b"pmc-ocr-text" not in record:
+            raise FetchError(f"no OCR text at NCBI for {cand.ident}", status=404)
+        return record
 
     def parse(self, payload: dict) -> tuple[list[Candidate], str]:
         out = []
@@ -201,7 +247,7 @@ class InternetArchive(Connector):
 
     def parse(self, payload: dict) -> list[Candidate]:
         out = []
-        for d in payload.get("response", {}).get("docs", []):
+        for d in payload.get("items", []):
             lic = classify_license(d.get("licenseurl", "")) if d.get("licenseurl") else \
                 classify_license(d.get("possible-copyright-status", ""))
             ident = d.get("identifier")
@@ -216,13 +262,19 @@ class InternetArchive(Connector):
         return out
 
     def discover(self, client, cursor, limit):
+        """The cursor-based scrape API: ``advancedsearch.php`` stops at 10,000 results."""
         base = self.base or "https://archive.org"
-        page = int(cursor or 1)
+        if cursor.isdigit():  # page number stored by the old paging code: start again (known items are skipped)
+            cursor = ""
         q = self.config.get("query", "mediatype:texts AND possible-copyright-status:NOT_IN_COPYRIGHT AND language:eng")
-        url = (f"{base}/advancedsearch.php?q={urllib.parse.quote(q)}&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=language"
-               f"&fl[]=licenseurl&fl[]=possible-copyright-status&rows=50&page={page}&output=json")
-        cands = self.parse(json.loads(client.get(url, cap=8_000_000).body))
-        return cands, str(page + 1) if cands else ""
+        url = (f"{base}/services/search/v1/scrape?q={urllib.parse.quote(q)}"
+               "&fields=identifier,title,creator,language,licenseurl,possible-copyright-status&count=100")  # 100 is the minimum
+        if cursor:
+            url += f"&cursor={urllib.parse.quote(cursor)}"
+        payload = json.loads(client.get(url, cap=8_000_000).body)
+        if "items" not in payload:  # an error body must not look like the end of the results
+            raise ValueError(f"unexpected scrape response: {str(payload)[:150]}")
+        return self.parse(payload), payload.get("cursor", "")
 
 
 # ------------------------------------------------------------------------------ URL lists
