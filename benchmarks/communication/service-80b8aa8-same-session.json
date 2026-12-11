@@ -1,0 +1,99 @@
+{
+  "python": "3.12.13",
+  "cpus": 2,
+  "platform": "Linux",
+  "send": {
+    "n": 60,
+    "median_ms": 7.956,
+    "p95_ms": 10.145,
+    "mean_ms": 8.0
+  },
+  "by_size": {
+    "100": {
+      "append": {
+        "n": 40,
+        "median_ms": 5.425,
+        "p95_ms": 7.739,
+        "mean_ms": 5.784
+      },
+      "view_first_page_25": {
+        "n": 3,
+        "median_ms": 369.527,
+        "p95_ms": 369.527,
+        "mean_ms": 364.541
+      },
+      "view_session_filter": {
+        "n": 3,
+        "median_ms": 353.308,
+        "p95_ms": 353.308,
+        "mean_ms": 352.635
+      },
+      "disk_files": 280,
+      "disk_bytes": 700651
+    },
+    "500": {
+      "append": {
+        "n": 400,
+        "median_ms": 5.451,
+        "p95_ms": 7.134,
+        "mean_ms": 5.725
+      },
+      "view_first_page_25": {
+        "n": 3,
+        "median_ms": 343.246,
+        "p95_ms": 343.246,
+        "mean_ms": 357.652
+      },
+      "view_session_filter": {
+        "n": 3,
+        "median_ms": 371.927,
+        "p95_ms": 371.927,
+        "mean_ms": 370.653
+      },
+      "disk_files": 1093,
+      "disk_bytes": 2792752
+    },
+    "2000": {
+      "append": {
+        "n": 1500,
+        "median_ms": 5.423,
+        "p95_ms": 7.604,
+        "mean_ms": 5.81
+      },
+      "view_first_page_25": {
+        "n": 3,
+        "median_ms": 374.816,
+        "p95_ms": 374.816,
+        "mean_ms": 380.593
+      },
+      "view_session_filter": {
+        "n": 3,
+        "median_ms": 381.281,
+        "p95_ms": 381.281,
+        "mean_ms": 384.346
+      },
+      "disk_files": 4105,
+      "disk_bytes": 10530232
+    }
+  },
+  "concurrent_4x50_append": {
+    "n": 200,
+    "median_ms": 37.794,
+    "p95_ms": 53.936,
+    "mean_ms": 36.986,
+    "wall_s": 2.46
+  },
+  "append_during_human_reads": {
+    "n": 15,
+    "median_ms": 5.273,
+    "p95_ms": 18.907,
+    "mean_ms": 40.398
+  },
+  "rotate_keys": {
+    "n": 5,
+    "median_ms": 9.368,
+    "p95_ms": 9.389,
+    "mean_ms": 9.319
+  },
+  "peak_rss_mb": 178.2
+}

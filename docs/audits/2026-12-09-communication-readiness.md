@@ -1,5 +1,8 @@
 # SLAI Communication: findings, coverage, performance and readiness (9 December 2026)
 
+> Superseded in part by [`2026-12-11-communication-centralization.md`](2026-12-11-communication-centralization.md): a host composition now
+> activates the runtime, delivery is a state machine and call sites are inventoried. The findings below remain the 9 December record.
+
 ## Verdict
 
 **Not production ready.** The subsystem works and its security properties are tested on Linux with real SLDC cryptography.

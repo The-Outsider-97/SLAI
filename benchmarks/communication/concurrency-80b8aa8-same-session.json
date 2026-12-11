@@ -1,0 +1,51 @@
+{
+  "warm_1_writers_200_appends": {
+    "n": 200,
+    "median_ms": 4.667,
+    "p95_ms": 6.087,
+    "max_ms": 14.2,
+    "wall_s": 0.97,
+    "per_s": 205
+  },
+  "warm_4_writers_200_appends": {
+    "n": 200,
+    "median_ms": 37.746,
+    "p95_ms": 44.943,
+    "max_ms": 63.7,
+    "wall_s": 1.91,
+    "per_s": 105
+  },
+  "login": {
+    "n": 5,
+    "median_ms": 357.462,
+    "p95_ms": 365.702,
+    "max_ms": 376.1
+  },
+  "search_first_page_25": {
+    "n": 20,
+    "median_ms": 29.863,
+    "p95_ms": 36.214,
+    "max_ms": 38.0
+  },
+  "search_session_filter_25": {
+    "n": 20,
+    "median_ms": 30.207,
+    "p95_ms": 35.563,
+    "max_ms": 37.7
+  },
+  "export_session_~240_records": {
+    "n": 3,
+    "median_ms": 598.119,
+    "p95_ms": 598.119,
+    "max_ms": 610.0
+  },
+  "cold_open_ms": {
+    "n": 3,
+    "median_ms": 504.005,
+    "p95_ms": 504.005,
+    "max_ms": 522.1
+  },
+  "verify_deep_ms": 4903.3,
+  "records": 2405,
+  "ledger_entries": 2463
+}
