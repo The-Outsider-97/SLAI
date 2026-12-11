@@ -161,6 +161,19 @@ def _run(args) -> int:
         raise ValueError('Root fingerprint required')
     journal = CommunicationJournal(args.service_dir, args.trusted_root, credentials_path=args.credentials,
                                    anchor_dir=args.anchor_dir)
+    read_policy = None
+    if name in ('view', 'export'):
+        # Reading is a disclosure: when Governance policy is on for this host it applies to the CLI as well.
+        from .communication_host import HostSettings, operator_policies, settings_from_config
+        settings = settings_from_config()
+        if settings.mode != 'off':
+            settings = HostSettings(**{**settings.__dict__, 'service_dir': str(args.service_dir),
+                                       'trusted_root': args.trusted_root,
+                                       'credentials': str(args.credentials) if args.credentials else None,
+                                       'anchor_dir': str(args.anchor_dir) if args.anchor_dir else None})
+            host = operator_policies(settings)
+            if host is not None:
+                journal, read_policy = host.journal, host.read_policy('communication_cli')
     if name == 'add-user':
         journal.add_user(args.user, _passphrase(args.user), _scope_value(args), permissions=args.permissions,
                          expires_at=args.expires_at, principal_id=args.principal_id)
@@ -239,13 +252,14 @@ def _run(args) -> int:
         _print(journal.reconcile_tombstones(args.source, apply=args.apply))
     elif name == 'view':
         _print(journal.view(args.user, _hidden_input('Passphrase: '), limit=args.limit, after=args.after,
-                            **_filters(args)))
+                            authorize_read=read_policy, **_filters(args)))
     elif name == 'export':
         if args.output.exists():
             raise FileExistsError('Output exists')
         token = journal.login(args.user, _hidden_input('Passphrase: '))['token']
         try:
-            result = journal.export(token, _passphrase('the export file'), limit=args.limit, **_filters(args))
+            result = journal.export(token, _passphrase('the export file'), limit=args.limit,
+                                    authorize_read=read_policy, **_filters(args))
         finally:
             journal.logout(token)
         write_private_bytes(args.output, result['package'])
@@ -284,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
     except CommunicationIntegrityError as exc:
         print(f'Integrity failure: {exc}. Do not modify the service; preserve it and run verify.')
         return 2
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
         print(f'Communication operation failed ({type(exc).__name__}). Check credentials, permissions and inputs; '
               'inspect status/audit before retrying administrative changes.')
         return 1

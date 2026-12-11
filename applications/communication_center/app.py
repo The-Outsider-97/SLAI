@@ -79,17 +79,35 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 2
     try:
-        verifier = None
-        if args.governance_state:
-            from src.agents.governance.core import GovernanceCore
-            verifier = GovernanceCore.shared(args.governance_state).identity.verify
-        journal = CommunicationJournal(Path(args.service_dir), args.trusted_root, identity_verifier=verifier,
-                                       credentials_path=Path(args.credentials) if args.credentials else None,
-                                       anchor_dir=Path(args.anchor_dir) if args.anchor_dir else None)
+        from src.communication.communication_host import (CommunicationStartupError, HostSettings, operator_policies,
+                                                          settings_from_config)
+        settings = settings_from_config()
+        overrides = {key: value for key, value in dict(
+            service_dir=args.service_dir, trusted_root=args.trusted_root, credentials=args.credentials,
+            anchor_dir=args.anchor_dir, governance_state=args.governance_state).items() if value}
+        settings = HostSettings(**{**settings.__dict__, **overrides})
+        host = None
+        if settings.mode != "off":
+            try:
+                host = operator_policies(settings)
+            except CommunicationStartupError as exc:
+                print(f"{TITLE} will not start: {exc}", file=sys.stderr)
+                return 1
+        if host is not None:
+            journal, read_policy, admin_policy = host.journal, host.read_policy(), host.admin_policy()
+        else:
+            verifier = None
+            if args.governance_state:
+                from src.agents.governance.core import GovernanceCore
+                verifier = GovernanceCore.shared(args.governance_state).identity.verify
+            journal = CommunicationJournal(Path(args.service_dir), args.trusted_root, identity_verifier=verifier,
+                                           credentials_path=Path(args.credentials) if args.credentials else None,
+                                           anchor_dir=Path(args.anchor_dir) if args.anchor_dir else None)
+            read_policy = admin_policy = None
         journal.status()                                   # fail at start-up, not at the first sign-in
         token = args.token or secrets.token_urlsafe(32)
         port = DEFAULT_PORT if args.port is None else args.port
-        server = listen(lambda chosen: build_server(CommunicationCenter(journal), token, client_dir=client_dir,
+        server = listen(lambda chosen: build_server(CommunicationCenter(journal, authorize_read=read_policy, governance=admin_policy), token, client_dir=client_dir,
                                                     host=args.host, port=chosen), port, fallback=args.port_fallback)
     except UpgradeRequired:
         print("This service uses an older format; run the upgrade command first.", file=sys.stderr)
@@ -99,6 +117,8 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 1
     notes = [] if args.anchor_dir else ["No --anchor-dir: removal of the newest ledger entries cannot be detected."]
+    if host is None:
+        notes.append("Governance policy is off (communication.mode): reading is limited by each account's scope only.")
     return serve(server, title=TITLE, version=__version__, url=f"http://127.0.0.1:{server.port}/?token={token}",
                  details=[("Service", args.service_dir)], notes=notes, open_browser=not args.no_browser,
                  slug=SLUG, token=token, ready_line=args.ready_line, exit_with_parent=args.exit_on_stdin_close)

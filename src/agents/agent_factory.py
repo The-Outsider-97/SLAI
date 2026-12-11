@@ -1146,7 +1146,12 @@ class AgentFactory:
         if runtime is not None and isinstance(name, str):
             name = safe_identifier(name)
             if not runtime.is_registered(name):
-                runtime.register(name)
+                try:
+                    runtime.register(name)
+                except PermissionError:
+                    if runtime.execution_records == "required":
+                        raise                      # production: an agent that may not communicate is not created
+                    logger.warning("Agent %s is not approved for protected communication", name)
 
     def create(self, agent_type: str, shared_memory: Any = None, **kwargs: Any) -> Any:
         """Create or retrieve an agent instance by registered agent type.

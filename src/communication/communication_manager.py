@@ -313,7 +313,8 @@ class CommunicationRuntime:
                  sanitize: Callable[[Record], Record],
                  authorization_scope: Callable[[Record], ContextManager] | None = None,
                  max_attempts: int = 3, retry_delay: float = 0.05, inbox_limit: int = 1000,
-                 execution_records: str = 'required', lease_seconds: int = 60, max_total_attempts: int = 5):
+                 execution_records: str = 'required', lease_seconds: int = 60, max_total_attempts: int = 5,
+                 registration_policy: Callable[[str], bool] | None = None):
         if not callable(authorize) or not callable(sanitize):
             raise TypeError('A trusted policy and sanitizer are required')
         if (not 1 <= max_attempts <= 10 or not 0 <= retry_delay <= 5 or inbox_limit < 1
@@ -330,6 +331,7 @@ class CommunicationRuntime:
         self._max_attempts = max_attempts
         self._retry_delay = retry_delay
         self._inbox_limit = inbox_limit
+        self._registration_policy = registration_policy   # who may hold an address at all (composition root)
         self._lease_seconds = lease_seconds           # must outlast one handler run, retries included
         self._max_total_attempts = max_total_attempts  # across restarts, enforced by the journal's claims
         self._agents: dict[str, _Registration] = {}
@@ -341,6 +343,8 @@ class CommunicationRuntime:
                  idempotent: bool = False) -> AgentEndpoint:
         """Admit one agent. A second registration of a live name is refused (impersonation)."""
         identifier(agent_id)
+        if self._registration_policy is not None and self._registration_policy(agent_id) is not True:
+            raise PermissionError('Agent is not approved to communicate')
         with self._lock:
             if agent_id in self._agents:
                 raise PermissionError('Agent identifier is already registered')
