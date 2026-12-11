@@ -21,7 +21,7 @@ except ImportError as exc:
 
 PASSWORD = 'fixture-reader-passphrase-01'
 ALL = dict(agents=['*'], sessions=['*'], kinds=['*'], classifications=['*'])
-AGENTS = ('orchestrator', 'planning', 'specialist', 'provenance')
+AGENTS = ('orchestrator', 'planning', 'specialist', 'provenance', 'application', 'runtime', 'Planner')
 
 
 @unittest.skipIf(UNAVAILABLE, UNAVAILABLE or '')
@@ -237,6 +237,69 @@ class SharedMemoryTests(HostCase):
         memory.subscribe('agent.planning', received.append, once=False)
         memory.publish('agent.planning', {'n': 1})
         self.assertEqual(received, [{'n': 1}])
+
+
+class ApplicationTests(HostCase):
+    """An application launcher starts the host, then drives a real agent call through AgentHub."""
+
+    class FakeAgent:
+        name = 'Planner'
+
+        def perform_task(self, payload):
+            return {'status': 'ok', 'result': {'plan': 'p'}}
+
+    def hub(self):
+        from types import SimpleNamespace
+        from applications.tools.agents import AgentHub, AgentSpec
+        module = SimpleNamespace(Planner=lambda memory, _: self.FakeAgent())
+        hub = AgentHub([AgentSpec('planner', 'Planner', 'planner', 'Planner')], importer=lambda name: module)
+        hub._memory = object()
+        return hub
+
+    def environment(self):
+        return {'SLAI_COMMUNICATION_MODE': 'required', 'SLAI_COMM_SERVICE_DIR': str(self.service),
+                'SLAI_COMM_TRUSTED_ROOT': self.pin, 'SLAI_COMM_TENANT': 't1', 'SLAI_COMM_ACTIVITY': 'act-host',
+                'SLAI_COMM_DESTINATION': 'NL', 'SLAI_GOVERNANCE_STATE': str(self.base / 'governance')}
+
+    def test_required_launcher_records_an_application_to_agent_workflow(self):
+        from unittest import mock
+        from applications.tools.communication import start_for_application
+        hub = self.hub()
+        with mock.patch.dict(os.environ, self.environment()), \
+                mock.patch('src.communication.communication_host._shared_core', return_value=self.core):
+            host, notice = start_for_application(hub)
+            self.addCleanup(host.stop)
+            self.assertIsNone(notice)
+            self.assertEqual(hub.call('planner', {'operation': 'plan'}), {'plan': 'p'})
+        senders = {(record['sender'], record['recipient'], record['kind']) for record in self.stored()}
+        self.assertIn(('application', 'Planner', 'task'), senders)
+        self.assertIn(('Planner', 'application', 'response'), senders)
+
+    def test_required_launcher_refuses_without_prerequisites(self):
+        from unittest import mock
+        from applications.tools.communication import start_for_application
+        environment = dict(self.environment(), SLAI_COMM_ACTIVITY='missing')
+        with mock.patch.dict(os.environ, environment), \
+                mock.patch('src.communication.communication_host._shared_core', return_value=self.core):
+            with self.assertRaises(CommunicationStartupError):
+                start_for_application(self.hub())
+        self.assertIsNone(installed_communication())
+
+    def test_diagnostic_launcher_starts_the_application_with_a_notice(self):
+        from unittest import mock
+        from applications.tools.communication import start_for_application
+        environment = dict(self.environment(), SLAI_COMMUNICATION_MODE='diagnostic', SLAI_COMM_ACTIVITY='missing')
+        with mock.patch.dict(os.environ, environment), \
+                mock.patch('src.communication.communication_host._shared_core', return_value=self.core):
+            host, notice = start_for_application(self.hub())
+        self.assertIsNone(host)
+        self.assertIn('Protected communication is off', notice)
+
+    def test_off_changes_nothing(self):
+        from unittest import mock
+        from applications.tools.communication import start_for_application
+        with mock.patch.dict(os.environ, {'SLAI_COMMUNICATION_MODE': 'off'}):
+            self.assertEqual(start_for_application(self.hub()), (None, None))
 
 
 class OperatorPolicyTests(HostCase):

@@ -7,8 +7,10 @@ audited service.
 It is not an agent, a router, a file format or a policy engine. Privacy detects, Governance decides, the identity authority
 authenticates, SLDC does the cryptography, and LSTP defines packet semantics.
 
-**Status (9 December 2026): not yet production ready.** The subsystem works and is tested on Linux. It has not run on Windows,
-no SLAI launcher installs the runtime yet, and legal compliance is not established. The findings, coverage matrix, benchmarks and
+**Status (11 December 2026): not yet production ready.** The subsystem works and is tested on Linux. It has not run on Windows,
+and legal compliance is not established. Since 9 December a host composition installs the runtime (`communication_host.py`), the
+Communication Center and the command line apply Governance policy, delivery is a durable state machine, and every call site of a
+messaging primitive is classified by a test. GitHub Actions has never executed these tests (account billing lock). The findings, coverage matrix, benchmarks and
 the full assessment are in [`docs/audits/2026-12-09-communication-readiness.md`](../../docs/audits/2026-12-09-communication-readiness.md).
 
 ## Contents
@@ -36,6 +38,8 @@ src/communication/
   communication_integration.py   Privacy, Governance, agent, application, asset and LSTP adapters
   communication_migration.py     import of older JSON and SQLite records
   communication_service.py       Linux Unix-socket host for isolated readers and senders
+  communication_host.py          composition root: off/diagnostic/required modes, lifecycle, Governance policy adapters
+  communication_paths.py         inventory of every messaging call site and how it is covered
 ```
 
 The core needs Python 3.10 or later and `cryptography`. Governance, Privacy and LSTP are imported only by the adapters that use them.
@@ -96,38 +100,39 @@ data only report what they would do until `--apply` is given.
 
 ## Runtime integration
 
-Nothing is recorded until the process that composes SLAI installs a runtime. **No launcher in the repository does this yet.**
-The supported composition lets Privacy sanitize and Governance authorize every message:
+Nothing is recorded until the process that composes SLAI installs a runtime. **`communication_host.py` is that composition root**:
+it composes the journal, Governance (identity authority, Privacy classifier, registered processing activity, effect boundary) and the
+Privacy sanitizer. It adds no second policy engine, identity authority or journal.
 
 ```python
-from pathlib import Path
-from src.agents.governance.classification_evidence import PrivacyClassifierAdapter
-from src.agents.governance.core import GovernanceCore
-from src.agents.privacy.data_id import DataID
-from src.communication import install_communication
-from src.communication.communication_integration import PrivacySanitizer, governed_runtime
-from src.communication.communication_storage import CommunicationJournal
-
-core = GovernanceCore.shared(governance_state_dir)          # your Governance deployment and master key
-data_id = DataID()
-core.classification.attach_classifier(PrivacyClassifierAdapter(data_id))
-
-def identity_for(agent: str):
-    # How agent identities are issued is a deployment decision. The principal must be "agent:<name>".
-    token = core.identity.issue(f"agent:{agent}", TENANT, actor_type="agent", ttl_seconds=60)
-    return core.identity.verify(token)
-
-journal = CommunicationJournal(Path(service_dir), root_pin, credentials_path=credentials, anchor_dir=anchors)
-install_communication(governed_runtime(journal, core, tenant_id=TENANT, identity_for=identity_for,
-                                       activity_id="act-comm", destination_country="NL",
-                                       sanitizer=PrivacySanitizer(data_id)))
+from src.communication.communication_host import factory_agent_names, start_communication, stop_communication
+host = start_communication(agent_names=factory_agent_names(agent_factory))   # settings: config section "communication" + environment
+runtime = host.runtime        # None in mode "off"
+...
+host.health()                 # mode, state, journal status, undelivered count, last recovery
+host.restart()                # stop, start, recover(); stop_communication() on shutdown
 ```
 
-Before the first message you must register the processing activity (`act-comm` here) in Governance with a lawful basis, the purpose
-`agent_coordination`, the operations `SHARE` and `STORE`, and **every recipient name**, including `runtime` and `application`.
-Without it Governance refuses content it cannot establish as non-personal, and with the default `execution_records="required"`
-agent executions are refused too. Start a trial with `execution_records="best_effort"` if that is too strict, knowing that failed
-records are then only logged.
+| Setting (config `communication.*` or environment) | Meaning |
+|---|---|
+| `mode` / `SLAI_COMMUNICATION_MODE` | `off` (default: nothing installed), `diagnostic` (a missing prerequisite logs and leaves communication off; failed records are logged), `required` (production: a missing prerequisite refuses to start; work whose required record cannot be persisted is withheld) |
+| `service_dir`, `trusted_root`, `credentials`, `anchor_dir` / `SLAI_COMM_SERVICE_DIR` ... | The pinned journal. The root pin comes from you, never from the service directory |
+| `governance_state`, `tenant_id`, `activity_id`, `destination_country` | Governance state, the tenant, and the **already registered** processing activity. The host never invents a lawful basis, identity or approval |
+| `agents` | Extra endpoint names (applications, runtimes). Agent types of the factory are approved through `agent_names` |
+| `captured_channels` | Shared Memory channel patterns whose publications carry agent messages (recorded once, then delivered once) |
+
+Rules the host enforces: one runtime per process (a second start is refused, `stop()` removes the endpoints); only approved names get an
+endpoint and a name cannot be registered twice; identities are minted per message for approved, registered, non-revoked agents only
+(`host.revoke(agent)`); queued messages are authorized again when the recipient consumes them; required mode refuses to start without the
+identity key, the Privacy classifier, the pin and an active registered activity. Register every recipient, including `shared_memory.bus`
+when channels are captured, in that activity.
+
+The Communication Center and `python -m src.communication view|export` apply the same Governance policy to every disclosure and
+administrative action when the mode is not `off` (`host.read_policy()`, `host.admin_policy()`); in `required` mode they refuse to start
+or run without it instead of falling back to scope-only access. Human sign-in proves who is asking; it does not authorize disclosure.
+The Linux reader socket requires its `authorize_read` policy by construction.
+
+Manual composition (tests, special hosts) remains possible with `governed_runtime(...)`; register the activity first.
 
 Once installed:
 
@@ -155,13 +160,28 @@ for item in worker.receive():
 runtime.recover()       # after a restart: deliver recorded-but-undelivered messages
 ```
 
-Delivery rules: the record is committed before the recipient sees it. A `DeliveryError` carries the ID of a message that is
-recorded but not known to be delivered. Handlers run in the sender's thread and are retried (at most 10 times) only when they
-raise `RetryableDelivery`. `recover()` repeats uncertain deliveries only to recipients registered as `idempotent`, and evaluates
-policy again. The same `idempotency_key` never records twice.
+Delivery rules: the record is committed before the recipient sees it, together with a **claim**: a ledger event with a bounded lease.
+States: `intent` (claimed, in flight) → `queued` / `returned` / `acknowledged` / `not_dispatched` (known not to have acted) /
+`uncertain` (may have acted); terminal `acknowledged` and `failed` (attempts exhausted across restarts, default 5); `quarantined`
+(held, for example when policy no longer permits consumption). Only the holder of the live lease can record an outcome (a stale holder is
+fenced). Handlers run in the sender's thread and are retried (at most 10 times) only when they raise `RetryableDelivery`.
+If the recipient acted but the outcome could not be recorded, the result is `DeliveryUncertain`: nothing repeats it blindly.
+`recover()` and a repeated send redeliver an uncertain message only to recipients registered as `idempotent`; otherwise an operator
+settles it with `runtime.reconcile(id, "acknowledged" | "not_dispatched" | "failed", resolver=..., note=...)`, which is audited.
+The same `idempotency_key` never records twice, is bound to the immutable content and context, and a repeat is checked against current
+policy. The guarantee is **at-least-once for idempotent recipients and at-most-once-unless-reconciled for the rest**; there is no
+exactly-once claim.
 
 Large files stay where they are: `asset_reference(path)` puts a SHA-256, size and format in the message, `verify_asset` checks it.
 `lstp_payload` and `lstp_packet` carry LSTP packets inside ordinary messages.
+
+## Communication paths
+
+`communication_paths.py` lists every call site of a messaging primitive (`publish`, `broadcast`, `send_message`, `dispatch_task`,
+`notify`) in `src` and `applications` with its classification (message, effect, telemetry, local) and status (covered, designated,
+governed, exempt). `tests/test_communication_paths.py` fails when a new call site is not classified, when an entry has gone stale, or when
+a message path is exempt. Agent-to-agent content must use the protected contract; status events are telemetry and are not recorded.
+Applications reach agents through `AgentHub`, which records each call with caller `application`.
 
 ## Records and SLDC schemas
 
@@ -391,7 +411,7 @@ process; send large content as references.
 ## Testing
 
 ```powershell
-python -m unittest discover -s tests -p "test_communication*.py" -v
+python -m unittest discover -s tests -p "test_communication*.py" -v      # delivery, host, paths and blocklist included
 python -m unittest discover -s applications/communication_center/tests -t . -v      # UI tests need Playwright and a built client
 python -m unittest discover -s tests -p test_sldc.py -v
 ```
@@ -409,6 +429,10 @@ CI: `.github/workflows/communication-native.yml`.
 * The service identity and in-process code are fully trusted. Machine keys are protected by file permissions only.
 * Without an external anchor, removal of the newest history is undetectable.
 * Privacy detection is heuristic and does not find every personal datum in free text; declare sensitive content `restricted`.
-* Execution records carry metadata, not content. Agent identities are class names. `SharedMemory.publish` and `broadcast`,
-  direct `perform_task` calls and applications with their own call paths are not recorded.
+* Execution records carry metadata, not content. Agent identities are class names. `SharedMemory.publish` is recorded only on channels
+  the host designates; other publications are classified as telemetry. The three-way status of every call site is in
+  `communication_paths.py`. Applications that are not in this repository (submodules, untracked folders) are not covered.
+* Delivery is at-least-once for idempotent recipients only; an uncertain outcome needs an operator (`reconcile`). A same-process Python
+  object can still call a recipient's handler directly: required mode records and governs the paths above, it is not a sandbox.
+* Compromised-passphrase screening needs a list you maintain (`SLAI_COMM_PASSWORD_BLOCKLIST`); none is shipped.
 * Disclosed data cannot be recalled; deletion does not reach copies outside the service.
