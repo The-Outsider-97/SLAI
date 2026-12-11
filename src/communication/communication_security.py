@@ -295,9 +295,70 @@ def _token_hash(token: bytes) -> str:
     return hashlib.sha256(token).hexdigest()
 
 
+BLOCKLIST_ENV = 'SLAI_COMM_PASSWORD_BLOCKLIST'
+_SHA1_LINE = re.compile(rb'[0-9A-Fa-f]{40}(?::\d+)?\r?\n?\Z')
+_PLAIN_LIMIT = 64 << 20
+
+
+def _hash_listed(path: Path, digest: bytes) -> bool:
+    """Binary search of a sorted ``SHA1[:count]`` file (the format of Pwned Passwords downloads)."""
+    with path.open('rb') as handle:
+        low, high = 0, path.stat().st_size            # a line starting in [low, high) may hold the digest
+        while low < high:
+            middle = (low + high) // 2
+            if middle > low:                          # first line start at or after ``middle``
+                handle.seek(middle - 1)
+                handle.readline()
+            else:
+                handle.seek(low)
+            start = handle.tell()
+            if start >= high:
+                high = middle
+                continue
+            line = handle.readline()
+            current = line[:40].upper()
+            if current == digest:
+                return True
+            if current < digest:
+                low = handle.tell()
+            else:
+                high = middle
+    return False
+
+
+def password_listed(password: str, path: str | os.PathLike | None = None) -> bool:
+    """Whether the passphrase is on the operator's blocklist (NIST SP 800-63B-4 §3.1.1.2).
+
+    The list is the operator's responsibility: SLAI ships none, because a maintained, current list is required and
+    this module must not invent one. Two formats: plain text (one entry per line, case-insensitive) or a sorted
+    Pwned-Passwords style ``SHA1[:count]`` file, searched on disk. A configured list that cannot be read is an
+    error, never a pass.
+    """
+    configured = os.fspath(path) if path is not None else os.environ.get(BLOCKLIST_ENV)
+    if not configured:
+        return False
+    list_path = Path(configured)
+    with list_path.open('rb') as handle:
+        first = handle.readline()
+    digest = hashlib.sha1(password.encode('utf-8')).hexdigest().upper().encode('ascii')   # noqa: S324 - list format only
+    if _SHA1_LINE.fullmatch(first):
+        return _hash_listed(list_path, digest)
+    if list_path.stat().st_size > _PLAIN_LIMIT:
+        raise ValueError('Plain-text blocklist is too large; use a sorted SHA-1 list')
+    wanted = password.casefold()
+    with list_path.open('r', encoding='utf-8', errors='replace') as handle:
+        return any(line.rstrip('\r\n').casefold() == wanted for line in handle)
+
+
 def check_new_password(password: str) -> None:
     if not isinstance(password, str) or len(password) < MIN_NEW_PASSWORD or len(password) > 1024:
         raise ValueError(f'Use a unique passphrase of {MIN_NEW_PASSWORD}–1024 characters')
+    try:
+        listed = password_listed(password)
+    except OSError as exc:
+        raise ValueError('The configured passphrase blocklist cannot be read') from exc
+    if listed:
+        raise ValueError('That passphrase is on the blocklist; choose another')
     sldc.password_recipient(password)
 
 
