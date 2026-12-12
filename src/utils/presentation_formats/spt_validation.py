@@ -87,6 +87,12 @@ def _validate(document, *, mode, limits, max_issues):
             issues.append(Issue("error", ValidationError.code, "invalid content-addressed asset record", f"/assets/{asset_id}"))
     for eid, element in document["elements"].items():
         run("element", lambda e=element, i=eid: validate_element(e, asset_ids=asset_ids) if e.get("id") == i else (_ for _ in ()).throw(ValidationError("element key/id mismatch")), f"/elements/{eid}")
+        if element.get("kind") in {"image", "sdrw"} and element.get("payload",{}).get("visual"):
+            from .spt_visual import MIMES, SDRW
+            key = element["payload"].get("asset_id")
+            mime = document["assets"].get(key,{}).get("media_type")
+            if mime not in MIMES.values() or (mime == SDRW) != (element["kind"] == "sdrw"):
+                issues.append(Issue("error",ValidationError.code,"Visual asset and object type disagree.",f"/elements/{eid}"))
         if isinstance(element.get("action"), dict) and element["action"].get("slide_id") not in slide_map:
             issues.append(Issue("error", "spt.reference", "An object links to a missing slide. Remove or change its slide link first.", f"/elements/{eid}/action"))
     if isinstance(document["extensions"], dict) and "margins" in document["extensions"]:

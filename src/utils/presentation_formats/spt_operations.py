@@ -6,7 +6,7 @@ from copy import deepcopy
 from .spt_animations import validate_track
 from .spt_clipboard import paste_elements, paste_slide
 from .spt_effects import effect_tracks
-from .spt_elements import edit_text, new_element, text_payload, validate_element
+from .spt_elements import edit_text, new_element, shape_payload, text_payload, validate_element
 from .spt_groups import dissolve_leftover, group, is_plain, ungroup
 from .spt_margins import fit_margins, validate_margins
 from .spt_paths import OPTIONS as PATH_OPTIONS, set_path, set_paths
@@ -157,9 +157,8 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
                 if kind not in {"text", "shape"}: raise ValidationError("insert_object supports text and shape")
                 element = new_element(kind, operation["bounds"], element_id=operation.get("element_id"),
                                   name=operation.get("name"), role="paragraph" if kind == "text" or operation.get("text") else "decorative",
-                                  payload=text_payload(operation.get("text", "")) if kind == "text" else {
-                                      "shape": operation.get("shape","rectangle"),
-                                      **(text_payload(operation["text"]) if operation.get("text") else {})},
+                                  payload=text_payload(operation.get("text", "")) if kind == "text" else
+                                      shape_payload(operation.get("shape","rectangle"), operation.get("text") or None),
                                   style=operation.get("style"))
             if element["id"] in work["elements"]: raise ConflictError("element id already exists")
             work["elements"][element["id"]] = element

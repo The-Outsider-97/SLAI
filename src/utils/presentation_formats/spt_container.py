@@ -218,7 +218,15 @@ def _load(raw, *, limits):
         if record.get("media_type") == SVG:
             safe_svg(data)
         if record.get("media_type") == SDRW:
-            drawing_preview(data)
+            if asset_id in visual_ids:
+                drawing_preview(data)
+            else:
+                from .spt_embeds import validate_native_bytes
+                from src.utils.sdrw import SpatialFormatError
+                try:
+                    validate_native_bytes("sdrw", data)
+                except SpatialFormatError as exc:
+                    raise SchemaError("Invalid embedded SDRW drawing.") from exc
         elif asset_id in visual_ids and record["media_type"]!=SVG:
             from .spt_visual import MIMES, inspect_visual
             suffix=next((ext for ext,mime in MIMES.items() if mime==record["media_type"]),None)

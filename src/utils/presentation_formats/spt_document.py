@@ -11,7 +11,7 @@ from src.utils.spatial_formats.common.errors import ConflictError as SpatialConf
 
 from .spt_clipboard import make_clip
 from .spt_container import dumps_package, loads_package
-from .spt_elements import new_element, text_payload
+from .spt_elements import new_element, shape_payload, text_payload
 from .spt_embeds import asset_record, validate_native_bytes
 from .spt_interchange import slide_to_svg
 from .spt_operations import apply_operations
@@ -177,6 +177,10 @@ class SPTDocument:
                 ids.append(record["id"])
                 work["assets"].setdefault(record["id"], record)
                 staged_assets.setdefault(record["id"], bytes(raw))
+            if len(staged_assets) > len(self._assets):
+                from .spt_types import DEFAULT_LIMITS
+                if sum(map(len, staged_assets.values())) > DEFAULT_LIMITS.max_archive_bytes:
+                    raise ValidationError("The combined assets exceed the native presentation size limit.")
             ops = operations(ids) if callable(operations) else operations
             work, result = apply_operations(work, ops, expected_revision=expected_revision)
             validate_document(work).raise_for_errors()
@@ -267,7 +271,7 @@ class SPTDocument:
         return element["id"]
 
     def add_shape(self, slide_id, bounds, *, shape="rectangle", style=None, alt_text=None, text=None):
-        element = new_element("shape", bounds, payload={"shape": shape, **(text_payload(text) if text is not None else {})}, style=style,
+        element = new_element("shape", bounds, payload=shape_payload(shape, text), style=style,
                               role="paragraph" if text else ("decorative" if alt_text is None else "image"), alt_text=alt_text)
         self.apply([{"op": "add_element", "slide_id": slide_id, "element": element}]); return element["id"]
 
@@ -293,9 +297,15 @@ class SPTDocument:
         self.apply([{"op": "add_element", "slide_id": slide_id, "element": element}]); return element["id"]
 
     def add_native_embed(self, slide_id, kind, raw, bounds, *, alt_text, view=None, filename=None):
-        validate_native_bytes(kind, bytes(raw))
+        options = {"view": view or {}}
+        if kind == "sdrw":
+            from .spt_visual import drawing_preview
+            _, _, _, metadata = drawing_preview(bytes(raw))
+            options = {"view": {**(view or {}), **metadata}, "visual": True}
+        else:
+            validate_native_bytes(kind, bytes(raw))
         return self._add_asset_element(slide_id, raw,
-            lambda asset_id: new_element(kind, bounds, payload={"asset_id": asset_id, "view": view or {}},
+            lambda asset_id: new_element(kind, bounds, payload={"asset_id": asset_id, **options},
                                          role="image", alt_text=alt_text),
             filename=filename, media_type={"sldc": "application/vnd.slai.sldc+zip",
                 "sdrw": "application/vnd.slai.sdrw+zip", "sgeo": "application/vnd.slai.sgeo+zip"}[kind])

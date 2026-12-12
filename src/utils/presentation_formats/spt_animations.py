@@ -42,8 +42,6 @@ def _value(value, prop):
     if prop in COLORS:
         if not isinstance(value, str) or not re.fullmatch(r"#[a-fA-F0-9]{6}(?:[a-fA-F0-9]{2})?",value):
             raise ValidationError("color keyframes require #RRGGBB or #RRGGBBAA")
-        try: int(value[1:], 16)
-        except ValueError as exc: raise ValidationError("invalid animation color") from exc
         return value.lower()
     if prop == "zoom":
         return finite(value, "animation zoom", minimum=0, maximum=100)

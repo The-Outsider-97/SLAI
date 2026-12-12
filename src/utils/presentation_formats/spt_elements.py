@@ -38,6 +38,16 @@ def text_payload(text="", *, paragraphs=None):
     return {"paragraphs": json_safe(paragraphs), "overflow": "clip", "fit": "none"}
 
 
+def shape_payload(shape, text=None):
+    """Use the same paragraph boundaries for new labels as for inline edits."""
+    payload = {"shape": shape}
+    if text is not None:
+        if not isinstance(text, str):
+            raise ValidationError("Shape text must be a string.")
+        payload.update(edit_text(text_payload(), text.replace("\r\n", "\n").replace("\r", "\n")))
+    return payload
+
+
 def _edit_runs(runs, text):
     """Keep styling on the unchanged prefix and suffix of one paragraph."""
     old = "".join(r["text"] for r in runs)
@@ -158,6 +168,8 @@ def validate_element(value: dict, *, asset_ids=frozenset()):
     if kind in {"shape","sdrw"} and "geometry" in payload:
         from .spt_interpolation import checked_geometry
         checked_geometry(payload["geometry"])
+    if kind == "sdrw" and "stroke_width" in value["style"]:
+        finite(value["style"]["stroke_width"], "stroke width", minimum=0, maximum=1000)
     if kind == "sdrw" and payload.get("visual"):
         from .spt_interpolation import checked_geometry
         view=payload.get("view",{})
@@ -167,7 +179,11 @@ def validate_element(value: dict, *, asset_ids=frozenset()):
             checked_geometry(view["outline"])
             if not isinstance(view.get("paint"), dict):
                 raise ValidationError("Expected drawing style.")
-            finite(view["paint"].get("stroke_width"),"stroke width",minimum=0)
+            if set(view["paint"]) != {"fill", "stroke", "stroke_width"}:
+                raise ValidationError("Invalid drawing paint fields.")
+            finite(view["paint"].get("stroke_width"),"stroke width",minimum=0,maximum=1000)
+            if not all(isinstance(view["paint"][k], str) for k in ("fill", "stroke")):
+                raise ValidationError("Invalid drawing colors.")
     if kind in {"shape", "text"}:
         style = value["style"]
         for key, choices in {"text_fit": ("fixed", "scale", "auto"), "overflow_mode": ("clip", "visible", "scroll"),

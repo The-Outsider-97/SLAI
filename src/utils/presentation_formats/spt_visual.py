@@ -127,7 +127,10 @@ def inspect_visual(name, raw):
     elif mime == SVG:
         thumb, w, h = safe_svg(raw)
     else:
-        from PIL import Image, ImageOps
+        try:
+            from PIL import Image, ImageOps
+        except ImportError as exc:
+            raise ValidationError("Install Pillow in the SLAI environment to import raster pictures.") from exc
         try:
             with Image.open(io.BytesIO(raw), formats=[mime.split("/")[1].upper()]) as image:
                 w, h = image.size

@@ -123,13 +123,31 @@ def _body(paragraphs, style):
     return "".join(out) or "<a:p/>"
 
 
+def _drawing_geometry(geometry):
+    """Map a normalized outline into a resizable DrawingML path with its own coordinate system."""
+    if isinstance(geometry, str):
+        return f'<a:prstGeom prst="{geometry}"><a:avLst/></a:prstGeom>'
+    size = 100000
+    segments = []
+    for index, v in enumerate(geometry["vertices"]):
+        kind = "moveTo" if not index else "cubicBezTo" if "dx" in v else "quadBezTo" if "cx" in v else "lnTo"
+        pairs = (("cx", "cy"), ("dx", "dy"), ("x", "y"))
+        points = "".join(f'<a:pt x="{round(v[x]*size)}" y="{round(v[y]*size)}"/>' for x,y in pairs if x in v)
+        segments.append(f"<a:{kind}>{points}</a:{kind}>")
+    if geometry["closed"]:
+        segments.append("<a:close/>")
+    fill = "norm" if geometry["closed"] else "none"
+    return ('<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="l" t="t" r="r" b="b"/>'
+            f'<a:pathLst><a:path w="{size}" h="{size}" fill="{fill}">{"".join(segments)}</a:path></a:pathLst></a:custGeom>')
+
+
 def _text_shape(number, name, xfrm, geometry, fill, line, paragraphs, style, link="", alt=""):
     pad = _emu(style.get("padding",0))
     anchor = {"top":"t","middle":"ctr","bottom":"b"}.get(style.get("vertical_align"),"t")
     fit = "normAutofit" if style.get("text_fit")=="auto" else "noAutofit"
     wrap = "none" if style.get("wrap") is False else "square"
     return (f'<p:sp><p:nvSpPr><p:cNvPr id="{number}" name="{_clean(name)}" descr="{_clean(alt)}">{link}</p:cNvPr>'
-            f'<p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{xfrm}<a:prstGeom prst="{geometry}"><a:avLst/></a:prstGeom>'
+            f'<p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{xfrm}{_drawing_geometry(geometry)}'
             f'{fill or "<a:noFill/>"}{line}</p:spPr><p:txBody><a:bodyPr wrap="{wrap}" lIns="{pad}" tIns="{pad}" rIns="{pad}" '
             f'bIns="{pad}" anchor="{anchor}"><a:{fit}/></a:bodyPr><a:lstStyle/>{_body(paragraphs, style)}</p:txBody></p:sp>')
 
@@ -249,6 +267,9 @@ def to_pptx(data, assets):
             alt = command["accessibility"].get("alt_text") or ""
             asset_id = payload.get("asset_id")
             record = data["assets"].get(asset_id) if asset_id else None
+            if kind == "sdrw" and payload.get("geometry"):
+                kind = "shape"
+                note(command["id"], "sdrw", "static", "DrawingML outline of the edited component. Source stays in SPT.")
             if kind in {"image","sdrw"} and record and record["media_type"] in {SDRW,SVG,"image/bmp","image/webp"}:
                 mime, raw = preview_bytes(assets[asset_id],record["media_type"])
                 if mime==SVG:
@@ -286,7 +307,7 @@ def to_pptx(data, assets):
                     geometry = "rect"
                     note(command["id"], "shape", "approximate", "drawn as a rectangle")
                 if payload.get("geometry"):
-                    note(command["id"],"geometry","approximate","Base shape replaces custom vertices in PowerPoint.")
+                    geometry = payload["geometry"]
                 if "paragraphs" in payload:
                     style={"vertical_align":"middle","align":"center","padding":6,**style}
                 stroke = _color(style.get("stroke"), None, opacity)

@@ -39,9 +39,14 @@ def slide_to_svg(document, slide_id, *, strict=False, reduced_motion=True, asset
         body.append(f'<g transform="translate({b["x"]} {b["y"]}) rotate({t["rotation"]}) '
                     f'scale({t["scale_x"]} {t["scale_y"]})" opacity="{opacity}">')
         kind = command["kind"]
+        if kind == "sdrw" and payload.get("geometry"):
+            kind = "shape"
+            findings.append(ConversionFinding(command["id"],"sdrw","static","The slide outline is exported without source layers."))
         if kind=="shape":
+            stroke_width = style.get("stroke_width", 1)
+            stroke_width = stroke_width if type(stroke_width) in (float, int) else 1
             attrs = (f'fill="{paint("fill","#427865")}" stroke="{paint("stroke","none")}" '
-                     f'stroke-width="{style.get("stroke_width",1)}"')
+                     f'stroke-width="{stroke_width}"')
             shape = payload.get("shape","rectangle")
             g = payload.get("geometry")
             if g:

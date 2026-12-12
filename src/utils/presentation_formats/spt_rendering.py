@@ -100,9 +100,14 @@ def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), red
                     style[key]=state[key]["from"] if state[key]["mix"]<.5 else state[key]["to"]
                 else:
                     style[{"fill_color":"fill","stroke_color":"stroke","text_color":"color"}.get(key,key)] = state[key]
-        if "geometry" in state and element["kind"]=="sdrw":
-            for k,v in element["payload"].get("view",{}).get("paint",{}).items():
-                style.setdefault(k,v*element["bounds"]["width"] if k=="stroke_width" else v)
+        if element["kind"] == "sdrw":
+            view = element["payload"].get("view", {})
+            if element["payload"].get("visual") and "outline" in view and ("geometry" in state or "geometry" in element["payload"] or
+                                      {"fill_color", "stroke_color", "stroke_width"} & state.keys()):
+                for key, value in view["paint"].items():
+                    style.setdefault(key, value * element["bounds"]["width"] if key == "stroke_width" else value)
+                if "geometry" not in state:
+                    state = {**state, "geometry": element["payload"].get("geometry", view["outline"])}
         _apply_motion(element, state, document["canvas"])
         commands.append({"op": "draw", "id": object_id, "kind": element["kind"], "name": element["name"],
                          "bounds": element["bounds"], "transform": element["transform"],

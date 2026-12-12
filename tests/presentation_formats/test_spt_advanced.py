@@ -71,6 +71,13 @@ def test_shared_evaluator_restores_base_keys_motion_styles_and_geometry():
               track(item,"geometry",outline(1),outline(.7))]
     sequence(doc,s,frames)
     doc = SPTDocument.from_bytes(doc.dumps())
+    from xml.etree import ElementTree as ET
+    pptx,_ = doc.to_pptx()
+    with zipfile.ZipFile(io.BytesIO(pptx)) as archive:
+        root = ET.fromstring(archive.read("ppt/slides/slide1.xml"))
+        ns = {"a":"http://schemas.openxmlformats.org/drawingml/2006/main"}
+        assert root.find(".//a:custGeom/a:pathLst/a:path/a:quadBezTo",ns) is not None
+        assert root.find(".//a:custGeom/a:pathLst/a:path/a:close",ns) is not None
     clock = [0.]
     show = doc.start_show(clock=lambda:clock[0])
     for t in (0,1,1.5,2,3):
@@ -171,3 +178,73 @@ def test_native_drawing_outline_and_invalid_input():
     assert b"polyline" in preview and b"scale(1,-1)" in preview
     with pytest.raises(SPTError):
         inspect_visual("drawing.sdrw",d.dumps()[:40])
+
+
+def test_shape_text_survives_group_rotation_and_target_cleanup():
+    doc,s,item = deck()
+    anchor = doc.add_shape(s,dict(BOX,x=150))
+    group_id = str(uuid4())
+    doc.apply([dict(op="group_elements",slide_id=s,element_ids=[item,anchor],group_id=group_id),
+               dict(op="rotate_elements",slide_id=s,element_ids=[item,anchor],delta=90)])
+    sequence(doc,s,[track(item,"text_color","#123456","#abcdef")])
+    before = doc.dumps()
+    command = next(c for c in doc.compile_slide(s,time_seconds=3)["commands"] if c["id"]==item)
+    assert command["transform"]["rotation"] == 90
+    assert command["style"]["color"]=="#abcdef"
+    assert command["payload"]["paragraphs"][0]["runs"][0]["text"]=="Aruba"
+    assert before==doc.dumps()
+    doc.apply([dict(op="remove_element",element_id=item)])
+    assert doc.slide_details(s)["timeline"]["tracks"]==[]
+    doc.undo()
+    assert doc.slide_details(s)["timeline"]["tracks"][0]["target_id"]==item
+
+
+def test_native_sdrw_proxy_works_by_api_and_keeps_source_after_morph():
+    drawing = SDRWDocument.new("Section",unit="mm")
+    drawing.add_polyline([(0,0),(50,100),(200,0)],closed=True)
+    source = drawing.dumps()
+    doc = SPTDocument.new()
+    s = doc.query_slides()[0]["id"]
+    item = doc.add_native_embed(s,"sdrw",source,BOX,alt_text="Gable")
+    payload = doc.compile_slide(s)["commands"][0]["payload"]
+    first = payload["view"]["outline"]
+    last = {**first,"vertices":[dict(v,x=.5) if i==1 else v for i,v in enumerate(first["vertices"])]}
+    sequence(doc,s,[track(item,"geometry",first,last),track(item,"stroke_color","#111111","#887766")])
+    copy = SPTDocument.from_bytes(doc.dumps())
+    command = copy.compile_slide(s,time_seconds=3)["commands"][0]
+    assert command["geometry"] == last
+    assert command["style"]["stroke"] == "#887766"
+    assert command["payload"]["view"]["outline"] == first
+    with zipfile.ZipFile(io.BytesIO(copy.dumps())) as archive:
+        assert archive.read("assets/"+payload["asset_id"])==source
+
+
+def test_path_distance_constant_speed_and_coincident_waypoints():
+    from math import dist, isfinite
+    from src.utils.presentation_formats.spt_motion import sample
+    canvas = {"width":1,"height":1}
+    def run(points, **options):
+        return sample(dict(shape="cubic",points=points,constant=True,**options),canvas)
+    legs = [dict(x=100,y=0,duration=1,easing="linear",handles=[0,80,100,80])]
+    route = run(legs)
+    points = [(p[1],q[1]) for p,q in zip(route["x"],route["y"])]
+    lengths = [dist(a,b) for a,b in zip(points,points[1:])]
+    assert max(lengths)/min(lengths)<1.02
+    reverse = run(legs,reverse=True)
+    assert reverse["x"][0][1]==100 and reverse["x"][-1][1]==0
+    runout = run(legs+[dict(x=100,y=0,duration=.5)],orient="follow")
+    assert all(isfinite(v) for _,v in runout["turn"])
+
+
+def test_relative_rotation_pivot_and_previous_triggers():
+    doc,s,item=deck()
+    sequence(doc,s,[track(item,"rotation",0,90,relative=True,pivot=[1,0],trigger="on-click"),
+                    track(item,"italic",False,True,trigger="with-previous"),
+                    track(item,"opacity",1,0,trigger="after-previous")])
+    clicks = [{"kind":"click","time":1}]
+    state = doc.compile_slide(s,event_history=clicks,time_seconds=4)["commands"][0]
+    assert state["bounds"]["x"] == pytest.approx(120)
+    assert state["bounds"]["y"] == pytest.approx(-120)
+    assert state["style"]["italic"] and state["style"]["opacity"]==1
+    assert doc.compile_slide(s,time_seconds=20)["commands"][0]["transform"]["rotation"]==0
+    assert doc.compile_slide(s,time_seconds=7,event_history=clicks)["commands"][0]["style"]["opacity"]==0
