@@ -9,12 +9,14 @@ from pathlib import Path
 from src.utils.spatial_formats.common.atomic import file_sha256, write_bytes_atomic
 from src.utils.spatial_formats.common.errors import ConflictError as SpatialConflictError
 
+from .spt_clipboard import make_clip
 from .spt_container import dumps_package, loads_package
 from .spt_elements import new_element, text_payload
 from .spt_embeds import asset_record, validate_native_bytes
 from .spt_interchange import slide_to_svg
 from .spt_operations import apply_operations
 from .spt_playback import SlideShow
+from .spt_pptx import to_pptx
 from .spt_rendering import compile_slide
 from .spt_slides import new_layout, new_master, new_slide
 from .spt_styles import DEFAULT_THEME
@@ -102,7 +104,7 @@ class SPTDocument:
                                             operation_id=operation_id)
             validate_document(work).raise_for_errors()
             self._undo.append((deepcopy(self._data), deepcopy(self._assets))); self._undo = self._undo[-self._history_limit:]
-            self._data = work; self._redo.clear()
+            self._data = work; self._assets = {k: self._assets[k] for k in work["assets"]}; self._redo.clear()
             if operation_id: self._idempotency[operation_id] = result
             return result
 
@@ -152,18 +154,105 @@ class SPTDocument:
 
     def _add_asset_element(self, slide_id, raw, make_element, *, media_type=None, filename=None, rights=None):
         """Publish an asset and its first referencing object as one semantic revision."""
-        self._writable(); raw = bytes(raw)
-        record = asset_record(raw, media_type=media_type, filename=filename, rights=rights)
-        element = make_element(record["id"])
+        def insert(ids):
+            nonlocal element
+            element = make_element(ids[0])
+            return [{"op": "add_element", "slide_id": slide_id, "element": element}]
+
+        element = None
+        self.apply_with_assets([(raw, media_type, filename, rights)], insert)
+        return element["id"]
+
+    def apply_with_asset(self, raw, make_operations, *, media_type, filename=None):
+        """Add a file and the operations that use it as one revision."""
+        return self.apply_with_assets([(raw, media_type, filename, None)], lambda ids: make_operations(ids[0]))
+
+    def apply_with_assets(self, files, operations, *, expected_revision=None):
+        """Stage a batch of immutable assets, validate the entire edit, then publish once."""
+        self._writable()
+        with self._lock:
+            work, staged_assets, ids = deepcopy(self._data), dict(self._assets), []
+            for raw, mime, filename, rights in files:
+                record = asset_record(bytes(raw), media_type=mime, filename=filename, rights=rights)
+                ids.append(record["id"])
+                work["assets"].setdefault(record["id"], record)
+                staged_assets.setdefault(record["id"], bytes(raw))
+            ops = operations(ids) if callable(operations) else operations
+            work, result = apply_operations(work, ops, expected_revision=expected_revision)
+            validate_document(work).raise_for_errors()
+            self._undo.append((self._data, self._assets))
+            self._undo = self._undo[-self._history_limit:]
+            self._data, self._assets = work, staged_assets
+            self._redo.clear()
+            return result
+
+    def snapshot(self):
+        """Independent copy for background serialization. Immutable asset bytes are shared."""
+        with self._lock:
+            return type(self)(self._data, self._assets, path=self.path, source_sha256=self._source_sha256)
+
+    @property
+    def source_digest(self):
+        return self._source_sha256
+
+    def visual_asset(self, asset_id):
+        from .spt_visual import preview_bytes
+        if asset_id not in self._assets:
+            raise ValidationError("Visual asset does not exist.")
+        return preview_bytes(self._assets[asset_id], self._data["assets"][asset_id]["media_type"])
+
+    def audio_asset(self, asset_id):
+        """The media type and bytes of a sound in the presentation."""
+        with self._lock:
+            record = self._data["assets"].get(asset_id)
+            if not record or not record["media_type"].startswith("audio/"):
+                raise ValidationError("this presentation has no such sound")
+            return record["media_type"], self._assets[asset_id]
+
+    def sounds(self):
+        """The audio assets by id, with the names they were added under."""
+        with self._lock:
+            return {i: r.get("filename") or "Sound" for i, r in self._data["assets"].items()
+                    if r["media_type"].startswith("audio/")}
+
+    @property
+    def music(self):
+        with self._lock:
+            return deepcopy(self._data["playback"].get("music"))
+
+    @property
+    def margins(self):
+        with self._lock:
+            return deepcopy(self._data["extensions"].get("margins"))
+
+    def to_pptx(self):
+        """The deck as PowerPoint bytes, with a report of what PowerPoint cannot hold."""
+        with self._lock:
+            return to_pptx(self._data, self._assets)
+
+    def copy(self, slide_id, element_ids=None):
+        """A self-contained clip of a slide, or of some of its objects, for `paste` here or in another presentation."""
+        with self._lock:
+            return make_clip(self._data, self._assets, slide_id, element_ids)
+
+    def paste(self, clip, *, slide_id=None, index=None, also=(), expected_revision=None):
+        """Insert a clip as one revision: a slide at `index`, or objects onto `slide_id`. `also` runs first."""
+        self._writable()
+        operation = {"elements": clip["elements"], "tracks": clip["tracks"]}
+        if clip["kind"] == "slide":
+            operation.update(op="paste_slide", slide=clip["slide"])
+            if index is not None: operation["index"] = index
+        else:
+            operation.update(op="paste_elements", slide_id=slide_id, source_slide_id=clip["source_slide_id"])
         with self._lock:
             work = deepcopy(self._data); staged_assets = dict(self._assets)
-            work["assets"].setdefault(record["id"], record); staged_assets.setdefault(record["id"], raw)
-            work, _result = apply_operations(work, [{"op": "add_element", "slide_id": slide_id,
-                                                     "element": element}], expected_revision=self.revision)
+            for asset_id, (record, raw) in clip["assets"].items():
+                work["assets"].setdefault(asset_id, deepcopy(record)); staged_assets.setdefault(asset_id, raw)
+            work, result = apply_operations(work, [*also, operation], expected_revision=expected_revision)
             validate_document(work).raise_for_errors()
             self._undo.append((deepcopy(self._data), deepcopy(self._assets))); self._undo = self._undo[-self._history_limit:]
             self._data, self._assets = work, staged_assets; self._redo.clear()
-        return element["id"]
+            return result
 
     def add_slide(self, title="Untitled slide", *, index=None, expected_revision=None):
         op = {"op": "add_slide", "title": title}
@@ -177,9 +266,9 @@ class SPTDocument:
         self.apply([{"op": "add_element", "slide_id": slide_id, "element": element}])
         return element["id"]
 
-    def add_shape(self, slide_id, bounds, *, shape="rectangle", style=None, alt_text=None):
-        element = new_element("shape", bounds, payload={"shape": shape}, style=style,
-                              role="decorative" if alt_text is None else "image", alt_text=alt_text)
+    def add_shape(self, slide_id, bounds, *, shape="rectangle", style=None, alt_text=None, text=None):
+        element = new_element("shape", bounds, payload={"shape": shape, **(text_payload(text) if text is not None else {})}, style=style,
+                              role="paragraph" if text else ("decorative" if alt_text is None else "image"), alt_text=alt_text)
         self.apply([{"op": "add_element", "slide_id": slide_id, "element": element}]); return element["id"]
 
     def add_image(self, slide_id, raw, bounds, *, media_type=None, filename=None, alt_text, fit="contain", style=None):
@@ -257,7 +346,7 @@ class SPTDocument:
         return rows
 
     def compile_slide(self, slide_id, **kwargs): return compile_slide(self._data, slide_id, **kwargs)
-    def to_svg(self, slide_id, **kwargs): return slide_to_svg(self._data, slide_id, **kwargs)
+    def to_svg(self, slide_id, **kwargs): return slide_to_svg(self._data, slide_id, assets=self._assets, **kwargs)
     def to_agent_bundle(self, *, include_text=True, limit=100):
         slides = []
         for item in self._data["slides"][:limit]:
@@ -266,7 +355,7 @@ class SPTDocument:
                 element = self._data["elements"][eid]
                 record = {"id": eid, "kind": element["kind"], "role": element["accessibility"]["role"],
                           "alt_text": element["accessibility"]["alt_text"]}
-                if include_text and element["kind"] == "text": record["paragraphs"] = deepcopy(element["payload"].get("paragraphs", []))
+                if include_text and "paragraphs" in element["payload"]: record["paragraphs"] = deepcopy(element["payload"].get("paragraphs", []))
                 row["objects"].append(record)
             slides.append(row)
         return {"format": "slai.spt/1.0", "document_id": self.document_id, "revision": self.revision,

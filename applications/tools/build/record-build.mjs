@@ -22,6 +22,7 @@ export function inputFiles(appDir) {
   const files = [];
   walk(join(appDir, 'src'), files);
   walk(join(tools, 'web', 'src'), files);
+  if (basename(appDir) === 'spt') walk(join(tools, 'web', 'shell'), files);
   for (const f of [join(appDir, 'tsconfig.build.json'), join(tools, 'tsconfig.json')]) if (existsSync(f)) files.push(f);
   const key = (f) => relative(applications, f).split(sep).join('/');
   return files.map((f) => [key(f), f]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));

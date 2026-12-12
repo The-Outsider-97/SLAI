@@ -1,22 +1,30 @@
 """Slide transition contracts kept distinct from object animation."""
 from __future__ import annotations
 
+from .spt_sound import validate_sound
 from .utils.spt_errors import ValidationError
 from .utils.spt_helpers import finite
 
 BASIC_TRANSITIONS = frozenset({"cut", "fade", "push", "wipe", "cover", "reveal"})
+# Added later: a file using one declares the "extended-transitions" feature, so an older reader says why it cannot open it.
+EXTENDED_TRANSITIONS = frozenset({"fade-black", "split", "blinds", "circle", "diamond", "clock", "dissolve",
+                                  "zoom", "flip", "spin"})
+TRANSITIONS = BASIC_TRANSITIONS | EXTENDED_TRANSITIONS
 
 
 def validate_transition(value):
-    if not isinstance(value, dict) or set(value) - {"kind", "duration", "direction"}:
+    if not isinstance(value, dict) or set(value) - {"kind", "duration", "direction", "sound"}:
         raise ValidationError("invalid slide transition")
     kind = value.get("kind", "cut")
-    if kind not in BASIC_TRANSITIONS: raise ValidationError("unsupported slide transition")
+    if kind not in TRANSITIONS: raise ValidationError("unsupported slide transition")
     duration = finite(value.get("duration", 0), "transition duration", minimum=0, maximum=60)
     if kind == "cut" and duration != 0: raise ValidationError("cut transition must have zero duration")
     direction = value.get("direction", "left")
     if direction not in {"left", "right", "up", "down"}: raise ValidationError("invalid transition direction")
-    return {"kind": kind, "duration": duration, "direction": direction}
+    clean = {"kind": kind, "duration": duration, "direction": direction}
+    if value.get("sound"):
+        clean["sound"] = validate_sound(value["sound"])
+    return clean
 
 
 def evaluate_transition(value, time_seconds):

@@ -7,9 +7,11 @@ from pathlib import Path
 
 from .spt_elements import validate_element
 from .spt_slides import validate_slide
+from .spt_sound import sound_refs, validate_sound
 from .spt_styles import validate_theme
 from .spt_timeline import validate_timeline
 from .spt_transitions import validate_transition
+from .spt_margins import validate_margins
 from .spt_types import DEFAULT_LIMITS, Issue, ValidationReport
 from .utils.spt_errors import SchemaError, SPTError, ValidationError
 from .utils.spt_helpers import require_id
@@ -23,6 +25,15 @@ def _schema_validator():
 
 
 def validate_document(document, *, mode="strict", limits=DEFAULT_LIMITS, max_issues=200):
+    """Report what is wrong with a presentation. Malformed input yields an issue, never a stray exception."""
+    try:
+        return _validate(document, mode=mode, limits=limits, max_issues=max_issues)
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError, RecursionError) as exc:
+        issue = Issue("error", ValidationError.code, f"malformed presentation structure: {exc}", "/", {})
+        return ValidationReport(None, None, mode, (issue,), ())
+
+
+def _validate(document, *, mode, limits, max_issues):
     issues = []; checks = []
     def run(name, fn, path):
         checks.append(name)
@@ -78,6 +89,11 @@ def validate_document(document, *, mode="strict", limits=DEFAULT_LIMITS, max_iss
         run("element", lambda e=element, i=eid: validate_element(e, asset_ids=asset_ids) if e.get("id") == i else (_ for _ in ()).throw(ValidationError("element key/id mismatch")), f"/elements/{eid}")
         if isinstance(element.get("action"), dict) and element["action"].get("slide_id") not in slide_map:
             issues.append(Issue("error", "spt.reference", "An object links to a missing slide. Remove or change its slide link first.", f"/elements/{eid}/action"))
+    if isinstance(document["extensions"], dict) and "margins" in document["extensions"]:
+        run("margins", lambda: validate_margins(document["extensions"]["margins"], document["canvas"]), "/extensions/margins")
+    music = document["playback"].get("music")
+    if music is not None:
+        run("music", lambda: validate_sound(music, loop=True), "/playback/music")
     all_ids = set(document["elements"])
     owners = {}
     for slide in document["slides"]:
@@ -85,10 +101,23 @@ def validate_document(document, *, mode="strict", limits=DEFAULT_LIMITS, max_iss
         run("transition", lambda s=slide: validate_transition(s["transition"]), "/slides/transition")
         run("timeline", lambda s=slide: validate_timeline(s["timeline"], object_ids=set(s["object_ids"]),
             max_tracks=limits.max_tracks, max_keyframes=limits.max_keyframes), "/slides/timeline")
+        for track in slide["timeline"]["tracks"]:
+            if any(issue.severity == "error" for issue in issues):
+                break
+            if track.get("property") == "geometry" and track.get("target_id") in document["elements"]:
+                from .spt_interpolation import topology
+                item = document["elements"][track["target_id"]]
+                origin = item["payload"].get("geometry") or item["payload"].get("view",{}).get("outline")
+                if item["kind"] not in ("shape","sdrw") or not origin or topology(origin)!=topology(track["keyframes"][0]["value"]):
+                    issues.append(Issue("error",ValidationError.code,"Geometry must match the editable object outline.","/slides/timeline"))
         for eid in slide["object_ids"]:
             if eid in owners:
                 issues.append(Issue("error", "spt.reference", "an object belongs to multiple slides", "/slides"))
             owners[eid] = slide["id"]
+    if not any(issue.severity == "error" for issue in issues):
+        for asset_id in sorted(sound_refs(document)):
+            if not str(document["assets"].get(asset_id, {}).get("media_type", "")).startswith("audio/"):
+                issues.append(Issue("error", "spt.reference", "a sound refers to a missing audio asset", f"/assets/{asset_id}"))
     if owners.keys() != all_ids:
         issues.append(Issue("error", "spt.reference", "every object must belong to a slide", "/elements"))
     parents = {eid: e["parent_id"] for eid, e in document["elements"].items() if e["parent_id"] is not None}

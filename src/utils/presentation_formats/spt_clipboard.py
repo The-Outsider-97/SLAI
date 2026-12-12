@@ -1,0 +1,140 @@
+"""Slides and objects lifted out of a presentation, to be pasted into this one or another.
+
+A clip is plain data that owns everything it needs: copies of the elements, their animation tracks and the images
+they show. Pasting always makes new identities, so the same clip can be pasted any number of times.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+
+from .utils.spt_errors import ReferenceError, ValidationError
+from .spt_groups import is_plain
+from .utils.spt_helpers import new_id
+
+
+def _slide(data, slide_id):
+    for slide in data["slides"]:
+        if slide["id"] == slide_id:
+            return slide
+    raise ReferenceError("slide does not exist")
+
+
+def make_clip(data, assets, slide_id, element_ids=None):
+    """The whole slide, or only `element_ids` on it (with the members of any group among them)."""
+    slide = _slide(data, slide_id)
+    if element_ids is None:
+        wanted = list(slide["object_ids"])
+    else:
+        chosen = set(element_ids)
+        if not chosen or chosen - set(slide["object_ids"]):
+            raise ValidationError("select objects on this slide")
+        while True:
+            children = {i for i in slide["object_ids"] if data["elements"][i]["parent_id"] in chosen}
+            if children <= chosen:
+                break
+            chosen |= children
+        # A group whose members are all chosen is copied as a group.
+        for parent in {data["elements"][i]["parent_id"] for i in chosen} - {None}:
+            if is_plain(data["elements"][parent]) and {
+                    i for i in slide["object_ids"] if data["elements"][i]["parent_id"] == parent} <= chosen:
+                chosen.add(parent)
+        wanted = [i for i in slide["object_ids"] if i in chosen]
+    elements = [deepcopy(data["elements"][i]) for i in wanted]
+    used = {e["payload"]["asset_id"] for e in elements if e["payload"].get("asset_id")}
+    tracks = [deepcopy(t) for t in slide["timeline"]["tracks"] if t["target_id"] in set(wanted)]
+    used.update(t["sound"]["asset_id"] for t in tracks if t.get("sound"))
+    if element_ids is None and slide["transition"].get("sound"):
+        used.add(slide["transition"]["sound"]["asset_id"])
+    clip = {
+        "kind": "slide" if element_ids is None else "elements",
+        "source_slide_id": slide_id,
+        "elements": elements,
+        "tracks": tracks,
+        "assets": {i: (deepcopy(data["assets"][i]), assets[i]) for i in used},
+    }
+    if element_ids is None:
+        clip["slide"] = deepcopy(slide)
+    return clip
+
+
+def _fresh(elements, slide_ids, source_slide_id, new_slide_id):
+    """Copies with new ids, parents following along and links kept only where their slide still exists."""
+    mapping = {e["id"]: new_id() for e in elements}
+    copies = []
+    for element in elements:
+        copy = deepcopy(element)
+        copy["id"] = mapping[element["id"]]
+        copy["parent_id"] = mapping.get(copy["parent_id"])
+        target = copy.get("action", {}).get("slide_id")
+        if target is not None:
+            if target == source_slide_id and new_slide_id:
+                copy["action"]["slide_id"] = new_slide_id
+            elif target not in slide_ids:
+                del copy["action"]
+        copies.append(copy)
+    return copies, mapping
+
+
+def _moved_tracks(tracks, mapping, order):
+    copies = []
+    for track in sorted(tracks, key=lambda t: t.get("order", 0)):
+        copy = deepcopy(track)
+        copy.update(id=new_id(), target_id=mapping[track["target_id"]], order=order + len(copies))
+        copies.append(copy)
+    return copies
+
+
+def paste_slide(work, operation):
+    """Insert a copy of the clipped slide at `index`. Returns the ids it created."""
+    source = operation["slide"]
+    slide = deepcopy(source)
+    slide["id"] = operation.get("slide_id") or new_id()
+    slide["title"] = operation.get("title", source["title"])
+    if any(s["id"] == slide["id"] for s in work["slides"]):
+        raise ValidationError("slide id already exists")
+    if slide["layout_id"] not in {x["id"] for x in work["layouts"]}:
+        slide["layout_id"] = work["layouts"][0]["id"]
+    slide_ids = {s["id"] for s in work["slides"]}
+    elements, mapping = _fresh(operation["elements"], slide_ids, source["id"], slide["id"])
+    slide["object_ids"] = [mapping[i] for i in source["object_ids"]]
+    slide["reading_order"] = [mapping[i] for i in source["reading_order"]]
+    slide["timeline"] = {"tracks": _moved_tracks(operation["tracks"], mapping, 0),
+                         "events": deepcopy(source["timeline"]["events"])}
+    index = operation.get("index", len(work["slides"]))
+    if type(index) is not int or not 0 <= index <= len(work["slides"]):
+        raise ValidationError("invalid slide index")
+    for element in elements:
+        work["elements"][element["id"]] = element
+    work["slides"].insert(index, slide)
+    work["slide_order"].insert(index, slide["id"])
+    return [slide["id"], *mapping.values()]
+
+
+def paste_elements(work, operation):
+    """Add copies of the clipped objects on top of a slide, shifted aside if they would hide the originals exactly."""
+    slide = _slide(work, operation["slide_id"])
+    elements, mapping = _fresh(operation["elements"], {s["id"] for s in work["slides"]},
+                               operation.get("source_slide_id"), None)
+    if not elements:
+        raise ValidationError("there is nothing to paste")
+    present = [work["elements"][i] for i in slide["object_ids"]]
+    taken = {(e["bounds"]["x"], e["bounds"]["y"], e["bounds"]["width"], e["bounds"]["height"]) for e in present}
+    # What sits in slide coordinates and so can be nudged aside; a plain group itself must stay at the origin.
+    plain = {e["id"] for e in elements if is_plain(e)}
+    roots = [e for e in elements if (e["parent_id"] is None and e["id"] not in plain) or e["parent_id"] in plain]
+    step = 0
+    while any((e["bounds"]["x"] + step, e["bounds"]["y"] + step, e["bounds"]["width"], e["bounds"]["height"]) in taken
+              for e in roots):
+        step += 16
+    for element in roots:
+        element["bounds"]["x"] += step
+        element["bounds"]["y"] += step
+    lift = max((e["z_index"] for e in present), default=-1) + 1 - min(e["z_index"] for e in elements)
+    for element in elements:
+        element["z_index"] += lift
+        work["elements"][element["id"]] = element
+        slide["object_ids"].append(element["id"])
+        slide["reading_order"].append(element["id"])
+    order = max((t.get("order", 0) for t in slide["timeline"]["tracks"]), default=-1) + 1
+    slide["timeline"]["tracks"].extend(_moved_tracks(operation["tracks"], mapping, order))
+    return list(mapping.values())

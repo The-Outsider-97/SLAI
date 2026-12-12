@@ -7,7 +7,7 @@ from copy import deepcopy
 from functools import wraps
 from time import monotonic
 
-from .spt_timeline import active_until
+from .spt_timeline import active_until, sound_cues
 from .spt_transitions import evaluate_transition
 from .utils.spt_errors import ConflictError, ReferenceError, ValidationError
 
@@ -35,6 +35,8 @@ class SlideShow:
         )
         self._slides = {s["id"]: s for s in document.query_slides(limit=None)}
         self._order = list(self._slides)
+        self._music = document.music
+        self._visits = 0
         if slide_id is None:
             slide_id = next((s for s in self._order if not self._slides[s]["hidden"]), None)
             if slide_id is None:
@@ -51,6 +53,7 @@ class SlideShow:
         if slide_id not in self._slides:
             raise ReferenceError("slide does not exist")
         self.slide_id = slide_id
+        self._visits += 1
         self._slide = self.document.slide_details(slide_id, include_elements=False)
         self._clicks = list(clicks)
         self._cue_count = sum(
@@ -125,6 +128,14 @@ class SlideShow:
             raise ValidationError("unknown show control")
         self.sequence += 1
 
+    def _sounds(self, elapsed):
+        """What has started on this slide. A window plays each `key` once, and only while it is still fresh."""
+        sound = self._slide["transition"].get("sound")
+        started = [("arrive", sound, 0.0)] if sound else []
+        started += sound_cues(self._slide["timeline"], elapsed, self._clicks, self.reduced_motion)
+        return [{"key": f"{self._visits}:{key}:{start:.3f}", "asset_id": s["asset_id"], "volume": s["volume"],
+                 "age": round(elapsed - start, 3)} for key, s, start in started]
+
     @_at_show_revision
     def frame(self, *, presenter=False, since=None):
         elapsed = self._elapsed()
@@ -145,6 +156,8 @@ class SlideShow:
             "blank": self.blank,
             "ended": self.ended,
             "paused": self.paused,
+            "music": None if self.ended else self._music,
+            "sounds": [] if self.blank or self.ended else self._sounds(elapsed),
         }
         if since != self.sequence or moving:
             result["scene"] = None if self.blank or self.ended else self._scene(elapsed)

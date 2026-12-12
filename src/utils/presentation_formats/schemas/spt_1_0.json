@@ -25,12 +25,37 @@
     "layouts": {"type": "array", "minItems": 1},
     "sections": {"type": "array"},
     "slide_order": {"type": "array", "items": {"type": "string", "format": "uuid"}, "uniqueItems": true},
-    "slides": {"type": "array", "minItems": 1},
+    "slides": {
+      "type": "array", "minItems": 1,
+      "items": {"type": "object", "properties": {
+        "timeline": {"type": "object", "properties": {
+          "tracks": {"type": "array", "items": {"$ref": "#/$defs/track"}}
+        }}
+      }}
+    },
     "elements": {
       "type": "object",
       "additionalProperties": {
         "type": "object",
         "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "paragraphs": {"type": "array", "maxItems": 10000, "items": {
+                "type": "object", "required": ["runs"],
+                "properties": {"runs": {"type": "array", "items": {
+                  "type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}
+                }}}
+              }},
+              "visual": {"type": "boolean"},
+              "geometry": {"$ref": "#/$defs/outline"}
+            }
+          },
+          "style": {"type": "object", "properties": {
+            "text_fit": {"enum": ["fixed", "scale", "auto"]},
+            "vertical_align": {"enum": ["top", "middle", "bottom"]},
+            "overflow_mode": {"enum": ["clip", "visible", "scroll"]}
+          }},
           "action": {
             "type": "object", "required": ["slide_id"], "additionalProperties": false,
             "properties": {"slide_id": {"type": "string", "format": "uuid"}}
@@ -42,6 +67,41 @@
     "playback": {"type": "object"},
     "metadata": {"type": "object"},
     "extensions": {"type": "object"}
+  },
+  "$defs": {
+    "outline": {
+      "type": "object", "required": ["closed", "vertices"], "additionalProperties": false,
+      "properties": {
+        "component": {"type": "string"},
+        "closed": {"type": "boolean"},
+        "vertices": {"type": "array", "minItems": 2, "maxItems": 64, "items": {
+          "type": "object", "required": ["id", "x", "y"], "additionalProperties": false,
+          "properties": {
+            "id": {"type": "string", "minLength": 1, "maxLength": 64},
+            "x": {"type": "number"}, "y": {"type": "number"},
+            "cx": {"type": "number"}, "cy": {"type": "number"},
+            "dx": {"type": "number"}, "dy": {"type": "number"}
+          },
+          "dependentRequired": {"cx": ["cy"], "cy": ["cx"], "dx": ["cx", "dy"], "dy": ["cx", "dx"]}
+        }}
+      }
+    },
+    "curve": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number"}},
+    "track": {
+      "type": "object", "required": ["id", "property", "target_id", "keyframes"],
+      "properties": {
+        "property": {"type": "string"}, "relative": {"type": "boolean"},
+        "direction": {"enum": ["direct", "shortest", "cw", "ccw"]},
+        "space": {"enum": ["rgb", "oklab"]}, "crossfade": {"type": "boolean"},
+        "pivot": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
+        "curve": {"$ref": "#/$defs/curve"},
+        "keyframes": {"type": "array", "minItems": 2, "items": {
+          "type": "object", "required": ["offset", "value"],
+          "properties": {"offset": {"type": "number", "minimum": 0, "maximum": 1},
+                         "easing": {"type": "string"}, "curve": {"$ref": "#/$defs/curve"}}
+        }}
+      }
+    }
   },
   "additionalProperties": false
 }

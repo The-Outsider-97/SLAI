@@ -3,11 +3,15 @@ from __future__ import annotations
 
 import io
 import zipfile
+import zlib
 from copy import deepcopy
 from dataclasses import dataclass
 
 from .spt_types import DEFAULT_LIMITS
+from .spt_animations import BASIC_EASINGS, EASINGS, MOTION_PROPERTIES, PATH_PROPERTIES
+from .spt_sound import sound_refs
 from .spt_timeline import has_ordered_replacements
+from .spt_transitions import EXTENDED_TRANSITIONS
 from .utils.spt_errors import (
     IntegrityError,
     ResourceLimitError,
@@ -24,13 +28,47 @@ PROFILE = "slai.spt/1.0"
 _STAMP = (1980, 1, 1, 0, 0, 0)
 
 
-def _requirements(elements, slides):
+FEATURES = frozenset({"ordered-builds", "slide-links", "extended-transitions", "motion-effects",
+                      "motion-paths", "image-crop", "audio", "extended-easing", "shape-text", "vector-media", "keyframe-styles", "vertex-geometry", "advanced-path"})
+
+
+def _requirements(elements, slides, playback, assets):
     features = []
+    if any(e["kind"] == "shape" and "paragraphs" in e["payload"] for e in elements.values()):
+        features.append("shape-text")
+    if any("geometry" in e["payload"] and e["kind"] in {"shape", "sdrw"} for e in elements.values()):
+        features.append("vertex-geometry")
+    if any(e["payload"].get("visual") for e in elements.values() if e["kind"] in {"sdrw","image"}) or any(
+            r["media_type"] in {"image/bmp","image/webp"} for r in assets.values()):
+        features.append("vector-media")
+    if any(t["property"] in {"geometry","stroke_width","stroke_color","text_color","letter_spacing","line_spacing","paragraph_spacing",
+                             "font_size","font_family","font_weight","italic","underline","strike","corner_radius","pivot_x","pivot_y"}
+           or (t["property"]=="fill_color" and t.get("easing")!="step") or "relative" in t
+           or t.get("effect") == "keyframe" or "curve" in t or "direction" in t or "space" in t
+           or "pivot" in t or "crossfade" in t or any("easing" in f for f in t["keyframes"])
+           for s in slides for t in s["timeline"]["tracks"]):
+        features.append("keyframe-styles")
+    if any(t["property"] in PATH_PROPERTIES for s in slides for t in s["timeline"]["tracks"]):
+        features.append("motion-paths")
+    recipes = (t["motion"] for s in slides for t in s["timeline"]["tracks"] if "motion" in t)
+    if any(m.get("shape", "straight") not in {"straight", "curve"} or m.get("reverse") or m.get("constant")
+           or any({"handles","curve","sharp"} & p.keys() for p in m["points"]) for m in recipes):
+        features.append("advanced-path")
+    if any("crop" in item["payload"] for item in elements.values() if item["kind"] == "image"):
+        features.append("image-crop")
+    if sound_refs({"playback": playback, "slides": slides}):
+        features.append("audio")
     if any(has_ordered_replacements(s["timeline"]["tracks"]) for s in slides):
         features.append("ordered-builds")
     if any("action" in item for item in elements.values()):
         features.append("slide-links")
-    return features
+    if any(s["transition"].get("kind", "cut") in EXTENDED_TRANSITIONS for s in slides):
+        features.append("extended-transitions")
+    if any(t.get("easing") in EASINGS - BASIC_EASINGS for s in slides for t in s["timeline"]["tracks"]):
+        features.append("extended-easing")
+    if any("effect" in t or t["property"] in MOTION_PROPERTIES for s in slides for t in s["timeline"]["tracks"]):
+        features.append("motion-effects")
+    return sorted(features)
 
 
 @dataclass(frozen=True)
@@ -77,20 +115,25 @@ def dumps_package(document, assets=None) -> bytes:
                  for path, raw in sorted(parts.items())]
     manifest = {"format_id": FORMAT_ID, "version": VERSION, "profile": PROFILE,
                 "document_id": document["document_id"], "revision": document["revision"],
-                "requires": _requirements(document["elements"], document["slides"]), "parts": inventory}
+                "requires": _requirements(document["elements"], document["slides"], document["playback"], document["assets"]),
+                "parts": inventory}
     manifest_raw = canonical_json(manifest)
     output = io.BytesIO()
+    # Sound is stored as it is: it barely compresses, and long silences would trip the ratio limit on reading.
+    plain = {r["path"] for r in document["assets"].values() if r["media_type"].startswith(("audio/","image/","application/vnd.slai."))}
     with zipfile.ZipFile(output, "w", allowZip64=True) as archive:
         archive.writestr(_info("mimetype", stored=True), MIMETYPE)
         archive.writestr(_info("manifest.json"), manifest_raw)
-        for path in sorted(parts): archive.writestr(_info(path), parts[path])
+        for path in sorted(parts): archive.writestr(_info(path, stored=path in plain), parts[path])
     return output.getvalue()
 
 
 def loads_package(raw: bytes, *, limits=DEFAULT_LIMITS) -> SPTPackage:
     try:
         return _load(raw, limits=limits)
-    except zipfile.BadZipFile as exc:
+    # zipfile reports damage in several ways besides BadZipFile: bad deflate data, an unknown compression
+    # method or version, a short member, or an impossible offset. Callers only ever see SPT errors.
+    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, ValueError, OverflowError, OSError) as exc:
         raise IntegrityError("damaged SPT package member") from exc
     except (AttributeError, IndexError, KeyError, TypeError, RecursionError) as exc:
         raise SchemaError("invalid SPT package structure") from exc
@@ -125,7 +168,7 @@ def _load(raw, *, limits):
         if (manifest.get("format_id"), manifest.get("version"), manifest.get("profile")) != (FORMAT_ID, VERSION, PROFILE):
             raise UnsupportedFeatureError("unsupported SPT format/version/profile")
         requires = manifest.get("requires", [])
-        if not isinstance(requires, list) or not all(isinstance(s, str) and s in {"ordered-builds", "slide-links"} for s in requires):
+        if not isinstance(requires, list) or not all(isinstance(s, str) and s in FEATURES for s in requires):
             raise UnsupportedFeatureError("unknown required SPT features")
         inventory = manifest.get("parts")
         if not isinstance(inventory, list): raise SchemaError("invalid SPT part inventory")
@@ -158,11 +201,12 @@ def _load(raw, *, limits):
     slide_by_id = {s["id"]: s for s in slides}
     if len(slide_by_id) != len(slides) or set(slide_by_id) != set(metadata["slide_order"]):
         raise SchemaError("slide order and stored slide parts disagree")
-    if sorted(requires) != _requirements(elements, slides):
+    if sorted(requires) != _requirements(elements, slides, metadata.get("playback", {}), metadata["assets"]):
         raise SchemaError("manifest does not match the features used by the presentation")
     try: slides = [slide_by_id[i] for i in metadata["slide_order"]]
     except (KeyError, TypeError) as exc: raise SchemaError("slide order references missing slide parts") from exc
     assets = {}
+    visual_ids = {e["payload"].get("asset_id") for e in elements.values() if e["payload"].get("visual")}
     for asset_id, record in metadata.get("assets", {}).items():
         path = record.get("path")
         if path not in blobs: raise IntegrityError("asset part is missing")
@@ -170,6 +214,16 @@ def _load(raw, *, limits):
         data = blobs.pop(path)
         if record["sha256"] != declared[path]["sha256"] or record["length"] != len(data):
             raise IntegrityError("asset bytes do not match their content address")
+        from .spt_visual import SDRW, SVG, safe_svg, drawing_preview
+        if record.get("media_type") == SVG:
+            safe_svg(data)
+        if record.get("media_type") == SDRW:
+            drawing_preview(data)
+        elif asset_id in visual_ids and record["media_type"]!=SVG:
+            from .spt_visual import MIMES, inspect_visual
+            suffix=next((ext for ext,mime in MIMES.items() if mime==record["media_type"]),None)
+            if not suffix: raise SchemaError("Invalid visual media type.")
+            inspect_visual("asset"+suffix,data)
         assets[asset_id] = data
     if blobs: raise SchemaError("unclaimed SPT package parts", context={"paths": sorted(blobs)})
     metadata.update({"slides": slides, "elements": elements})

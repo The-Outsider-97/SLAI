@@ -2,27 +2,74 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from math import cos, radians, sin
 
 from .spt_styles import resolve_background, resolve_style
 from .spt_timeline import evaluate_timeline
 from .utils.spt_errors import ReferenceError
 
 
-def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), reduced_motion=False, authored=False):
+def _apply_motion(element, state, canvas):
+    """Fold relative motion into the origin, rotation and scale, so every renderer shows it without knowing about it."""
+    zoom, spin = max(0.0, state.get("zoom", 1.0)), state.get("spin", 0.0) + state.get("path_turn", 0.0)
+    dx = (state.get("shift_x", 0.0) + state.get("path_x", 0.0)) * canvas["width"]
+    dy = (state.get("shift_y", 0.0) + state.get("path_y", 0.0)) * canvas["height"]
+    box, transform = element["bounds"], element["transform"]
+    if zoom != 1 or spin:
+        half_w = transform["scale_x"] * box["width"] / 2
+        half_h = transform["scale_y"] * box["height"] / 2
+        before, after = radians(transform["rotation"]), radians(transform["rotation"] + spin)
+        box["x"] += cos(before) * half_w - sin(before) * half_h - zoom * (cos(after) * half_w - sin(after) * half_h)
+        box["y"] += sin(before) * half_w + cos(before) * half_h - zoom * (sin(after) * half_w + cos(after) * half_h)
+        transform["rotation"] += spin
+        transform["scale_x"] *= zoom
+        transform["scale_y"] *= zoom
+    box["x"] += dx
+    box["y"] += dy
+
+
+def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), reduced_motion=False, authored=False, only_track=None):
     slides = {s["id"]: s for s in document["slides"]}
     slide = slides.get(slide_id)
     if slide is None: raise ReferenceError("slide does not exist")
     elements = document["elements"]
-    animated = {} if authored else evaluate_timeline(slide["timeline"], time_seconds,
+    timeline = slide["timeline"]
+    if only_track:
+        tracks = [t for t in timeline["tracks"] if t["id"] == only_track]
+        if not tracks: raise ReferenceError("The animation no longer exists.")
+        timeline = {"tracks":[{**tracks[0],"trigger":"absolute","delay":0}],"events":[]}
+    animated = {} if authored else evaluate_timeline(timeline, time_seconds,
                                                       event_history=event_history, reduced_motion=reduced_motion)
     commands = []
     def with_state(base):
-        item = deepcopy(base); state = animated.get(item["id"], {})
-        for key in ("x", "y", "width", "height"):
-            if key in state: item["bounds"][key] = state[key]
-        for key in ("rotation", "scale_x", "scale_y"):
-            if key in state: item["transform"][key] = state[key]
+        item = deepcopy(base)
+        state = animated.get(item["id"], {})
+        if not state: return item
+        box, transform = item["bounds"], item["transform"]
+        for key in ("x","y"):
+            if key in state: box[key] = state[key] + (box[key] if state.get(key+"_relative") else 0)
+        # Work in object space. Size/scale anchors precede the rotation pivot and the relative path.
+        for key in ("width","height","scale_x","scale_y","rotation"):
+            if key not in state: continue
+            target = box if key in ("width","height") else transform
+            value = state[key] + (target[key] if state.get(key+"_relative") else 0)
+            if key!="rotation": value=max(.0001,value)
+            pivot = state.get(key+"_pivot")
+            if not pivot:
+                target[key]=value
+                continue
+            px,py = state.get("pivot_x",pivot[0]),state.get("pivot_y",pivot[1])
+            def anchor():
+                x,y = box["width"]*transform["scale_x"]*px, box["height"]*transform["scale_y"]*py
+                angle = radians(transform["rotation"])
+                return x*cos(angle)-y*sin(angle), x*sin(angle)+y*cos(angle)
+            x,y = anchor()
+            target[key]=value
+            u,v = anchor()
+            box["x"]+=x-u
+            box["y"]+=y-v
         if "visible" in state: item["visible"] = state["visible"]
+        if item["kind"]=="group": _apply_motion(item,state,document["canvas"])
         return item
     def world(element):
         item = with_state(element); seen = {item["id"]}; parent_id = item["parent_id"]
@@ -30,8 +77,11 @@ def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), red
             if parent_id in seen or parent_id not in elements: raise ReferenceError("invalid element parent chain")
             seen.add(parent_id); parent = with_state(elements[parent_id])
             item["visible"] = item["visible"] and parent["visible"]
-            item["bounds"]["x"] = parent["bounds"]["x"] + item["bounds"]["x"] * parent["transform"]["scale_x"]
-            item["bounds"]["y"] = parent["bounds"]["y"] + item["bounds"]["y"] * parent["transform"]["scale_y"]
+            angle = radians(parent["transform"]["rotation"])
+            x = item["bounds"]["x"] * parent["transform"]["scale_x"]
+            y = item["bounds"]["y"] * parent["transform"]["scale_y"]
+            item["bounds"]["x"] = parent["bounds"]["x"] + x*cos(angle)-y*sin(angle)
+            item["bounds"]["y"] = parent["bounds"]["y"] + x*sin(angle)+y*cos(angle)
             item["transform"]["rotation"] += parent["transform"]["rotation"]
             item["transform"]["scale_x"] *= parent["transform"]["scale_x"]
             item["transform"]["scale_y"] *= parent["transform"]["scale_y"]
@@ -42,14 +92,28 @@ def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), red
         state = animated.get(object_id, {})
         if not element["visible"] or element["kind"] == "group": continue
         style = resolve_style(document, slide, element)
-        if "opacity" in state: style["opacity"] = state["opacity"]
-        if "fill_color" in state: style["fill"] = state["fill_color"]
+        for key in ("opacity","fill_color","stroke_color","stroke_width","font_size","font_weight","font_family",
+                    "line_spacing","letter_spacing","paragraph_spacing","italic","underline","strike","text_color","corner_radius"):
+            if key in state:
+                if key=="font_family" and isinstance(state[key],dict):
+                    style["font_transition"]=state[key]
+                    style[key]=state[key]["from"] if state[key]["mix"]<.5 else state[key]["to"]
+                else:
+                    style[{"fill_color":"fill","stroke_color":"stroke","text_color":"color"}.get(key,key)] = state[key]
+        if "geometry" in state and element["kind"]=="sdrw":
+            for k,v in element["payload"].get("view",{}).get("paint",{}).items():
+                style.setdefault(k,v*element["bounds"]["width"] if k=="stroke_width" else v)
+        _apply_motion(element, state, document["canvas"])
         commands.append({"op": "draw", "id": object_id, "kind": element["kind"], "name": element["name"],
                          "bounds": element["bounds"], "transform": element["transform"],
                          "style": style, "payload": element["payload"],
                          "accessibility": element["accessibility"], "z_index": element["z_index"]})
+        if "geometry" in state:
+            commands[-1]["geometry"]=deepcopy(state["geometry"])
         if "action" in element:
             commands[-1]["action"] = element["action"]
+        if "reveal_x" in state or "reveal_y" in state:
+            commands[-1]["reveal"] = [state.get("reveal_x", 1.0), state.get("reveal_y", 1.0)]
     commands.sort(key=lambda c: c["z_index"])
     return {"slide_id": slide_id, "revision": document["revision"], "canvas": deepcopy(document["canvas"]),
             "background": resolve_background(document, slide), "commands": commands,
