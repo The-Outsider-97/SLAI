@@ -6,11 +6,11 @@ from copy import deepcopy
 from .spt_morph_spec import remap_transition
 
 from .spt_animations import validate_track
-from .spt_clipboard import paste_elements, paste_slide
+from .spt_clipboard import paste_elements, paste_slide, paste_slides
 from .spt_effects import effect_tracks
 from .spt_elements import edit_text, new_element, shape_payload, text_payload, validate_element
 from .spt_groups import dissolve_leftover, group, is_plain, ungroup
-from .spt_margins import fit_margins, validate_margins
+from .spt_margins import fit_guides, fit_margins, set_guides, validate_margins
 from .spt_paths import OPTIONS as PATH_OPTIONS, set_path, set_paths
 from .spt_slides import new_slide
 from .spt_sound import sound_refs, validate_sound
@@ -135,6 +135,7 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
             if type(index) is not int or not 0 <= index <= len(work["slides"]):
                 raise ValidationError("invalid slide index")
             work["slides"].insert(index, clone); work["slide_order"].insert(index, clone["id"]); changed.add(clone["id"])
+            fit_guides(work, [g for g in work["extensions"].get("guides", []) if g["scope"] == source["id"]], clone["id"])
         elif op == "remove_slide":
             slide = _slide(work, operation["slide_id"])
             if len(work["slides"]) == 1: raise ValidationError("a presentation must contain at least one slide")
@@ -152,6 +153,7 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
                 remap_transition(other, work["elements"], removed=set(slide["object_ids"]))
             for eid in slide["object_ids"]: work["elements"].pop(eid, None); changed.add(eid)
             work["slides"].remove(slide); work["slide_order"].remove(slide["id"]); changed.add(slide["id"])
+            set_guides(work, [g for g in work["extensions"].get("guides", []) if g["scope"] != slide["id"]])
         elif op == "reorder_slides":
             order = operation["slide_order"]
             if len(order) != len(set(order)) or set(order) != set(work["slide_order"]): raise ValidationError("invalid slide order")
@@ -243,6 +245,7 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
         elif op == "resize_canvas":
             for key in ("width", "height"):
                 work["canvas"][key] = finite(operation[key], key, minimum=0.01)
+            fit_guides(work)
             if "margins" in work["extensions"]:
                 work["extensions"]["margins"] = fit_margins(work["extensions"]["margins"], work["canvas"])
             changed.add(work["document_id"])
@@ -290,6 +293,8 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
                     easing=operation.get("easing") or None, repeat=operation.get("repeat", 1)):
                 timeline.append(validate_track(track, object_ids=set(slide["object_ids"]))); changed.add(track["id"])
             changed.add(slide["id"])
+        elif op == "paste_slides":
+            changed.update(paste_slides(work, operation))
         elif op == "paste_slide":
             changed.update(paste_slide(work, operation))
         elif op == "paste_elements":
@@ -340,6 +345,9 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
             slide = _slide(work, operation["slide_id"])
             changed.update(turn(work, slide, operation["element_ids"], operation["delta"], operation.get("pivot")))
             changed.add(slide["id"])
+        elif op == "set_guides":
+            set_guides(work, operation["guides"], enforce_locks=True)
+            changed.add(work["document_id"])
         elif op == "set_margins":
             if operation.get("margins"):
                 work["extensions"]["margins"] = validate_margins(operation["margins"], work["canvas"])

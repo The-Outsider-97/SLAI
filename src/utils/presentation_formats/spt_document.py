@@ -96,14 +96,27 @@ class SPTDocument:
     def dumps(self): self.validate().raise_for_errors(); return dumps_package(self._data, self._assets)
     def content_digest(self): return sha256(self.dumps()).hexdigest()
 
-    def apply(self, operations, *, expected_revision=None, operation_id=None):
+    def apply(self, operations, *, expected_revision=None, operation_id=None, amend=False):
         self._writable()
         with self._lock:
             if operation_id and operation_id in self._idempotency: return self._idempotency[operation_id]
             work, result = apply_operations(self._data, operations, expected_revision=expected_revision,
                                             operation_id=operation_id)
             validate_document(work).raise_for_errors()
-            self._undo.append((deepcopy(self._data), deepcopy(self._assets))); self._undo = self._undo[-self._history_limit:]
+            if amend:
+                if not self._undo or self._redo or expected_revision != self.revision:
+                    raise ConflictError("No current edit to amend.")
+                for op in operations:
+                    item = self._data["elements"].get(op.get("element_id"))
+                    bounds = op.get("updates", {}).get("bounds", {})
+                    if (not item or item["kind"] != "text" or item["style"].get("text_fit") != "grow"
+                            or op.get("op") != "update_element" or set(op["updates"]) != {"bounds"}
+                            or set(op) != {"op", "element_id", "updates"}
+                            or any(bounds.get(k) != item["bounds"][k] for k in ("x", "y", "width"))):
+                        raise ValidationError("Only measured text height can amend the previous edit.")
+            else:
+                self._undo.append((deepcopy(self._data), deepcopy(self._assets)))
+                self._undo = self._undo[-self._history_limit:]
             self._data = work; self._assets = {k: self._assets[k] for k in work["assets"]}; self._redo.clear()
             if operation_id: self._idempotency[operation_id] = result
             return result
@@ -225,6 +238,19 @@ class SPTDocument:
             return deepcopy(self._data["playback"].get("music"))
 
     @property
+    def guides(self):
+        with self._lock:
+            return deepcopy(self._data["extensions"].get("guides", []))
+
+    def duplicate(self, title=None):
+        """Independent identity for a presentation copy. Never inherit a write destination."""
+        with self._lock:
+            data = {**self._data, "document_id": new_id(), "revision": 1,
+                    "title": title or (self.title[:507] + " copy")}
+            validate_document(data).raise_for_errors()
+            return type(self)(data, self._assets)
+
+    @property
     def margins(self):
         with self._lock:
             return deepcopy(self._data["extensions"].get("margins"))
@@ -235,16 +261,16 @@ class SPTDocument:
             return to_pptx(self._data, self._assets)
 
     def copy(self, slide_id, element_ids=None):
-        """A self-contained clip of a slide, or of some of its objects, for `paste` here or in another presentation."""
+        """A self-contained clip of a slide, a list of slide IDs or selected objects for `paste` here or in another presentation."""
         with self._lock:
             return make_clip(self._data, self._assets, slide_id, element_ids)
 
     def paste(self, clip, *, slide_id=None, index=None, also=(), expected_revision=None):
-        """Insert a clip as one revision: a slide at `index`, or objects onto `slide_id`. `also` runs first."""
+        """Insert a clip as one revision: slides at `index`, or objects onto `slide_id`. `also` runs first."""
         self._writable()
-        operation = {"elements": clip["elements"], "tracks": clip["tracks"]}
-        if clip["kind"] == "slide":
-            operation.update(op="paste_slide", slide=clip["slide"])
+        operation = {k: v for k, v in clip.items() if k != "assets"}
+        if clip["kind"] in ("slide", "slides"):
+            operation.update(op="paste_" + clip["kind"])
             if index is not None: operation["index"] = index
         else:
             operation.update(op="paste_elements", slide_id=slide_id, source_slide_id=clip["source_slide_id"])

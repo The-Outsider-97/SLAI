@@ -11,7 +11,7 @@ from .spt_sound import sound_refs, validate_sound
 from .spt_styles import validate_theme
 from .spt_timeline import validate_timeline
 from .spt_transitions import validate_transition
-from .spt_margins import validate_margins
+from .spt_margins import validate_guides, validate_margins
 from .spt_types import DEFAULT_LIMITS, Issue, ValidationReport
 from .utils.spt_errors import SchemaError, SPTError, ValidationError
 from .utils.spt_helpers import require_id
@@ -97,6 +97,9 @@ def _validate(document, *, mode, limits, max_issues):
             issues.append(Issue("error", "spt.reference", "An object links to a missing slide. Remove or change its slide link first.", f"/elements/{eid}/action"))
     if isinstance(document["extensions"], dict) and "margins" in document["extensions"]:
         run("margins", lambda: validate_margins(document["extensions"]["margins"], document["canvas"]), "/extensions/margins")
+    if isinstance(document["extensions"], dict) and "guides" in document["extensions"]:
+        run("guides", lambda: validate_guides(document["extensions"]["guides"], document["canvas"], slide_map),
+            "/extensions/guides")
     music = document["playback"].get("music")
     if music is not None:
         run("music", lambda: validate_sound(music, loop=True), "/playback/music")

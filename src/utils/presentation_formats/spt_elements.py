@@ -193,7 +193,7 @@ def validate_element(value: dict, *, asset_ids=frozenset()):
                 raise ValidationError("Invalid drawing colors.")
     if kind in {"shape", "text"}:
         style = value["style"]
-        for key, choices in {"text_fit": ("fixed", "scale", "auto"), "overflow_mode": ("clip", "visible", "scroll"),
+        for key, choices in {"text_fit": ("fixed", "scale", "auto", "grow"), "overflow_mode": ("clip", "visible", "scroll"),
                              "vertical_align": ("top", "middle", "bottom")}.items():
             if key in style and style[key] not in choices:
                 raise ValidationError(f"invalid {key}")

@@ -119,6 +119,20 @@ class Handler(BaseHTTPRequestHandler):
     def _send(self, resp: Response) -> None:
         if getattr(self, "_body_pending", False):
             self.close_connection = True
+            # A small POST may arrive just after its headers. Closing a Windows socket
+            # with unread bytes can reset it before the caller sees the refusal.
+            # Discard only framed, bounded, unconsumed bodies. Never parse or reuse them.
+            length = self.headers.get("Content-Length", "")
+            if (not self._body_started and "Transfer-Encoding" not in self.headers
+                    and re.fullmatch(r"[0-9]{1,5}", length) and 0 < int(length) <= 65536):
+                prior = self.connection.gettimeout()
+                try:
+                    self.connection.settimeout(0.1)
+                    self.rfile.read1(int(length))
+                except OSError:
+                    pass
+                finally:
+                    self.connection.settimeout(prior)
         self.send_response(resp.status)
         self.send_header("Content-Type", resp.content_type)
         for key, value in SECURITY_HEADERS.items():
@@ -168,6 +182,7 @@ class Handler(BaseHTTPRequestHandler):
     def _handle(self) -> None:
         # A refusal can occur before a Request exists. Never reuse that stream
         # while there may still be bytes from the rejected body on it.
+        self._body_started = False
         self._body_pending = self.headers.get("Content-Length", "0") != "0" or "Transfer-Encoding" in self.headers
         parts = urlsplit(self.path)
         path = unquote(parts.path)
@@ -247,7 +262,10 @@ class Handler(BaseHTTPRequestHandler):
             raise BadRequest("Bad Content-Length")
         request = Request(self.command, path, query, {key.lower(): value for key, value in self.headers.items()},
                           self.rfile, length or None, params, max_body=self.server.options.max_body_bytes)
-        out = handler(self.server.app, request)
+        try:
+            out = handler(self.server.app, request)
+        finally:
+            self._body_started = request._read
         if request._read and "Transfer-Encoding" not in self.headers:
             self._body_pending = False
         return out if isinstance(out, Response) else ok(out)

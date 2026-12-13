@@ -83,6 +83,57 @@ editor runs from the [SPT repository](https://github.com/The-Outsider-97/SPT/tre
 in `applications/spt`. Shared format readers, validation, history and the
 animation compiler live here. Install Pillow for raster import and conversion.
 
+### Custom guides and clipboard transfers
+
+SPT stores up to 2,048 custom guides under `extensions.guides` in
+`presentation.json`. The four margins keep their own representation.
+The writer omits an empty guide set and declares `custom-guides-v1` for a
+nonempty set. Readers that check required features reject an unsupported
+guide set. The native reader also rejects a missing declaration. The ZIP
+profile and part layout remain unchanged.
+
+| Field | Contract |
+| --- | --- |
+| `id` | Unique within the presentation. 1–96 ASCII letters, digits, underscores or hyphens. Preserve this value on edits. |
+| `axis`, `position` | An `x` line is vertical, measured from the left. A `y` line is horizontal, measured from the top. Finite points between zero and the corresponding canvas extent, inclusive. |
+| `scope` | `deck` or the UUID of an existing slide. |
+| `name`, `color` | Printable name of at most 80 characters and a six-digit RGB value prefixed with `#`. |
+| `visible`, `locked`, `snap` | Three independent booleans. Hidden guides do not attract objects. Locks prevent moving, changing orientation or scope, and deleting a line through guide edits. |
+
+```python
+from src.utils.spt import SPTDocument
+
+deck = SPTDocument.new("Layout study")
+slide = deck.query_slides()[0]["id"]
+guide = dict(id="caption", axis="y", position=408.5, scope=slide,
+             name="Caption", color="#18725B", visible=True, locked=False, snap=True)
+deck.apply([dict(op="set_guides", guides=[*deck.guides, guide])],
+           expected_revision=deck.revision)
+assert SPTDocument.from_bytes(deck.dumps()).guides == [guide]
+```
+
+`guides` returns a defensive copy. The `set_guides` operation validates the
+entire list before committing one revision. Commit an unlock before changing
+position or scope. A smaller canvas clamps lines to its extents. Deleting a
+slide removes its local guides. Duplicating it allocates new local IDs while
+keeping deck-wide guides shared. Scenes, presenter frames and rendered exports
+omit guides. Session IDs, browser destinations, viewport positions and snap
+preferences stay outside the package.
+
+`target.paste(source.copy([first_id, second_id]))` copies slides in their
+original order in one undo step. The clipboard allocates all destination
+slide and element IDs before remapping group parents, reading order, actions,
+effect targets and morph links. Slide-local guides follow their slide. The
+destination keeps its own deck-wide layout. Foreign links without a copied
+target and incomplete object morphs are dropped. Asset bytes are shared by
+digest inside the destination. `source.duplicate()` creates an independent
+document identity at revision 1 without a file destination.
+
+For automatically growing text, `apply(..., amend=True)` is limited to measured
+height updates for existing text boxes whose `text_fit` is `grow`. It requires
+the current revision, undo history and no pending redo. The correction gets a
+revision while preserving the previous user edit as a single undo step.
+
 ### Package negotiation
 
 Version 1.0.0 keeps the original part layout. The writer derives required
@@ -93,6 +144,7 @@ when opening a new deck with a reader that reports an unknown requirement.
 
 | Requirement | Added semantics |
 | --- | --- |
+| `custom-guides-v1` | Optional authoring lines scoped to the presentation or a slide. |
 | `shape-text` | A shape can own the same paragraph and run structures as a text object. |
 | `vector-media` | Visual payloads refer to verified media by SHA-256. The package embeds original bytes, including native drawings. |
 | `vertex-geometry` | An optional base outline uses normalized coordinates, stable IDs and an explicit open or closed flag. |

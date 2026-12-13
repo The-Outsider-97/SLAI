@@ -28,12 +28,12 @@ PROFILE = "slai.spt/1.0"
 _STAMP = (1980, 1, 1, 0, 0, 0)
 
 
-FEATURES = frozenset({"object-morph-v1", "ordered-builds", "slide-links", "extended-transitions", "motion-effects",
+FEATURES = frozenset({"custom-guides-v1", "object-morph-v1", "ordered-builds", "slide-links", "extended-transitions", "motion-effects",
                       "motion-paths", "image-crop", "audio", "extended-easing", "shape-text", "vector-media", "keyframe-styles", "vertex-geometry", "advanced-path"})
 
 
-def _requirements(elements, slides, playback, assets):
-    features = []
+def _requirements(elements, slides, playback, assets, extensions):
+    features = ["custom-guides-v1"] if isinstance(extensions, dict) and extensions.get("guides") else []
     if (any("lineage" in e or "contours" in e["payload"] for e in elements.values())
             or any(s["transition"].get("kind") == "morph" or any(t.get("property") == "morph"
                    for t in s["timeline"]["tracks"]) for s in slides)):
@@ -119,7 +119,7 @@ def dumps_package(document, assets=None) -> bytes:
                  for path, raw in sorted(parts.items())]
     manifest = {"format_id": FORMAT_ID, "version": VERSION, "profile": PROFILE,
                 "document_id": document["document_id"], "revision": document["revision"],
-                "requires": _requirements(document["elements"], document["slides"], document["playback"], document["assets"]),
+                "requires": _requirements(document["elements"], document["slides"], document["playback"], document["assets"], document["extensions"]),
                 "parts": inventory}
     manifest_raw = canonical_json(manifest)
     output = io.BytesIO()
@@ -205,7 +205,7 @@ def _load(raw, *, limits):
     slide_by_id = {s["id"]: s for s in slides}
     if len(slide_by_id) != len(slides) or set(slide_by_id) != set(metadata["slide_order"]):
         raise SchemaError("slide order and stored slide parts disagree")
-    if sorted(requires) != _requirements(elements, slides, metadata.get("playback", {}), metadata["assets"]):
+    if sorted(requires) != _requirements(elements, slides, metadata.get("playback", {}), metadata["assets"], metadata.get("extensions")):
         raise SchemaError("manifest does not match the features used by the presentation")
     try: slides = [slide_by_id[i] for i in metadata["slide_order"]]
     except (KeyError, TypeError) as exc: raise SchemaError("slide order references missing slide parts") from exc
