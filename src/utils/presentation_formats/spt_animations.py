@@ -52,7 +52,7 @@ def _value(value, prop):
 
 def validate_track(track, *, object_ids, max_keyframes=100_000):
     allowed = {"id", "target_id", "property", "keyframes", "easing", "delay", "duration",
-               "repeat", "fill", "composition", "trigger", "order", "effect", "sound", "motion", "pivot", "direction", "space", "curve", "crossfade", "relative"}
+               "repeat", "fill", "composition", "trigger", "order", "effect", "sound", "motion", "pivot", "direction", "space", "curve", "crossfade", "relative", "morph"}
     if not isinstance(track, dict) or set(track) - allowed or not {"id", "target_id", "property", "keyframes"} <= set(track):
         raise ValidationError("invalid animation track fields")
     require_id(track["id"], "track id"); require_id(track["target_id"], "animation target")
@@ -98,6 +98,16 @@ def validate_track(track, *, object_ids, max_keyframes=100_000):
         clean.append({**frame, "offset": offset, "value": _value(frame["value"], prop)})
     if clean[0]["offset"] != 0.0 or clean[-1]["offset"] != 1.0:
         raise ValidationError("animation keyframes must include offsets 0 and 1")
+    if prop == "morph":
+        from .spt_morph_spec import validate_options
+        spec = track.get("morph")
+        validate_options(spec)
+        if (spec["to"] not in object_ids or spec["to"] == track["target_id"] or
+                clean[0]["value"] != 0 or clean[-1]["value"] != 1 or track.get("fill", "both") != "both"
+                or track.get("composition", "replace") != "replace"):
+            raise ValidationError("Morph between two distinct objects from 0 to 1 with replace and both.")
+    elif "morph" in track:
+        raise ValidationError("Morph options require a morph track.")
     if prop == "geometry":
         for left,right in pairwise(clean):
             a,b = left["value"], right["value"]

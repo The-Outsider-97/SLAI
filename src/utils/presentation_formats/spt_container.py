@@ -28,12 +28,16 @@ PROFILE = "slai.spt/1.0"
 _STAMP = (1980, 1, 1, 0, 0, 0)
 
 
-FEATURES = frozenset({"ordered-builds", "slide-links", "extended-transitions", "motion-effects",
+FEATURES = frozenset({"object-morph-v1", "ordered-builds", "slide-links", "extended-transitions", "motion-effects",
                       "motion-paths", "image-crop", "audio", "extended-easing", "shape-text", "vector-media", "keyframe-styles", "vertex-geometry", "advanced-path"})
 
 
 def _requirements(elements, slides, playback, assets):
     features = []
+    if (any("lineage" in e or "contours" in e["payload"] for e in elements.values())
+            or any(s["transition"].get("kind") == "morph" or any(t.get("property") == "morph"
+                   for t in s["timeline"]["tracks"]) for s in slides)):
+        features.append("object-morph-v1")
     if any(e["kind"] == "shape" and "paragraphs" in e["payload"] for e in elements.values()):
         features.append("shape-text")
     if any("geometry" in e["payload"] and e["kind"] in {"shape", "sdrw"} for e in elements.values()):

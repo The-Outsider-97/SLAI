@@ -355,6 +355,29 @@ class SPTDocument:
             if limit is not None and len(rows) >= limit: break
         return rows
 
+    def add_morph(self, slide_id, source, destination, *, options=None, duration=1., delay=0.,
+                  trigger="after-previous", easing="ease-in-out", repeat=1, expected_revision=None):
+        """Add one directed edge to the native timeline, retaining both editable elements."""
+        tracks = self.slide_details(slide_id, include_elements=False)["timeline"]["tracks"]
+        track = {"id": new_id(), "effect": "morph", "property": "morph", "target_id": source,
+                 "order": 1+max((t.get("order", 0) for t in tracks), default=-1),
+                 "morph": {**(options or {}), "to": destination}, "trigger": trigger, "easing": easing,
+                 "delay": delay, "duration": duration, "repeat": repeat,
+                 "keyframes": [{"offset": 0, "value": 0}, {"offset": 1, "value": 1}]}
+        self.apply([{"op": "add_animation", "slide_id": slide_id, "track": track}], expected_revision=expected_revision)
+        return track["id"]
+
+    def compile_transition(self, source, destination, progress, *, options=None, source_state=None, destination_state=None):
+        from .spt_morph_routes import morph_scene
+        from .spt_morph_spec import validate_options
+        from .utils.spt_helpers import finite
+        if options is None:
+            options = self.slide_details(destination, include_elements=False)["transition"].get("morph", {})
+        validate_options(options, route=True)
+        return morph_scene(self.compile_slide(source, **(source_state or {})),
+                           self.compile_slide(destination, **(destination_state or {})),
+                           options, finite(progress, "progress", minimum=0, maximum=1))
+
     def compile_slide(self, slide_id, **kwargs): return compile_slide(self._data, slide_id, **kwargs)
     def to_svg(self, slide_id, **kwargs): return slide_to_svg(self._data, slide_id, assets=self._assets, **kwargs)
     def to_agent_bundle(self, *, include_text=True, limit=100):

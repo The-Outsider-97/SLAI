@@ -308,6 +308,8 @@ def to_pptx(data, assets):
                     note(command["id"], "shape", "approximate", "drawn as a rectangle")
                 if payload.get("geometry"):
                     geometry = payload["geometry"]
+                    if payload.get("contours"):
+                        note(command["id"], "geometry", "approximate", "Only the main outline is included in PowerPoint")
                 if "paragraphs" in payload:
                     style={"vertical_align":"middle","align":"center","padding":6,**style}
                 stroke = _color(style.get("stroke"), None, opacity)
@@ -325,10 +327,15 @@ def to_pptx(data, assets):
                                       [{"runs": [{"text": text}]} for text in lines],
                                       {"font_size": 14 * scale}, link, alt))
         if slide["timeline"]["tracks"]:
+            if any(t["property"] == "morph" for t in slide["timeline"]["tracks"]):
+                note(slide["id"], "morph", "omitted", "Morph objects retained in the authored state without interpolation")
             paths = any(t["property"] in ("path_x", "path_y") for t in slide["timeline"]["tracks"])
             note(slide["id"], "animation", "omitted",
                  "object effects" + (" and motion paths" if paths else "") + " are not carried into PowerPoint")
         spec = slide["transition"]
+        if spec.get("kind") == "morph":
+            note(slide["id"], "transition", "approximate", "SPT morph links and geometry exported as a Fade transition")
+            spec = {**spec, "kind": "fade"}
         transition = _transition(spec)
         if spec.get("kind", "cut") != "cut" and not transition:
             note(slide["id"], "transition", "omitted", f"PowerPoint has no {spec['kind']} transition")

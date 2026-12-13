@@ -50,13 +50,9 @@ def slide_to_svg(document, slide_id, *, strict=False, reduced_motion=True, asset
             shape = payload.get("shape","rectangle")
             g = payload.get("geometry")
             if g:
-                route=[]
-                for i,v in enumerate(g["vertices"]):
-                    route.append(("M" if not i else "C" if "dx" in v else "Q" if "cx" in v else "L")+
-                                 " ".join(str(v[key]*scale) for key,scale in
-                                          (("cx",w),("cy",h),("dx",w),("dy",h),("x",w),("y",h)) if key in v))
-                if g["closed"]: route.append("Z")
-                body.append(f'<path d="{" ".join(route)}" {attrs}/>')
+                from .spt_interpolation import outline_path
+                route = [outline_path(contour, w, h) for contour in [g, *payload.get("contours", [])]]
+                body.append(f'<path d="{" ".join(route)}" fill-rule="evenodd" {attrs}/>')
             elif shape=="ellipse":
                 body.append(f'<ellipse cx="{w/2}" cy="{h/2}" rx="{w/2}" ry="{h/2}" {attrs}/>')
             elif shape=="triangle":

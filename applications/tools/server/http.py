@@ -117,6 +117,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------------ plumbing
     def _send(self, resp: Response) -> None:
+        if getattr(self, "_body_pending", False):
+            self.close_connection = True
         self.send_response(resp.status)
         self.send_header("Content-Type", resp.content_type)
         for key, value in SECURITY_HEADERS.items():
@@ -164,6 +166,9 @@ class Handler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------------ dispatch
     def _handle(self) -> None:
+        # A refusal can occur before a Request exists. Never reuse that stream
+        # while there may still be bytes from the rejected body on it.
+        self._body_pending = self.headers.get("Content-Length", "0") != "0" or "Transfer-Encoding" in self.headers
         parts = urlsplit(self.path)
         path = unquote(parts.path)
         query = dict(parse_qsl(parts.query, keep_blank_values=True))
@@ -242,11 +247,9 @@ class Handler(BaseHTTPRequestHandler):
             raise BadRequest("Bad Content-Length")
         request = Request(self.command, path, query, {key.lower(): value for key, value in self.headers.items()},
                           self.rfile, length or None, params, max_body=self.server.options.max_body_bytes)
-        try:
-            out = handler(self.server.app, request)
-        finally:
-            if mutating and not request._read and length:
-                self.close_connection = True              # an unread body would corrupt the next request on this connection
+        out = handler(self.server.app, request)
+        if request._read and "Transfer-Encoding" not in self.headers:
+            self._body_pending = False
         return out if isinstance(out, Response) else ok(out)
 
     # ------------------------------------------------------------------ static files

@@ -47,6 +47,7 @@ class SlideShow:
         self.ended = False
         self.sequence = 0
         self._outgoing = None
+        self._reverse = None
         self._enter(slide_id)
 
     def _enter(self, slide_id, elapsed=0.0, clicks=()):
@@ -81,6 +82,7 @@ class SlideShow:
         if target is not None and target not in self._slides:
             raise ReferenceError("slide does not exist")
         elapsed = self._elapsed()
+        self._reverse = None
         self._history.append((self.slide_id, elapsed, tuple(self._clicks)))
         self._outgoing = (
             self._scene(elapsed) if target is not None and not self.reduced_motion else None
@@ -100,12 +102,20 @@ class SlideShow:
             self._reset_clock(self._elapsed())
             self.paused = not self.paused
         elif action == "back":
+            self._reverse = None
             if not self.ended and self._clicks:
                 self._reset_clock(self._clicks.pop()["time"])
                 self._outgoing = None
             elif self._history:
+                spec = self._slide["transition"]
+                reverse = not self.ended and not self.reduced_motion and spec["kind"] == "morph"
+                elapsed = self._elapsed()
+                # Back mid-transition rewinds only the distance already travelled.
+                remaining = max(0., spec["duration"] - elapsed) if reverse and self._outgoing else 0.
+                self._outgoing = self._scene(elapsed) if reverse else None
                 self._enter(*self._history.pop())
-                self._outgoing = None
+                if reverse:
+                    self._reverse = (spec, self._offset - remaining)
         elif self.ended:
             return
         elif action == "next":
@@ -139,11 +149,11 @@ class SlideShow:
     @_at_show_revision
     def frame(self, *, presenter=False, since=None):
         elapsed = self._elapsed()
-        transition = (
-            evaluate_transition(self._slide["transition"], elapsed) if self._outgoing else None
-        )
-        if transition and transition["progress"] >= 1:
-            self._outgoing = transition = None
+        spec, start = self._reverse or (self._slide["transition"], 0)
+        transition = evaluate_transition(spec, max(0., elapsed-start)) if self._outgoing else None
+        completed = bool(transition and transition["progress"] >= 1)
+        if completed:
+            self._outgoing = self._reverse = transition = None
         moving = not (self.paused or self.blank or self.ended) and (
             transition is not None
             or elapsed
@@ -159,10 +169,17 @@ class SlideShow:
             "music": None if self.ended else self._music,
             "sounds": [] if self.blank or self.ended else self._sounds(elapsed),
         }
-        if since != self.sequence or moving:
+        if since != self.sequence or moving or completed:
             result["scene"] = None if self.blank or self.ended else self._scene(elapsed)
             if result["scene"] and transition:
-                result.update(transition=transition, outgoing=self._outgoing)
+                if spec["kind"] == "morph":
+                    from .spt_morph_routes import morph_scene
+                    a, b, u = self._outgoing, result["scene"], transition["progress"]
+                    if self._reverse:
+                        a, b, u = b, a, 1-u
+                    result["scene"] = morph_scene(a, b, spec.get("morph", {}), u)
+                else:
+                    result.update(transition=transition, outgoing=self._outgoing)
         if presenter:
             result.update(
                 title=self._slide["title"],

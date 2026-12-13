@@ -6,7 +6,7 @@ from .utils.spt_helpers import finite
 
 COLORS = {"fill_color", "stroke_color", "text_color"}
 DISCRETE = {"font_family", "italic", "underline", "strike", "visible"}
-RANGES = {"opacity": (0, 1), "stroke_width": (0, 1000), "font_size": (1, 1000),
+RANGES = {"morph": (0, 1), "opacity": (0, 1), "stroke_width": (0, 1000), "font_size": (1, 1000),
           "font_weight": (1, 1000), "line_spacing": (.1, 10), "letter_spacing": (-100, 500),
           "paragraph_spacing": (0, 1000), "scale_x": (.0001, 1000), "scale_y": (.0001, 1000),
           "width": (.0001, 1e7), "height": (.0001, 1e7), "corner_radius": (0, 10000),
@@ -76,6 +76,18 @@ def mix_color(left, right, u, space):
     if len(left)==9 or len(right)==9:
         out.append(alpha)
     return "#"+bytes(round(255*min(1,max(0,c))) for c in out).hex()
+
+
+def outline_path(g, w, h):
+    """Expand normalized native handles to SVG geometry without flattening compatible curves."""
+    route = []
+    for i, v in enumerate(g["vertices"]):
+        op = "M" if not i else "C" if "dx" in v else "Q" if "cx" in v else "L"
+        route.append(op + " ".join(str(v[key]*scale) for key, scale in
+                     (("cx",w),("cy",h),("dx",w),("dy",h),("x",w),("y",h)) if key in v))
+    if g["closed"]:
+        route.append("Z")
+    return " ".join(route)
 
 
 def topology(g):

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from copy import deepcopy
 
+from .spt_morph_spec import remap_transition
+
 from .utils.spt_errors import ReferenceError, ValidationError
 from .spt_groups import is_plain
 from .utils.spt_helpers import new_id
@@ -41,7 +43,8 @@ def make_clip(data, assets, slide_id, element_ids=None):
         wanted = [i for i in slide["object_ids"] if i in chosen]
     elements = [deepcopy(data["elements"][i]) for i in wanted]
     used = {e["payload"]["asset_id"] for e in elements if e["payload"].get("asset_id")}
-    tracks = [deepcopy(t) for t in slide["timeline"]["tracks"] if t["target_id"] in set(wanted)]
+    tracks = [deepcopy(t) for t in slide["timeline"]["tracks"] if t["target_id"] in set(wanted)
+              and ("morph" not in t or t["morph"]["to"] in wanted)]
     used.update(t["sound"]["asset_id"] for t in tracks if t.get("sound"))
     if element_ids is None and slide["transition"].get("sound"):
         used.add(slide["transition"]["sound"]["asset_id"])
@@ -63,6 +66,7 @@ def _fresh(elements, slide_ids, source_slide_id, new_slide_id):
     copies = []
     for element in elements:
         copy = deepcopy(element)
+        copy.setdefault("lineage", element["id"])
         copy["id"] = mapping[element["id"]]
         copy["parent_id"] = mapping.get(copy["parent_id"])
         target = copy.get("action", {}).get("slide_id")
@@ -79,6 +83,10 @@ def _moved_tracks(tracks, mapping, order):
     copies = []
     for track in sorted(tracks, key=lambda t: t.get("order", 0)):
         copy = deepcopy(track)
+        if "morph" in copy:
+            if copy["morph"]["to"] not in mapping:
+                continue
+            copy["morph"]["to"] = mapping[copy["morph"]["to"]]
         copy.update(id=new_id(), target_id=mapping[track["target_id"]], order=order + len(copies))
         copies.append(copy)
     return copies
@@ -96,6 +104,7 @@ def paste_slide(work, operation):
         slide["layout_id"] = work["layouts"][0]["id"]
     slide_ids = {s["id"] for s in work["slides"]}
     elements, mapping = _fresh(operation["elements"], slide_ids, source["id"], slide["id"])
+    remap_transition(slide, work["elements"], mapping)
     slide["object_ids"] = [mapping[i] for i in source["object_ids"]]
     slide["reading_order"] = [mapping[i] for i in source["reading_order"]]
     slide["timeline"] = {"tracks": _moved_tracks(operation["tracks"], mapping, 0),
