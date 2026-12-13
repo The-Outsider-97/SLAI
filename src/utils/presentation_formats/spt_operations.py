@@ -4,9 +4,16 @@ from __future__ import annotations
 from copy import deepcopy
 
 from .spt_animations import validate_track
-from .spt_elements import edit_text, new_element, text_payload, validate_element
+from .spt_clipboard import paste_elements, paste_slide
+from .spt_effects import effect_tracks
+from .spt_elements import edit_text, new_element, shape_payload, text_payload, validate_element
+from .spt_groups import dissolve_leftover, group, is_plain, ungroup
+from .spt_margins import fit_margins, validate_margins
+from .spt_paths import OPTIONS as PATH_OPTIONS, set_path, set_paths
 from .spt_slides import new_slide
+from .spt_sound import sound_refs, validate_sound
 from .spt_transitions import validate_transition
+from .spt_turn import extent, turn
 from .spt_types import ApplyResult
 from .utils.spt_errors import ConflictError, ReferenceError, ValidationError
 from .utils.spt_helpers import finite, json_safe, new_id
@@ -25,8 +32,9 @@ def _arrange(work, operation):
     if not isinstance(ids, list) or not ids or len(set(ids)) != len(ids) or set(ids) - set(slide["object_ids"]):
         raise ValidationError("select objects on this slide")
     items = [work["elements"][i] for i in ids]
-    if any(item["locked"] or item["parent_id"] is not None for item in items):
-        raise ConflictError("arrangement requires unlocked top-level objects")
+    if any(item["locked"] or item["kind"] == "group" or
+           (item["parent_id"] is not None and not is_plain(work["elements"][item["parent_id"]])) for item in items):
+        raise ConflictError("arrangement requires unlocked objects that are not inside an imported group")
     mode = operation["mode"]
     if mode in {"front", "back"}:
         selected = set(ids)
@@ -50,12 +58,18 @@ def _arrange(work, operation):
     axis = operation["axis"]
     if axis not in ("x", "y") or mode not in ("start", "center", "end", "distribute"):
         raise ValidationError("unknown alignment or distribution")
-    for item in items:
-        transform = item["transform"]
-        if any(transform[k] for k in ("rotation", "skew_x", "skew_y")) or any(transform[k] != 1 for k in ("scale_x", "scale_y")):
-            raise ValidationError("alignment requires axis-aligned, unscaled objects")
     size = "width" if axis == "x" else "height"
-    boxes = sorted((item["bounds"] for item in items), key=lambda box: box[axis])
+    # A group lines up as one thing: its members travel together by the same amount. Turned or scaled objects are lined
+    # up by the space they take on the slide.
+    units = {}
+    for item in items:
+        units.setdefault(item["parent_id"] or item["id"], []).append(item)
+    boxes = []
+    for inside in units.values():
+        spans = [extent(item, axis) for item in inside]
+        low, high = min(span[0] for span in spans), max(span[1] for span in spans)
+        boxes.append({axis: low, size: high - low, "was": low, "inside": inside})
+    boxes.sort(key=lambda box: box[axis])
     low = min(box[axis] for box in boxes)
     high = max(box[axis] + box[size] for box in boxes)
     if mode == "distribute":
@@ -72,6 +86,9 @@ def _arrange(work, operation):
         factor = {"start": 0, "center": 0.5, "end": 1}[mode]
         for box in boxes:
             box[axis] = low + factor * (high - low - box[size])
+    for unit in boxes:
+        for item in unit["inside"]:
+            item["bounds"][axis] += unit[axis] - unit["was"]
     return ids
 
 
@@ -115,6 +132,10 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
         elif op == "remove_slide":
             slide = _slide(work, operation["slide_id"])
             if len(work["slides"]) == 1: raise ValidationError("a presentation must contain at least one slide")
+            if operation.get("unlink"):  # drop links that would otherwise point at nothing
+                for item in work["elements"].values():
+                    if item.get("action", {}).get("slide_id") == slide["id"]:
+                        del item["action"]; changed.add(item["id"])
             for section in work["sections"]:
                 if slide["id"] in section["slide_ids"]:
                     section["slide_ids"].remove(slide["id"])
@@ -135,8 +156,9 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
                 kind = operation["kind"]
                 if kind not in {"text", "shape"}: raise ValidationError("insert_object supports text and shape")
                 element = new_element(kind, operation["bounds"], element_id=operation.get("element_id"),
-                                  name=operation.get("name"), role="paragraph" if kind == "text" else "decorative",
-                                  payload=text_payload(operation.get("text", "")) if kind == "text" else {"shape": operation.get("shape", "rectangle")},
+                                  name=operation.get("name"), role="paragraph" if kind == "text" or operation.get("text") else "decorative",
+                                  payload=text_payload(operation.get("text", "")) if kind == "text" else
+                                      shape_payload(operation.get("shape","rectangle"), operation.get("text") or None),
                                   style=operation.get("style"))
             if element["id"] in work["elements"]: raise ConflictError("element id already exists")
             work["elements"][element["id"]] = element
@@ -149,6 +171,16 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
             if work["elements"][eid]["locked"] and not operation.get("unlock"): raise ConflictError("element is locked")
             updates = json_safe(operation["updates"])
             if "id" in updates or "kind" in updates: raise ValidationError("element identity/kind cannot be updated")
+            item = work["elements"][eid]
+            if "bounds" in updates and item["style"].get("text_fit") == "scale" and "paragraphs" in item["payload"]:
+                ratios = [updates["bounds"][k] / item["bounds"][k] for k in ("width", "height") if item["bounds"][k]]
+                factor = min(ratios or [1])
+                style = updates.setdefault("style", deepcopy(item["style"]))
+                style["font_size"] = max(1, min(1000, style.get("font_size", 24)*factor))
+                for paragraph in updates.get("payload", item["payload"])["paragraphs"]:
+                    for part in [paragraph, *paragraph["runs"]]:
+                        if "font_size" in part.get("style", {}):
+                            part["style"]["font_size"] = max(1, min(1000, part["style"]["font_size"]*factor))
             work["elements"][eid].update(updates); validate_element(work["elements"][eid], asset_ids=set(work["assets"])); changed.add(eid)
         elif op == "remove_element":
             eid = operation["element_id"]
@@ -167,18 +199,26 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
                         if work["elements"][child]["locked"]: raise ConflictError("a descendant is locked")
                         removing.add(child)
                         pending.append(child)
+            parent = work["elements"][eid]["parent_id"]
             for slide in work["slides"]:
                 slide["object_ids"] = [i for i in slide["object_ids"] if i not in removing]
                 slide["reading_order"] = [i for i in slide["reading_order"] if i not in removing]
                 slide["timeline"]["tracks"] = [t for t in slide["timeline"]["tracks"] if t["target_id"] not in removing]
             for item in removing: work["elements"].pop(item, None); changed.add(item)
+            if parent is not None and parent not in removing:
+                owner = next(s for s in work["slides"] if parent in s["object_ids"])
+                changed.update(dissolve_leftover(work, owner, parent))
         elif op == "arrange_elements":
             changed.update(_arrange(work, operation))
         elif op == "set_text":
             element = work["elements"].get(operation["element_id"])
-            if element is None or element["kind"] != "text": raise ValidationError("select a text object")
+            if element is None or element["kind"] not in {"shape", "text"}: raise ValidationError("select text or a shape")
             if element["locked"]: raise ConflictError("element is locked")
+            if "paragraphs" not in element["payload"]:
+                element["payload"].update(text_payload())
             element["payload"] = edit_text(element["payload"], operation["text"])
+            if element["kind"] == "shape" and element["accessibility"]["role"] in {"paragraph", "decorative"}:
+                element["accessibility"]["role"] = "paragraph" if operation["text"] else "decorative"
             changed.add(element["id"])
         elif op == "set_slide_link":
             element = work["elements"].get(operation["element_id"])
@@ -193,6 +233,8 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
         elif op == "resize_canvas":
             for key in ("width", "height"):
                 work["canvas"][key] = finite(operation[key], key, minimum=0.01)
+            if "margins" in work["extensions"]:
+                work["extensions"]["margins"] = fit_margins(work["extensions"]["margins"], work["canvas"])
             changed.add(work["document_id"])
         elif op == "rename_presentation":
             title = operation["title"]
@@ -226,13 +268,85 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
             track = validate_track(track, object_ids=set(slide["object_ids"]))
             if any(t["id"] == track["id"] for t in slide["timeline"]["tracks"]): raise ConflictError("animation id already exists")
             slide["timeline"]["tracks"].append(track); changed.update({slide["id"], track["id"]})
+        elif op == "add_effect":
+            slide = _slide(work, operation["slide_id"]); target = operation["element_id"]
+            if target not in slide["object_ids"]: raise ReferenceError("element is not on this slide")
+            if work["elements"][target]["locked"]: raise ConflictError("element is locked")
+            timeline = slide["timeline"]["tracks"]
+            for track in effect_tracks(
+                    operation["effect"], work["elements"][target], trigger=operation.get("trigger", "on-click"),
+                    duration=operation.get("duration", 0.5), delay=operation.get("delay", 0),
+                    order=max((t.get("order", 0) for t in timeline), default=-1) + 1, color=operation.get("color"),
+                    easing=operation.get("easing") or None, repeat=operation.get("repeat", 1)):
+                timeline.append(validate_track(track, object_ids=set(slide["object_ids"]))); changed.add(track["id"])
+            changed.add(slide["id"])
+        elif op == "paste_slide":
+            changed.update(paste_slide(work, operation))
+        elif op == "paste_elements":
+            changed.update(paste_elements(work, operation))
         elif op == "set_animation_sequence":
             slide = _slide(work, operation["slide_id"])
             # Full timeline validation after the batch checks ids, composition and budgets.
             slide["timeline"]["tracks"] = json_safe(operation["tracks"])
             changed.add(slide["id"])
+        elif op == "set_motion_path":
+            # One object (`element_id`), or several that travel the same way at the same time (`element_ids`).
+            slide = _slide(work, operation["slide_id"])
+            targets = operation["element_ids"] if "element_ids" in operation else [operation["element_id"]]
+            if not isinstance(targets, list) or not targets or len(set(targets)) != len(targets):
+                raise ValidationError("select objects on this slide")
+            for target in targets:
+                if target not in slide["object_ids"]: raise ReferenceError("element is not on this slide")
+                if work["elements"][target]["locked"]: raise ConflictError("element is locked")
+            options = {key: operation[key] for key in PATH_OPTIONS if key in operation}
+            if len(targets) == 1:
+                set_path(slide, targets[0], operation["points"], work["canvas"], **options)
+            else:
+                set_paths(slide, targets, operation["points"], work["canvas"], **options)
+            changed.add(slide["id"])
+        elif op == "set_effect_sound":
+            slide = _slide(work, operation["slide_id"])
+            track = next((t for t in slide["timeline"]["tracks"] if t["id"] == operation["track_id"]), None)
+            if track is None: raise ReferenceError("animation does not exist")
+            if operation.get("sound"):
+                track["sound"] = validate_sound(operation["sound"])
+            else:
+                track.pop("sound", None)
+            changed.update({slide["id"], track["id"]})
+        elif op == "set_music":
+            if operation.get("music"):
+                work["playback"]["music"] = validate_sound(operation["music"], loop=True)
+            else:
+                work["playback"].pop("music", None)
+            changed.add(work["document_id"])
+        elif op in {"group_elements", "ungroup_elements"}:
+            slide = _slide(work, operation["slide_id"])
+            if op == "group_elements":
+                changed.update(group(work, slide, operation["element_ids"], group_id=operation.get("group_id")))
+            else:
+                changed.update(ungroup(work, slide, operation["element_ids"]))
+            changed.add(slide["id"])
+        elif op == "rotate_elements":
+            slide = _slide(work, operation["slide_id"])
+            changed.update(turn(work, slide, operation["element_ids"], operation["delta"], operation.get("pivot")))
+            changed.add(slide["id"])
+        elif op == "set_margins":
+            if operation.get("margins"):
+                work["extensions"]["margins"] = validate_margins(operation["margins"], work["canvas"])
+            else:
+                work["extensions"].pop("margins", None)
+            changed.add(work["document_id"])
         elif op == "set_theme":
             work["theme"] = json_safe(operation["theme"]); changed.add(work["document_id"])
         else: raise ValidationError(f"unsupported presentation operation: {op}")
+    def visuals(data):
+        return {e["payload"].get("asset_id") for e in data["elements"].values() if e["kind"] in {"image", "sdrw"}}
+    for asset_id in visuals(document) - visuals(work):
+        if asset_id and not any(e["payload"].get("asset_id") == asset_id for e in work["elements"].values()):
+            work["assets"].pop(asset_id, None)
+    # A sound nothing plays any more leaves the package with the edit that dropped it; undo brings both back.
+    for asset_id in sound_refs(document) - sound_refs(work):
+        if str(work["assets"].get(asset_id, {}).get("media_type", "")).startswith("audio/"):
+            del work["assets"][asset_id]
     work["revision"] += 1
     return work, ApplyResult(work["revision"], tuple(sorted(changed)), operation_id)

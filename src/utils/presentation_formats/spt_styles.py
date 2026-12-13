@@ -37,7 +37,7 @@ def resolve_style(document, slide, element):
     layout = layouts[slide["layout_id"]]
     master = masters[layout["master_id"]]
     result = theme.get("object", {})
-    if element["kind"] == "text":
+    if element["kind"] == "text" or "paragraphs" in element["payload"]:
         result = merge(result, theme.get("text", {}))
     result = merge(result, master.get("style", {}))
     result = merge(result, layout.get("style", {}))

@@ -38,6 +38,16 @@ def text_payload(text="", *, paragraphs=None):
     return {"paragraphs": json_safe(paragraphs), "overflow": "clip", "fit": "none"}
 
 
+def shape_payload(shape, text=None):
+    """Use the same paragraph boundaries for new labels as for inline edits."""
+    payload = {"shape": shape}
+    if text is not None:
+        if not isinstance(text, str):
+            raise ValidationError("Shape text must be a string.")
+        payload.update(edit_text(text_payload(), text.replace("\r\n", "\n").replace("\r", "\n")))
+    return payload
+
+
 def _edit_runs(runs, text):
     """Keep styling on the unchanged prefix and suffix of one paragraph."""
     old = "".join(r["text"] for r in runs)
@@ -117,6 +127,17 @@ def new_element(kind: str, element_bounds: dict, *, payload=None, element_id=Non
     }
 
 
+def validate_crop(value):
+    """The share of the picture cut from each side, and the picture's own width over height. The file is untouched."""
+    if not isinstance(value, dict) or set(value) != {"left", "top", "right", "bottom", "aspect"}:
+        raise ValidationError("a crop has left, top, right, bottom and aspect")
+    for key in ("left", "top", "right", "bottom"):
+        finite(value[key], f"crop {key}", minimum=0, maximum=0.99)
+    finite(value["aspect"], "picture aspect", minimum=0.001, maximum=1000)
+    if value["left"] + value["right"] > 0.99 or value["top"] + value["bottom"] > 0.99:
+        raise ValidationError("a crop must leave part of the picture")
+
+
 def validate_element(value: dict, *, asset_ids=frozenset()):
     required = {"id", "kind", "name", "bounds", "transform", "parent_id", "z_index", "style",
                 "visible", "locked", "accessibility", "payload"}
@@ -144,8 +165,36 @@ def validate_element(value: dict, *, asset_ids=frozenset()):
         raise ValidationError("element refers to a missing asset")
     payload = value["payload"]
     kind = value["kind"]
-    if kind == "text":
-        if not isinstance(payload.get("paragraphs"), list): raise ValidationError("text payload requires paragraphs")
+    if kind in {"shape","sdrw"} and "geometry" in payload:
+        from .spt_interpolation import checked_geometry
+        checked_geometry(payload["geometry"])
+    if kind == "sdrw" and "stroke_width" in value["style"]:
+        finite(value["style"]["stroke_width"], "stroke width", minimum=0, maximum=1000)
+    if kind == "sdrw" and payload.get("visual"):
+        from .spt_interpolation import checked_geometry
+        view=payload.get("view",{})
+        if not isinstance(view, dict):
+            raise ValidationError("Invalid drawing view.")
+        if "outline" in view:
+            checked_geometry(view["outline"])
+            if not isinstance(view.get("paint"), dict):
+                raise ValidationError("Expected drawing style.")
+            if set(view["paint"]) != {"fill", "stroke", "stroke_width"}:
+                raise ValidationError("Invalid drawing paint fields.")
+            finite(view["paint"].get("stroke_width"),"stroke width",minimum=0,maximum=1000)
+            if not all(isinstance(view["paint"][k], str) for k in ("fill", "stroke")):
+                raise ValidationError("Invalid drawing colors.")
+    if kind in {"shape", "text"}:
+        style = value["style"]
+        for key, choices in {"text_fit": ("fixed", "scale", "auto"), "overflow_mode": ("clip", "visible", "scroll"),
+                             "vertical_align": ("top", "middle", "bottom")}.items():
+            if key in style and style[key] not in choices:
+                raise ValidationError(f"invalid {key}")
+        for key, low, high in (("padding",0,2000), ("paragraph_spacing",0,1000), ("line_spacing",.1,10),
+                               ("letter_spacing",-100,500), ("font_weight",1,1000), ("stroke_width",0,1000)):
+            if key in style: finite(style[key], key, minimum=low, maximum=high)
+    if kind == "text" or (kind == "shape" and "paragraphs" in payload):
+        if not isinstance(payload.get("paragraphs"), list) or len(payload["paragraphs"])>10000: raise ValidationError("text payload requires paragraphs")
         for paragraph in payload["paragraphs"]:
             if not isinstance(paragraph, dict) or not isinstance(paragraph.get("runs"), list):
                 raise ValidationError("a paragraph requires text runs")
@@ -154,6 +203,7 @@ def validate_element(value: dict, *, asset_ids=frozenset()):
     elif kind == "image":
         if asset_id is None: raise ValidationError("image payload requires an asset_id")
         if payload.get("fit", "contain") not in {"contain", "cover", "stretch", "none"}: raise ValidationError("invalid image fit")
+        if "crop" in payload: validate_crop(payload["crop"])
     elif kind == "table":
         rows = payload.get("rows")
         if not isinstance(rows, list) or not rows or any(not isinstance(row, list) for row in rows):

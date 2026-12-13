@@ -29,12 +29,11 @@ def require_id(value, label="id") -> str:
 
 
 def finite(value, label="value", *, minimum=-1e9, maximum=1e9) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or (type(value) is float and not math.isfinite(value)):
         raise ValidationError(f"{label} must be finite")
-    value = float(value)
-    if not minimum <= value <= maximum:
+    if not minimum <= value <= maximum:  # before float(): a huge integer cannot be converted
         raise ValidationError(f"{label} is outside the supported range")
-    return value
+    return float(value)
 
 
 def json_safe(value, *, depth=0):

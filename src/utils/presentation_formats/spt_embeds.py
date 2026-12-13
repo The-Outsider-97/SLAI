@@ -14,11 +14,28 @@ def _detect_type(raw: bytes) -> str:
     if raw.startswith(b"\x89PNG\r\n\x1a\n"): return "image/png"
     if raw.startswith(b"\xff\xd8\xff"): return "image/jpeg"
     if raw.startswith((b"GIF87a", b"GIF89a")): return "image/gif"
+    if raw.startswith(b"BM"): return "image/bmp"
+    if raw.startswith(b"RIFF") and raw[8:12] == b"WEBP": return "image/webp"
     if raw.startswith(b"RIFF") and raw[8:12] == b"WAVE": return "audio/wav"
-    if len(raw) >= 12 and raw[4:8] == b"ftyp": return "video/mp4"
+    if len(raw) >= 12 and raw[4:8] == b"ftyp":
+        return "audio/mp4" if raw[8:12] in (b"M4A ", b"M4B ") else "video/mp4"
+    if raw.startswith(b"OggS"): return "audio/ogg"
+    # An MP3 starts with its tag or straight with a layer III frame header.
+    if raw.startswith(b"ID3") or (len(raw) > 2 and raw[0] == 0xFF and raw[1] & 0xE6 == 0xE2): return "audio/mpeg"
     if head.startswith(b"<svg") or b"<svg" in head[:200]: return "image/svg+xml"
     if raw.startswith(b"PK\x03\x04"): return "application/zip"
     return "application/octet-stream"
+
+
+AUDIO_TYPES = {"audio/wav": "WAV", "audio/mpeg": "MP3", "audio/ogg": "OGG", "audio/mp4": "M4A"}
+
+
+def audio_type(raw: bytes, filename: str = ""):
+    """The media type of a playable sound file, judged by its content, or None."""
+    detected = _detect_type(raw)
+    if detected == "video/mp4" and filename.lower().endswith((".m4a", ".aac")):
+        return "audio/mp4"  # the same container, written without the audio brand
+    return detected if detected in AUDIO_TYPES else None
 
 
 def asset_record(raw: bytes, *, media_type=None, filename=None, rights=None, max_bytes=128*1024*1024):
@@ -29,10 +46,12 @@ def asset_record(raw: bytes, *, media_type=None, filename=None, rights=None, max
     media_type = media_type or guessed or "application/octet-stream"
     if not isinstance(media_type, str) or "/" not in media_type: raise ValidationError("invalid asset media type")
     detected = _detect_type(raw)
+    if media_type == "audio/mp4" and detected == "video/mp4":
+        detected = media_type
     if media_type == "image/svg+xml":
-        lowered = raw.lower()
-        if any(token in lowered for token in (b"<script", b"javascript:", b"onload=", b"onerror=", b"http://", b"https://")):
-            raise ValidationError("active or externally linked SVG content is not permitted")
+        from .spt_visual import safe_svg
+        safe_svg(raw)
+        detected = media_type
     native_zip = media_type.startswith("application/vnd.slai.")
     if ((media_type.startswith(("image/", "audio/", "video/")) and detected != media_type)
             or (native_zip and detected != "application/zip")):
