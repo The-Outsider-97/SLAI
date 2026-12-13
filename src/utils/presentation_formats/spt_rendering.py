@@ -113,12 +113,17 @@ def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), red
                          "bounds": element["bounds"], "transform": element["transform"],
                          "style": style, "payload": element["payload"],
                          "accessibility": element["accessibility"], "z_index": element["z_index"]})
+        if "lineage" in element:
+            commands[-1]["lineage"] = element["lineage"]
         if "geometry" in state:
             commands[-1]["geometry"]=deepcopy(state["geometry"])
         if "action" in element:
             commands[-1]["action"] = element["action"]
         if "reveal_x" in state or "reveal_y" in state:
             commands[-1]["reveal"] = [state.get("reveal_x", 1.0), state.get("reveal_y", 1.0)]
+    if not authored and any(t.get("property") == "morph" for t in timeline["tracks"]):
+        from .spt_morph import apply_morphs
+        commands = apply_morphs(commands, timeline, animated)
     commands.sort(key=lambda c: c["z_index"])
     return {"slide_id": slide_id, "revision": document["revision"], "canvas": deepcopy(document["canvas"]),
             "background": resolve_background(document, slide), "commands": commands,

@@ -8,12 +8,12 @@ from .utils.spt_helpers import finite
 BASIC_TRANSITIONS = frozenset({"cut", "fade", "push", "wipe", "cover", "reveal"})
 # Added later: a file using one declares the "extended-transitions" feature, so an older reader says why it cannot open it.
 EXTENDED_TRANSITIONS = frozenset({"fade-black", "split", "blinds", "circle", "diamond", "clock", "dissolve",
-                                  "zoom", "flip", "spin"})
+                                  "zoom", "flip", "spin", "morph"})
 TRANSITIONS = BASIC_TRANSITIONS | EXTENDED_TRANSITIONS
 
 
 def validate_transition(value):
-    if not isinstance(value, dict) or set(value) - {"kind", "duration", "direction", "sound"}:
+    if not isinstance(value, dict) or set(value) - {"kind", "duration", "direction", "sound", "morph"}:
         raise ValidationError("invalid slide transition")
     kind = value.get("kind", "cut")
     if kind not in TRANSITIONS: raise ValidationError("unsupported slide transition")
@@ -22,6 +22,13 @@ def validate_transition(value):
     direction = value.get("direction", "left")
     if direction not in {"left", "right", "up", "down"}: raise ValidationError("invalid transition direction")
     clean = {"kind": kind, "duration": duration, "direction": direction}
+    if kind == "morph":
+        from copy import deepcopy
+        from .spt_morph_spec import validate_options
+        validate_options(value.get("morph", {}), route=True)
+        clean["morph"] = deepcopy(value.get("morph", {}))
+    elif "morph" in value:
+        raise ValidationError("Morph links require a morph transition.")
     if value.get("sound"):
         clean["sound"] = validate_sound(value["sound"])
     return clean

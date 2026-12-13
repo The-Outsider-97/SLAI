@@ -121,6 +121,8 @@ def _validate(document, *, mode, limits, max_issues):
                 issues.append(Issue("error", "spt.reference", "an object belongs to multiple slides", "/slides"))
             owners[eid] = slide["id"]
     if not any(issue.severity == "error" for issue in issues):
+        from .spt_morph_spec import validate_owners
+        run("morph references", lambda: validate_owners(document["slides"], owners, document["elements"]), "/slides")
         for asset_id in sorted(sound_refs(document)):
             if not str(document["assets"].get(asset_id, {}).get("media_type", "")).startswith("audio/"):
                 issues.append(Issue("error", "spt.reference", "a sound refers to a missing audio asset", f"/assets/{asset_id}"))

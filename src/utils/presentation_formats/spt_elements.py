@@ -141,13 +141,14 @@ def validate_crop(value):
 def validate_element(value: dict, *, asset_ids=frozenset()):
     required = {"id", "kind", "name", "bounds", "transform", "parent_id", "z_index", "style",
                 "visible", "locked", "accessibility", "payload"}
-    if not isinstance(value, dict) or set(value) - {"action"} != required:
+    if not isinstance(value, dict) or set(value) - {"action", "lineage"} != required:
         raise ValidationError("invalid presentation element fields")
     if "action" in value:
         action = value["action"]
         if not isinstance(action, dict) or set(action) != {"slide_id"}:
             raise ValidationError("a slide action requires a single slide_id")
         require_id(action["slide_id"], "action slide id")
+    if "lineage" in value: require_id(value["lineage"], "object lineage")
     require_id(value["id"])
     if value["kind"] not in KINDS or not isinstance(value["name"], str):
         raise ValidationError("invalid presentation element")
@@ -165,6 +166,12 @@ def validate_element(value: dict, *, asset_ids=frozenset()):
         raise ValidationError("element refers to a missing asset")
     payload = value["payload"]
     kind = value["kind"]
+    if kind == "shape" and "contours" in payload:
+        from .spt_interpolation import checked_geometry
+        if not isinstance(payload["contours"], list) or not 1 <= len(payload["contours"]) <= 32 or "geometry" not in payload:
+            raise ValidationError("Provide a main outline and up to 32 additional contours.")
+        for contour in payload["contours"]:
+            checked_geometry(contour)
     if kind in {"shape","sdrw"} and "geometry" in payload:
         from .spt_interpolation import checked_geometry
         checked_geometry(payload["geometry"])

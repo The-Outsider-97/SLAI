@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from copy import deepcopy
 
+from .spt_morph_spec import remap_transition
+
 from .spt_animations import validate_track
 from .spt_clipboard import paste_elements, paste_slide
 from .spt_effects import effect_tracks
@@ -114,6 +116,7 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
             mapping = {}
             for eid in source["object_ids"]:
                 copied = deepcopy(work["elements"][eid]); copied["id"] = new_id(); mapping[eid] = copied["id"]
+                copied.setdefault("lineage", eid)
                 work["elements"][copied["id"]] = copied; changed.add(copied["id"])
             for copied_id in mapping.values():
                 parent = work["elements"][copied_id]["parent_id"]
@@ -125,6 +128,9 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
             clone["reading_order"] = [mapping[i] for i in source["reading_order"]]
             for track in clone["timeline"]["tracks"]:
                 track["id"] = new_id(); track["target_id"] = mapping[track["target_id"]]
+                if "morph" in track:
+                    track["morph"]["to"] = mapping[track["morph"]["to"]]
+            remap_transition(clone, work["elements"], mapping)
             index = operation.get("index", work["slide_order"].index(source["id"]) + 1)
             if type(index) is not int or not 0 <= index <= len(work["slides"]):
                 raise ValidationError("invalid slide index")
@@ -142,6 +148,8 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
                     changed.add(section["id"])
             # Links from surviving slides are checked on the final transaction.
             # A caller can explicitly unlink or retarget them in this same batch.
+            for other in work["slides"]:
+                remap_transition(other, work["elements"], removed=set(slide["object_ids"]))
             for eid in slide["object_ids"]: work["elements"].pop(eid, None); changed.add(eid)
             work["slides"].remove(slide); work["slide_order"].remove(slide["id"]); changed.add(slide["id"])
         elif op == "reorder_slides":
@@ -203,7 +211,9 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
             for slide in work["slides"]:
                 slide["object_ids"] = [i for i in slide["object_ids"] if i not in removing]
                 slide["reading_order"] = [i for i in slide["reading_order"] if i not in removing]
-                slide["timeline"]["tracks"] = [t for t in slide["timeline"]["tracks"] if t["target_id"] not in removing]
+                slide["timeline"]["tracks"] = [t for t in slide["timeline"]["tracks"] if t["target_id"] not in removing
+                                               and t.get("morph", {}).get("to") not in removing]
+                remap_transition(slide, work["elements"], removed=removing)
             for item in removing: work["elements"].pop(item, None); changed.add(item)
             if parent is not None and parent not in removing:
                 owner = next(s for s in work["slides"] if parent in s["object_ids"])

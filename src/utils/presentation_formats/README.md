@@ -159,7 +159,7 @@ the angle. Positive turns are clockwise in the slide's downward Y axis.
   installed on the rendering host determines the actual available weights.
 - An outline contains 2 to 64 ordered vertices, at least three for a closed
   outline. A segment's end vertex can add `cx,cy` for a quadratic control,
-  plus `dx,dy` for a cubic. Morphing requires identical component, closed flag,
+  plus `dx,dy` for a cubic. Single-object geometry keys require identical component, closed flag,
   vertex IDs, order and control structure. The validator rejects incompatible
   topology and tests intermediate outlines. Each evaluated morph is checked
   again. This bounded chord approximation can miss very small curve crossings.
@@ -183,3 +183,62 @@ Further reading includes [CSS Color 4](https://www.w3.org/TR/css-color-4/),
 on Catmull–Rom parameterization](https://www.cemyuksel.com/research/catmullrom_param/)
 and the Open XML references for [custom geometry](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.customgeometry)
 and [drawing paths](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.path).
+
+## Object morphs and slide routes
+
+Decks keep the 1.0 envelope. The manifest requires `object-morph-v1` for a morph track, a Morph transition, additional contours or element lineage. Older readers fail at feature negotiation. Documents lacking these fields keep their former feature set. Store links, normalized arc coordinates, sparse poses and timing. Derived glyphs, samples and correspondence plans are transient.
+
+### Native authoring
+
+```python
+from src.utils.spt import SPTDocument
+
+deck = SPTDocument.new("Shape study")
+first = deck.query_slides()[0]["id"]
+box = dict(x=90, y=140, width=220, height=210)
+shape = deck.add_shape(first, box, shape="triangle")
+letter = deck.add_text(first, "A", {**box, "x":550}, style={"font_size":150})
+track = deck.add_morph(first, shape, letter, duration=1.5, trigger="on-click",
+                       options={"path":[0,-80], "text":"character", "space":"oklab"})
+second = deck.add_slide("Next")
+target = deck.add_shape(second, box, shape="ellipse")
+deck.apply([{"op":"set_transition", "slide_id":second,
+             "transition":{"kind":"morph", "duration":1.3, "morph":{
+                 "automatic":False, "links":[{"from":letter,"to":target}]}}}],
+           expected_revision=deck.revision)
+state = {"time_seconds":1.5, "event_history":[{"kind":"click","time":0}]}
+midpoint = deck.compile_transition(first, second, .5, source_state=state)
+deck.save("shape-study.spt")
+```
+
+`add_animation` accepts a `property="morph"` track. Its `target_id` is the source UUID and `morph.to` is the destination UUID. Replacement with fill `both` is mandatory. Progress keys start at 0 and end at 1. Use the existing delay, duration, trigger, repeat and segment easing fields. Cue times belong to the timeline. For A → B → C, schedule B after A. Authored order must be acyclic with at most one incoming and one outgoing edge per element. A later edge waits until its predecessor completes. Overlapping clocks can advance while waiting, so sequence dependent edges explicitly. Parallel independent pairs can use `with-previous`.
+
+Ordinary property and motion tracks resolve at the requested time before the morph reads the two world-space commands. The intermediate frame interpolates their transformed pivots, dimensions, scale, directed rotation, paint, opacity and layer position. Paths offset the interpolated pivot. The final state is the original destination command with its own paragraph data, accessibility, transform and actions. Use `show_before` or `keep_after` to opt into showing both objects at the corresponding endpoint. Authored editing and static export bypass timeline visibility.
+
+| Options on a track or linked pair | Meaning |
+| --- | --- |
+| `mode`, `geometry`, `text` | `auto/guided/manual`, `linear/smooth/preserve`, `whole/word/character/custom` |
+| `direction`, `space`, `fidelity` | `shortest/cw/ccw/direct`, `rgb/oklab`, 24, 48 or 96 |
+| `pivot`, `path` | Relative pivot [x,y]. A quadratic bend [dx,dy] or two cubic offsets [dx1,dy1,dx2,dy2] in slide units. |
+| `anchors` | Up to 64 rows [source contour, destination contour, source arc, destination arc]. Zero-based contours and normalized arc positions. |
+| `poses` | Up to 64 rows [source contour, source arc, local progress, dx, dy]. Offsets use the moving local frame. |
+| `signature` | Two optional 128-bit hexadecimal fingerprints of glyph/style or vertex identities. Incompatible edits trigger a labelled fallback until re-anchored. |
+
+A shape can have a validated main `payload.geometry` and 1–32 extra `payload.contours` in the same outline schema. The renderer uses even-odd fill. Single-object vertex keyframes retain their existing topology contract. The morph planner keeps compatible cubic and quadratic controls, flattens dissimilar curves adaptively, aligns winding and cyclic phase, and takes the union of arc breakpoints per anchor interval. Distinct unmatched contours scale around their centers. An open contour can be retraced to create two sides of a closing seam. The smooth mode uses cubic smoothstep. Preserve mode interpolates edge directions and lengths, distributes closure error and restores the moving centroid. Pose anchors use direct interpolation with local displacement.
+
+The plan checks 23 interior times, authored pose times and evaluated contours. A bounded phase search can repair folds in automatic matches. These sampled segment tests cannot prove absence of all intersections, contacts between separate contours or microscopic curve artifacts. The evaluator reports `geometry`, `hybrid` (fading shape labels) or `crossfade` with a reason for unsupported outlines. A compatible SDRW is a single exposed line or polyline. Native asset bytes stay untouched.
+
+### Navigation, limits and fallbacks
+
+A destination transition uses `kind="morph"`, duration and a `morph` object. Each explicit link holds `from`, `to` and optional pair `options`. The source's owner determines the route. One destination can have different partners on different incoming slides. Set `automatic=false` for explicit links only. Excluded UUIDs in `exclude` cannot be linked. The route checks explicit links, unique lineage and unique asset/geometry identity before scoring type, name, shape, text, location and size. Similarity needs a mutual best score of at least .76 and a margin of .08 in both directions. Scores of .45 or higher that lack confirmation are suggestions only. The score is a heuristic, not a probability. Unmatched `enter` and `exit` support fade, cut, hold, slide and zoom. Zero matches use these effects with a diagnostic. Background fills interpolate separately.
+
+Slide duplication and paste preserve an original lineage UUID and create fresh element and track IDs. Partial copies drop dangling edges. Deletion cleans links and exclusions in the same transaction. The validator rejects invalid owners, duplicate destinations on one route, cycles and non-finite controls. Reuse normal history, revision checks, snapshots and recovery for agent edits.
+
+Limits include 64 edges per timeline, 64 active pairs per route, 256 stored links per destination, 16,384 candidate comparisons for similarity, 96 contours per object, 512 points per contour, 4,096 normalized points per object and 8,192 after alignment. Glyph extraction caps paragraph and run work and only reads locally discovered font files. See the [editor guide](https://github.com/The-Outsider-97/SPT/blob/codex/spt-assistant-review/docs/AUTHORING.md) for font dependencies and playback limitations. PowerPoint export substitutes Fade for Morph, retains authored objects, reports lost effects and exports the main outline of a compound object. There is no verified native PowerPoint Morph round trip.
+
+### Design references
+
+- [Sederberg and Greenwood, 1992](https://isgwww.cs.uni-magdeburg.de/~stefans/npr/entry-Sederberg-1992-PBA.html) motivate choosing correspondence separately from the paths taken by features. [Alexa, Cohen-Or and Levin, 2000](https://cris.tau.ac.il/en/publications/as-rigid-as-possible-shape-interpolation/) describe a triangulation-based alternative. The current bounded boundary method makes no claim of as-rigid-as-possible interpolation.
+- [SVG paths](https://www.w3.org/TR/SVG2/paths.html), [fill rules](https://www.w3.org/TR/SVG11/painting.html) and [CSS Color 4](https://www.w3.org/TR/css-color-4/) inform path construction, nested contours and premultiplied color interpolation.
+- [OpenType glyphs](https://learn.microsoft.com/en-us/typography/opentype/spec/glyf), [OS/2 embedding flags](https://learn.microsoft.com/en-us/typography/opentype/spec/os2), [fontTools pens](https://fonttools.readthedocs.io/en/latest/pens/basePen.html) and [HarfBuzz clusters](https://harfbuzz.github.io/working-with-harfbuzz-clusters.html) inform glyph decomposition, permission checks and shaping.
+- [PowerPoint Morph](https://support.microsoft.com/en-us/powerpoint/morph-transition-tips-and-tricks) and the [MS-PPTX Morph extension](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-pptx/68d26d78-f7f5-47ab-835d-4e6c82ff39f0) describe transition options. The exporter cannot map arbitrary SPT links, poses and click chains to those options.

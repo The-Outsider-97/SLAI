@@ -35,6 +35,8 @@ def validate_timeline(value, *, object_ids, max_tracks=10_000, max_keyframes=200
                 cue not in {"on-click", "after-previous"} or key in together):
             raise ValidationError("start another effect on this property on click or after the previous effect")
         seen.add(key); together.add(key)
+    from .spt_morph_spec import validate_chains
+    validate_chains(clean)
     return {"tracks": clean, "events": deepcopy(events)}
 
 
