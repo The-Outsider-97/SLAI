@@ -55,7 +55,7 @@
             }
           },
           "style": {"type": "object", "properties": {
-            "text_fit": {"enum": ["fixed", "scale", "auto"]},
+            "text_fit": {"enum": ["fixed", "scale", "auto", "grow"]},
             "vertical_align": {"enum": ["top", "middle", "bottom"]},
             "overflow_mode": {"enum": ["clip", "visible", "scroll"]}
           }},
@@ -69,9 +69,23 @@
     "assets": {"type": "object"},
     "playback": {"type": "object"},
     "metadata": {"type": "object"},
-    "extensions": {"type": "object"}
+    "extensions": {
+      "type": "object",
+      "properties": {"guides": {"type": "array", "maxItems": 2048, "items": {"$ref": "#/$defs/guide"}}}
+    }
   },
   "$defs": {
+    "guide": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "axis", "position", "scope", "name", "color", "visible", "locked", "snap"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,96}$"},
+        "axis": {"enum": ["x", "y"]}, "position": {"type": "number", "minimum": 0},
+        "scope": {"oneOf": [{"const": "deck"}, {"type": "string", "format": "uuid"}]},
+        "name": {"type": "string", "maxLength": 80}, "color": {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"},
+        "visible": {"type": "boolean"}, "locked": {"type": "boolean"}, "snap": {"type": "boolean"}
+      }
+    },
     "outline": {
       "type": "object", "required": ["closed", "vertices"], "additionalProperties": false,
       "properties": {
