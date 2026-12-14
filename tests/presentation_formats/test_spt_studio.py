@@ -65,6 +65,14 @@ def browser():
         instance.close()
 
 
+def open_editor(page, url):
+    from playwright.sync_api import expect
+
+    page.goto(url + "/?token=spt-editor-test")
+    expect(page.locator("#status")).to_have_text("Ready")
+    expect(page.locator("dialog.slai-startup")).to_have_count(0)  # the shared start-up screen
+
+
 def test_browser_author_arrange_image_undo_download_and_reopen(browser, tmp_path):
     from playwright.sync_api import expect
 
@@ -72,16 +80,17 @@ def test_browser_author_arrange_image_undo_download_and_reopen(browser, tmp_path
         page = browser.new_page(viewport={"width": 1360, "height": 920}, accept_downloads=True)
         errors = []
         page.on("pageerror", lambda exc: errors.append(str(exc)))
-        page.goto(url + "/?token=spt-editor-test")
-        expect(page.locator("#status")).to_have_text("Ready")
+        open_editor(page, url)
         page.locator("#insertText").click()
         page.locator("#objectText").fill("Courtyard access")
-        page.get_by_role("button", name="Apply object").click()
+        page.locator("#objectText").press("Tab")  # a change applies when the field is left
         expect(page.locator("#canvas .slide-text")).to_have_text("Courtyard access")
         page.locator("#insertShape").click()
         page.locator("#shape").select_option("ellipse")
         page.locator("#x").fill("350")
-        page.get_by_role("button", name="Apply object").click()
+        with page.expect_response("**/api/docs/*/edit"):  # measure the drawing after the move, not the one it replaces
+            page.locator("#x").press("Tab")
+        page.wait_for_timeout(300)
         expect(page.locator("#canvas ellipse")).to_have_count(1)
         ellipse = page.locator("#canvas ellipse").bounding_box()
         cx, cy = ellipse["x"] + ellipse["width"] / 2, ellipse["y"] + ellipse["height"] / 2
@@ -91,11 +100,11 @@ def test_browser_author_arrange_image_undo_download_and_reopen(browser, tmp_path
         page.mouse.up()
         expect(page.locator("#x")).not_to_have_value("350")
         before = float(page.locator("#x").input_value())
-        assert before % 8 == 0
+        # the grid is one of several snap targets now (objects, margins, guides), so the landing point is not always a multiple of 8
         page.locator("#canvas").press("ArrowRight")
-        expect(page.locator("#x")).to_have_value(str(int(before + 1)))
+        expect(page.locator("#x")).to_have_value(f"{before + 1:.3f}".rstrip("0").rstrip("."))
         page.locator("#undo").click()
-        expect(page.locator("#x")).to_have_value(str(int(before)))
+        expect(page.locator("#x")).to_have_value(f"{before:.3f}".rstrip("0").rstrip("."))
         ids = page.locator("#objects option").evaluate_all("(opts) => opts.map(o => o.value)")
         page.locator("#objects").select_option(ids)
         expect(page.locator("#count")).to_have_text("2 selected")
@@ -110,11 +119,11 @@ def test_browser_author_arrange_image_undo_download_and_reopen(browser, tmp_path
             {"name": "pixel.png", "mimeType": "image/png", "buffer": png}
         )
         page.locator("#imageDescription").fill("Sample material")
-        page.locator("#imageForm button.primary").click()
+        page.locator("dialog").get_by_role("button", name="Insert image").click()
         expect(page.locator("#canvas image")).to_have_count(1)
         page.locator("#addSlide").click()
         expect(page.locator("#position")).to_have_text("Slide 2 of 2")
-        page.locator("#slideTitle").fill("Decision")
+        page.locator("#slideTitle").fill("Decision")  # saved even though the field was never left
         with page.expect_download() as downloaded:
             page.locator("#saveDeck").click()
         output = tmp_path / "saved.spt"
@@ -125,13 +134,19 @@ def test_browser_author_arrange_image_undo_download_and_reopen(browser, tmp_path
         items = doc.slide_details(slides[0]["id"])["elements"]
         assert items[0]["bounds"]["y"] == items[1]["bounds"]["y"]
         assert items[2]["accessibility"]["alt_text"] == "Sample material"
-        page.locator("#newDeck").click()
+        page.locator("#menu").click()
+        page.get_by_role("menuitem", name="New").click()
         expect(page.locator("#position")).to_have_text("Slide 1 of 1")
         page.locator("#fileOpen").set_input_files(output)
         expect(page.locator("#position")).to_have_text("Slide 1 of 2")
         expect(page.locator("#canvas .slide-text")).to_have_text("Courtyard access")
         page.set_viewport_size({"width": 390, "height": 844})
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        expect(page.locator("#slideList")).to_be_hidden()  # panels fold to icon rails on a phone
+        page.get_by_role("button", name="Show slides").click()
+        expect(page.locator("#slideList li")).to_have_count(2)
+        page.get_by_role("button", name="Hide slides").click()
+        expect(page.locator("#slideList")).to_be_hidden()
         assert errors == []
         page.close()
 
@@ -142,8 +157,7 @@ def test_browser_keyboard_branch_notes_and_synchronized_audience(browser):
     with local_app(design_review()) as url:
         context = browser.new_context(reduced_motion="reduce")
         page = context.new_page()
-        page.goto(url + "/?token=spt-editor-test")
-        expect(page.locator("#status")).to_have_text("Ready")
+        open_editor(page, url)
         page.locator("#present").click()
         expect(page.locator("#showTitle")).to_have_text("Courtyard options")
         assert "Advance once" in page.locator("#showNotes").inner_text()
@@ -179,15 +193,13 @@ def test_browser_author_link_retime_sequence_and_present_from_current(browser):
 
     with local_app(design_review()) as url:
         page = browser.new_page(reduced_motion="reduce")
-        page.goto(url + "/?token=spt-editor-test")
-        expect(page.locator("#status")).to_have_text("Ready")
+        open_editor(page, url)
         expect(page.locator("#slideList .thumb .slide-text").first).to_be_attached()
         page.locator("#objects").select_option(index=3)
         expect(page.locator("#objectText")).to_have_value("Explore the entrance →")
         page.locator("#linkTarget").select_option(index=3)
-        page.locator("#objectForm button").click()
         page.locator("#animations summary").click()
-        page.locator("#effect").select_option("out")
+        page.locator("#effect").select_option("fade-out")
         page.locator("#addEffect").click()
         expect(page.locator("#tracks li")).to_have_count(2)
         page.locator("#tracks li").last.get_by_role("button", name="Timing").click()
@@ -209,4 +221,83 @@ def test_browser_author_link_retime_sequence_and_present_from_current(browser):
         page.locator("#showSlides").select_option(index=1)
         page.locator("#jump").click()
         expect(page.locator("#showTitle")).to_have_text("Courtyard entrance")
+        page.close()
+
+
+def test_http_serves_the_client_and_remembers_appearance(tmp_path):
+    import requests
+
+    def serve_once():
+        server = make_server(SPTDocument.new(), token="spt-editor-test", data_dir=tmp_path)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        return server, thread
+
+    def stop(server, thread):
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+    server, thread = serve_once()
+    try:
+        with requests.Session() as client:
+            url = server.base_url
+            client.get(url + "/?token=spt-editor-test").raise_for_status()
+            for path in (
+                "/",
+                "/present.html",
+                "/styles.css",
+                "/js/spt/src/client/main.js",
+                "/js/tools/web/shell/shell.js",
+                "/tools/slai-ui.css",
+                "/tools/shell.css",
+                "/startup/loader.js",
+                "/assets/logo.png",
+            ):
+                assert client.get(url + path).status_code == 200, path
+            assert client.get(url + "/api/config").json()["data"]["appearance"] == {}
+            headers = {"X-SLAI-Spt": "1"}
+            bad = client.post(url + "/api/appearance", json={"theme": "neon"}, headers=headers)
+            assert bad.status_code == 400
+            client.post(url + "/api/appearance", json={"theme": "dark"}, headers=headers)
+    finally:
+        stop(server, thread)
+    server, thread = serve_once()
+    try:
+        with requests.Session() as client:
+            client.get(server.base_url + "/?token=spt-editor-test").raise_for_status()
+            config = client.get(server.base_url + "/api/config").json()["data"]
+            assert config["appearance"] == {"theme": "dark"}
+    finally:
+        stop(server, thread)
+
+
+def test_browser_typed_changes_stay_with_their_object_and_ribbon_settings(browser):
+    from playwright.sync_api import expect
+
+    doc = design_review()
+    with local_app(doc) as url:
+        page = browser.new_page(viewport={"width": 1360, "height": 920})
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        open_editor(page, url)
+        page.locator("#objects").select_option(index=1)
+        page.locator("#objectText").fill("Typed then clicked away")
+        # Click another object on the slide without leaving the field first.
+        page.locator("#canvas .slide-text").nth(1).click()
+        expect(page.locator("#canvas .slide-text").first).to_have_text("Typed then clicked away")
+        expect(page.locator("#objectText")).to_have_value(
+            "Review the entrance before choosing a route."
+        )
+        page.get_by_role("tab", name="Design").click()
+        page.locator("#deckTitle").fill("Renamed review")
+        page.locator("#deckTitle").press("Tab")  # a change applies when the field is left
+        page.get_by_role("tab", name="Transition").click()
+        page.locator("#transition").select_option("fade")
+        expect(page.locator("#transitionTime")).to_have_value("0.4")
+        page.get_by_role("tab", name="Design").click()
+        expect(page.locator("#deckTitle")).to_have_value("Renamed review")
+        page.locator(".theme-toggle").click()
+        expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+        assert errors == []
         page.close()
