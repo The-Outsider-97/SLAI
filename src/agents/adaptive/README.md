@@ -164,6 +164,14 @@ classDiagram
     NeuralNetwork <|-- ActorCriticNetwork
 ```
 
+## Signals to and from other agents
+
+* **Learning:** each episode's per-skill outcome is added to the `learning_signal_inbox_key` list with an atomic
+  compare-and-swap, so it sits alongside other writers' signals.
+* **Prediction (off by default):** with `consume_prediction_advisory`, the agent reads the advisory for the
+  task's target (`prediction_advisory_targets`, default the task type). A fresh `degraded` advisory stops
+  learned skill guidance from overriding the policy. An advisory never selects a skill or an action.
+
 ## Minimal usage sketch
 
 ```python
