@@ -349,11 +349,23 @@ def factory_agent_names(factory: Any) -> Callable[[], set[str]]:
     return names
 
 
+# The global SLAI configuration: the file src.agents.adaptive.utils.config_loader serves.
+GLOBAL_CONFIG = Path(__file__).resolve().parents[1] / 'agents' / 'adaptive' / 'configs' / 'adaptive_config.yaml'
+
+
 def settings_from_config(config: Mapping[str, Any] | None = None, env: Mapping[str, str] | None = None) -> HostSettings:
-    """``communication`` section of the global SLAI config (None loads it), overridden by the environment."""
+    """``communication`` section of the global SLAI config (None reads it), overridden by the environment.
+
+    The file is read directly: importing the agent package that owns it loads the whole agent stack, torch included,
+    which a launcher must not pay, or fail on, merely to learn that communication is off."""
     if config is None:
-        from src.agents.adaptive.utils.config_loader import get_config_section, load_global_config
-        config = get_config_section('communication', config=load_global_config()) or {}
+        import yaml
+        with open(GLOBAL_CONFIG, encoding='utf-8') as handle:
+            document = yaml.safe_load(handle) or {}
+        if not isinstance(document, Mapping):
+            raise TypeError(f'{GLOBAL_CONFIG.name} must contain a YAML mapping')
+        section = document.get('communication')
+        config = section if isinstance(section, Mapping) else {}
     return HostSettings.from_mapping(config, env)
 
 
