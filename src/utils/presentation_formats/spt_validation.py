@@ -9,6 +9,7 @@ from .spt_elements import validate_element
 from .spt_slides import validate_slide
 from .spt_sound import sound_refs, validate_sound
 from .spt_styles import validate_theme
+from .spt_templates import validate_records
 from .spt_timeline import validate_timeline
 from .spt_transitions import validate_transition
 from .spt_margins import validate_guides, validate_margins
@@ -63,6 +64,7 @@ def _validate(document, *, mode, limits, max_issues):
         run("master", lambda m=m: require_id(m["id"]), "/masters")
     for layout in document["layouts"]:
         run("layout", lambda l=layout: require_id(l["id"]) if l.get("master_id") in masters else (_ for _ in ()).throw(ValidationError("layout master is missing")), "/layouts")
+    run("templates", lambda: validate_records(document["masters"], document["layouts"], set(document["assets"])), "/layouts")
     if document["slide_order"] != [s.get("id") for s in document["slides"]] or len(set(document["slide_order"])) != len(document["slide_order"]):
         issues.append(Issue("error", ValidationError.code, "slide order must exactly match stored slides", "/slide_order"))
     section_slides = set(); section_ids = set()

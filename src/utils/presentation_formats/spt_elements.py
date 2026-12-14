@@ -141,7 +141,7 @@ def validate_crop(value):
 def validate_element(value: dict, *, asset_ids=frozenset()):
     required = {"id", "kind", "name", "bounds", "transform", "parent_id", "z_index", "style",
                 "visible", "locked", "accessibility", "payload"}
-    if not isinstance(value, dict) or set(value) - {"action", "lineage"} != required:
+    if not isinstance(value, dict) or set(value) - {"action", "lineage", "placeholder"} != required:
         raise ValidationError("invalid presentation element fields")
     if "action" in value:
         action = value["action"]
@@ -149,6 +149,11 @@ def validate_element(value: dict, *, asset_ids=frozenset()):
             raise ValidationError("a slide action requires a single slide_id")
         require_id(action["slide_id"], "action slide id")
     if "lineage" in value: require_id(value["lineage"], "object lineage")
+    if "placeholder" in value:
+        link = value["placeholder"]
+        from .spt_templates import PLACEHOLDER_ROLES
+        if not isinstance(link, dict) or set(link) != {"id", "role"} or link["role"] not in PLACEHOLDER_ROLES or not isinstance(link["id"], str) or not 0 < len(link["id"]) <= 48:
+            raise ValidationError("a placeholder link has an id and a role")
     require_id(value["id"])
     if value["kind"] not in KINDS or not isinstance(value["name"], str):
         raise ValidationError("invalid presentation element")

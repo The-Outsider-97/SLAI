@@ -47,6 +47,9 @@ EFFECTS = {
                                           _steps("opacity", [0, 1, 1, 1, 1, 1])]),
     "wipe-in-left": ("Wipe in from left", ENTRANCE, [_line("reveal_x", 0, 1, "ease-in-out")]),
     "wipe-in-top": ("Wipe in from top", ENTRANCE, [_line("reveal_y", 0, 1, "ease-in-out")]),
+    "type-letters": ("Type letter by letter", ENTRANCE, [_line("typing", 0, 1, "linear")]),
+    "type-words": ("Type word by word", ENTRANCE, [_line("typing", 0, 1, "linear")]),
+    "type-lines": ("Type line by line", ENTRANCE, [_line("typing", 0, 1, "linear")]),
     "rotate-in": ("Rotate in", ENTRANCE, [_line("spin", -90, 0), _line("opacity", 0, 1, "linear")]),
     "spiral-in": ("Spiral in", ENTRANCE, [_line("zoom", 0, 1), _line("spin", -540, 0), _line("opacity", 0, 1, "linear")]),
     "drop-in": ("Drop in", ENTRANCE, [_line("shift_y", -0.7, 0, "bounce-out"), _line("opacity", 0, 1, "linear")]),
@@ -84,12 +87,18 @@ EFFECTS = {
     "drop-out": ("Drop out", EXIT, [_line("shift_y", 0, 1, "back-in")]),
     "rotate-out": ("Rotate out", EXIT, [_line("spin", 0, 90, "ease-in"), _line("opacity", 1, 0, "linear")]),
     "wipe-out-right": ("Wipe out to right", EXIT, [_line("reveal_x", -1, 0, "ease-in-out")]),
+    "erase-letters": ("Erase letter by letter", EXIT, [_line("typing", 1, 0, "linear")]),
+    "erase-words": ("Erase word by word", EXIT, [_line("typing", 1, 0, "linear")]),
 }
 FILL_KINDS = frozenset({"shape"})
+# Effects that type or erase the words of a text box, and what they count: letters, words or lines (paragraphs).
+TYPING = {"type-letters": "letter", "type-words": "word", "type-lines": "line",
+          "erase-letters": "letter", "erase-words": "word"}
 
 
 def catalog():
-    return [{"name": name, "label": label, "category": category} for name, (label, category, _) in EFFECTS.items()]
+    return [{"name": name, "label": label, "category": category, **({"text": True} if name in TYPING else {})}
+            for name, (label, category, _) in EFFECTS.items()]
 
 
 def effect_tracks(name, element, *, trigger="on-click", duration=0.5, delay=0.0, order=0, color=None, easing=None, repeat=1):
@@ -103,6 +112,8 @@ def effect_tracks(name, element, *, trigger="on-click", duration=0.5, delay=0.0,
             raise ValidationError("only a shape has a fill color to change")
         if not color:
             raise ValidationError("choose the color to change to")
+    if name in TYPING and not (element["payload"].get("paragraphs") and element["kind"] in {"text", "shape"}):
+        raise ValidationError("typing needs a text box or a shape with text")
     override = easing
     if override is not None and override not in EASINGS:
         raise ValidationError("unsupported easing")
@@ -115,6 +126,8 @@ def effect_tracks(name, element, *, trigger="on-click", duration=0.5, delay=0.0,
                        "trigger": trigger if i == 0 else "with-previous", "order": order + i,
                        "fill": "forwards" if prop == "fill_color" else "both",
                        "keyframes": [{"offset": offset, "value": value} for offset, value in frames]})
+        if name in TYPING:
+            tracks[-1].update(unit=TYPING[name], cursor=TYPING[name] != "line")
         if override and easing != "step":
             tracks[-1]["easing"] = override
         if repeat != 1:

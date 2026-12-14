@@ -13,6 +13,7 @@ from .spt_groups import dissolve_leftover, group, is_plain, ungroup
 from .spt_margins import fit_guides, fit_margins, set_guides, validate_margins
 from .spt_paths import OPTIONS as PATH_OPTIONS, set_path, set_paths
 from .spt_slides import new_slide
+from .spt_templates import _drop_unused, add_placeholder, apply_template, new_slide_with, restore_placeholder, set_slide_layout, use_placeholder
 from .spt_sound import sound_refs, validate_sound
 from .spt_transitions import validate_transition
 from .spt_turn import extent, turn
@@ -99,17 +100,24 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
         raise ConflictError("stale presentation revision", context={"expected": expected_revision,
                                                                     "actual": document["revision"]})
     if not isinstance(operations, list) or not operations: raise ValidationError("operations must be a non-empty list")
-    work = deepcopy(document); changed = set()
+    work = deepcopy(document); changed = set(); warnings = []
     for operation in operations:
         if not isinstance(operation, dict) or not isinstance(operation.get("op"), str):
             raise ValidationError("invalid presentation operation")
         op = operation["op"]
         if op == "add_slide":
             layout_id = operation.get("layout_id") or work["layouts"][0]["id"]
-            slide = new_slide(layout_id, slide_id=operation.get("slide_id"), title=operation.get("title"))
             index = operation.get("index", len(work["slides"]))
             if type(index) is not int or not 0 <= index <= len(work["slides"]): raise ValidationError("invalid slide index")
-            work["slides"].insert(index, slide); work["slide_order"].insert(index, slide["id"]); changed.add(slide["id"])
+            layout = next((l for l in work["layouts"] if l["id"] == layout_id), None)
+            if layout is None: raise ReferenceError("layout does not exist")
+            if layout.get("placeholders") or layout.get("transition"):
+                slide = new_slide_with(work, layout_id, slide_id=operation.get("slide_id"), title=operation.get("title"), index=index)
+                changed.update(slide["object_ids"])
+            else:
+                slide = new_slide(layout_id, slide_id=operation.get("slide_id"), title=operation.get("title"))
+                work["slides"].insert(index, slide); work["slide_order"].insert(index, slide["id"])
+            changed.add(slide["id"])
         elif op == "duplicate_slide":
             source = _slide(work, operation["slide_id"]); clone = deepcopy(source); clone["id"] = new_id()
             clone["title"] = operation.get("title", source["title"] + " copy")
@@ -262,7 +270,36 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
         elif op == "set_layout":
             slide = _slide(work, operation["slide_id"])
             if operation["layout_id"] not in {x["id"] for x in work["layouts"]}: raise ReferenceError("layout does not exist")
-            slide["layout_id"] = operation["layout_id"]; changed.add(slide["id"])
+            layout = next(x for x in work["layouts"] if x["id"] == operation["layout_id"])
+            if operation.get("bind", True) and (layout.get("placeholders") or any(e.get("placeholder") for e in (work["elements"][i] for i in slide["object_ids"]))):
+                warnings.extend(set_slide_layout(work, slide, layout)); changed.update(slide["object_ids"])
+            else:
+                slide["layout_id"] = layout["id"]
+            _drop_unused(work); changed.add(slide["id"])
+        elif op == "apply_template":
+            ids, notes = apply_template(work, operation["template"], scope=operation.get("scope", "all"),
+                                        slide_ids=operation.get("slide_ids"), layout_key=operation.get("layout"))
+            changed.update(ids); changed.update(i for s in work["slides"] for i in s["object_ids"]); warnings.extend(notes)
+        elif op == "add_placeholder":
+            element = add_placeholder(work, operation["slide_id"], operation["role"], bounds=operation.get("bounds"))
+            changed.update({element["id"], operation["slide_id"]})
+        elif op == "fill_placeholders":
+            # Words for a slide's placeholders by role, as an agent or an outline supplies them. Nothing else on the slide moves.
+            slide = _slide(work, operation["slide_id"]); fills = operation["fills"]
+            if not isinstance(fills, dict) or not all(isinstance(v, str) for v in fills.values()): raise ValidationError("fills must map roles to text")
+            for role, value in fills.items():
+                target = next((work["elements"][i] for i in slide["object_ids"]
+                               if work["elements"][i].get("placeholder", {}).get("role") == role and work["elements"][i]["kind"] in {"text", "shape"}), None)
+                if target is None: continue
+                if target["locked"]: raise ConflictError("element is locked")
+                if "paragraphs" not in target["payload"]: target["payload"].update(text_payload())
+                target["payload"] = edit_text(target["payload"], value)
+                if target["kind"] == "shape": target["accessibility"]["role"] = "paragraph" if value else "decorative"
+                changed.add(target["id"])
+        elif op == "restore_placeholder":
+            restore_placeholder(work, operation["element_id"]); changed.add(operation["element_id"])
+        elif op == "use_placeholder":
+            use_placeholder(work, operation["placeholder_id"], operation["element_id"]); changed.add(operation["element_id"])
         elif op == "add_section":
             section = {"id": operation.get("section_id", new_id()), "name": str(operation["name"]),
                        "slide_ids": list(operation.get("slide_ids", []))}
@@ -358,13 +395,14 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
             work["theme"] = json_safe(operation["theme"]); changed.add(work["document_id"])
         else: raise ValidationError(f"unsupported presentation operation: {op}")
     def visuals(data):
-        return {e["payload"].get("asset_id") for e in data["elements"].values() if e["kind"] in {"image", "sdrw"}}
+        art = [o for owner in (*data["masters"], *data["layouts"]) for o in owner.get("objects", [])]
+        return {e["payload"].get("asset_id") for e in (*data["elements"].values(), *art) if e["kind"] in {"image", "sdrw"}}
     for asset_id in visuals(document) - visuals(work):
-        if asset_id and not any(e["payload"].get("asset_id") == asset_id for e in work["elements"].values()):
+        if asset_id and asset_id not in visuals(work):
             work["assets"].pop(asset_id, None)
     # A sound nothing plays any more leaves the package with the edit that dropped it; undo brings both back.
     for asset_id in sound_refs(document) - sound_refs(work):
         if str(work["assets"].get(asset_id, {}).get("media_type", "")).startswith("audio/"):
             del work["assets"][asset_id]
     work["revision"] += 1
-    return work, ApplyResult(work["revision"], tuple(sorted(changed)), operation_id)
+    return work, ApplyResult(work["revision"], tuple(sorted(changed)), operation_id, tuple(warnings))

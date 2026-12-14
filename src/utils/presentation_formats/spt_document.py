@@ -51,6 +51,48 @@ class SPTDocument:
         validate_document(data).raise_for_errors(); return cls(data)
 
     @classmethod
+    def from_template(cls, template, title="Untitled", *, role="title"):
+        """A new presentation in a template: the first slide takes the template's title layout."""
+        from .spt_templates import start_deck
+        data, raws = start_deck(template, title, role=role)
+        validate_document(data).raise_for_errors()
+        return cls(data, raws)
+
+    @classmethod
+    def sample(cls, template):
+        """One slide per layout, filled with sample words: what a template looks like. Not meant to be saved."""
+        from .spt_templates import sample_deck
+        data, raws = sample_deck(template)
+        return cls(data, raws)
+
+    @classmethod
+    def template_deck(cls, template):
+        """A template as an editable presentation (also its export format): a Master slide and one slide per layout."""
+        from .spt_templates import editing_deck
+        data, raws = editing_deck(template)
+        validate_document(data).raise_for_errors()
+        return cls(data, raws)
+
+    def to_template(self, *, name=None, description=None, category=None, template_id=None):
+        """Read a template deck back into a template. Returns (template, warnings)."""
+        from .spt_templates import template_of_editing
+        return template_of_editing(self._data, self._assets, name=name, description=description, category=category, template_id=template_id)
+
+    def set_template_identity(self, template):
+        """After a template deck is saved to the library it carries on as that template (and version)."""
+        with self._lock:
+            meta = self._data["metadata"].get("template_edit")
+            if meta:
+                meta.update(id=template["id"], name=template["name"], description=template["description"],
+                            category=template["category"], version=template["version"], builtin=False)
+
+    def extract_template(self, *, template_id, name, description="", category="Custom", slide_ids=None):
+        """A template made from this presentation's master art and the chosen slides."""
+        from .spt_templates import extract_template
+        return extract_template(self._data, self._assets, template_id=template_id, name=name, description=description,
+                                category=category, slide_ids=slide_ids)
+
+    @classmethod
     def open(cls, path, *, mode="read"):
         if mode not in {"read", "write"}: raise ValidationError("mode must be read or write")
         raw = Path(path).read_bytes(); package = loads_package(raw)
@@ -97,6 +139,8 @@ class SPTDocument:
     def content_digest(self): return sha256(self.dumps()).hexdigest()
 
     def apply(self, operations, *, expected_revision=None, operation_id=None, amend=False):
+        """Apply `operations` as one revision. `amend` folds them into the last undo step instead of adding one, for a
+        correction that belongs to the edit just made (a text box growing to fit its words)."""
         self._writable()
         with self._lock:
             if operation_id and operation_id in self._idempotency: return self._idempotency[operation_id]
@@ -154,6 +198,31 @@ class SPTDocument:
         except SpatialConflictError as exc: raise ConflictError(str(exc), path=str(destination)) from exc
         self._path = destination.absolute(); self._source_sha256 = digest; self._saved_revision = self.revision
         return SaveResult(str(self._path), digest, len(raw), self.document_id, self.revision, replaced)
+
+    def apply_template(self, template, *, scope="all", slide_ids=None, layout=None, expected_revision=None):
+        """Put a template into this presentation as one undoable revision. Pictures the template carries are added with it."""
+        import base64
+        files = [(base64.b64decode(a["data"]), a["media_type"], a.get("filename"), None) for a in (template.get("assets") or {}).values()]
+        op = {"op": "apply_template", "template": {k: v for k, v in template.items() if k != "assets"}, "scope": scope,
+              **({"slide_ids": list(slide_ids)} if slide_ids else {}), **({"layout": layout} if layout else {})}
+        return self.apply_with_assets(files, [op], expected_revision=expected_revision)
+
+    @property
+    def layouts(self):
+        """Each layout of the deck with the template it came from, for pickers."""
+        masters = {m["id"]: m.get("template") for m in self._data["masters"]}
+        return [{"id": l["id"], "name": l["name"], "key": l.get("key"), "role": l.get("role"),
+                 "template": (masters.get(l["master_id"]) or {}).get("id"), "template_name": (masters.get(l["master_id"]) or {}).get("name"),
+                 "placeholders": [{"id": p["id"], "role": p["role"]} for p in l.get("placeholders", [])]} for l in self._data["layouts"]]
+
+    @property
+    def templates(self):
+        from .spt_templates import templates_in
+        return templates_in(self._data)
+
+    @property
+    def template_edit(self):
+        return deepcopy(self._data["metadata"].get("template_edit"))
 
     def add_asset(self, raw, *, media_type=None, filename=None, rights=None):
         self._writable(); record = asset_record(bytes(raw), media_type=media_type, filename=filename, rights=rights)
@@ -288,7 +357,9 @@ class SPTDocument:
         op = {"op": "add_slide", "title": title}
         if index is not None: op["index"] = index
         result = self.apply([op], expected_revision=expected_revision)
-        return next(i for i in result.changed_ids if i != self.document_id)
+        # A slide made from a layout also changes its placeholder objects, so pick the id that is a slide.
+        known = {slide["id"] for slide in self._data["slides"]}
+        return next(i for i in result.changed_ids if i in known)
 
     def add_text(self, slide_id, text, bounds, *, style=None, alt_text=None):
         element = new_element("text", bounds, payload=text_payload(text), style=style,
@@ -376,8 +447,9 @@ class SPTDocument:
                 haystack = slide["title"] + " " + " ".join(str(self._data["elements"][i]["payload"]) for i in slide["object_ids"])
                 if text.casefold() not in haystack.casefold(): continue
             if include_hidden or not slide["hidden"]:
+                layout = next((l for l in self._data["layouts"] if l["id"] == slide["layout_id"]), {})
                 rows.append({"id": slide["id"], "title": slide["title"], "hidden": slide["hidden"],
-                             "object_count": len(slide["object_ids"])} )
+                             "object_count": len(slide["object_ids"]), "layout_id": slide["layout_id"], "role": layout.get("role")})
             if limit is not None and len(rows) >= limit: break
         return rows
 

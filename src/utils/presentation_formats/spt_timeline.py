@@ -116,6 +116,9 @@ def evaluate_timeline(timeline, time_seconds, *, event_history=(), reduced_motio
             target[prop+"_pivot"] = track.get("pivot",[.5,.5])
         if prop in ("rotation","x","y"):
             target[prop+"_relative"] = track.get("relative",False)
+        if prop == "typing":
+            target["typing_unit"] = track.get("unit", "letter")
+            target["typing_cursor"] = track.get("cursor", True)
         if track.get("composition") == "add" and isinstance(value, (int, float)):
             target[prop] = target.get(prop, 0.0) + value
         else: target[prop] = value

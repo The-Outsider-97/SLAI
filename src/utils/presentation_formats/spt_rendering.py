@@ -28,7 +28,7 @@ def _apply_motion(element, state, canvas):
     box["y"] += dy
 
 
-def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), reduced_motion=False, authored=False, only_track=None):
+def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), reduced_motion=False, authored=False, only_track=None, prompts=False):
     slides = {s["id"]: s for s in document["slides"]}
     slide = slides.get(slide_id)
     if slide is None: raise ReferenceError("slide does not exist")
@@ -40,7 +40,6 @@ def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), red
         timeline = {"tracks":[{**tracks[0],"trigger":"absolute","delay":0}],"events":[]}
     animated = {} if authored else evaluate_timeline(timeline, time_seconds,
                                                       event_history=event_history, reduced_motion=reduced_motion)
-    commands = []
     def with_state(base):
         item = deepcopy(base)
         state = animated.get(item["id"], {})
@@ -87,7 +86,10 @@ def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), red
             item["transform"]["scale_y"] *= parent["transform"]["scale_y"]
             parent_id = parent["parent_id"]
         return item
+    from .spt_templates import is_empty_placeholder, master_commands
+    commands = master_commands(document, slide, 1 + document["slide_order"].index(slide_id), len(document["slides"]))
     for object_id in slide["object_ids"]:
+        if is_empty_placeholder(elements[object_id]) and not prompts: continue   # an unfilled placeholder never shows in a show or export
         element = world(elements[object_id])
         state = animated.get(object_id, {})
         if not element["visible"] or element["kind"] == "group": continue
@@ -115,12 +117,21 @@ def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), red
                          "accessibility": element["accessibility"], "z_index": element["z_index"]})
         if "lineage" in element:
             commands[-1]["lineage"] = element["lineage"]
+        if "placeholder" in element:
+            commands[-1]["placeholder"] = {"role": element["placeholder"]["role"], "empty": is_empty_placeholder(elements[object_id])}
+            if commands[-1]["placeholder"]["empty"]:
+                layout = next((l for l in document["layouts"] if l["id"] == slide["layout_id"]), {})
+                slot = next((p for p in layout.get("placeholders", []) if p["id"] == element["placeholder"]["id"]), {})
+                commands[-1]["placeholder"]["prompt"] = slot.get("prompt") or "Click to add content"
         if "geometry" in state:
             commands[-1]["geometry"]=deepcopy(state["geometry"])
         if "action" in element:
             commands[-1]["action"] = element["action"]
         if "reveal_x" in state or "reveal_y" in state:
             commands[-1]["reveal"] = [state.get("reveal_x", 1.0), state.get("reveal_y", 1.0)]
+        if "typing" in state:
+            commands[-1]["typing"] = {"unit": state.get("typing_unit", "letter"), "progress": state["typing"],
+                                      "cursor": state.get("typing_cursor", True)}
     if not authored and any(t.get("property") == "morph" for t in timeline["tracks"]):
         from .spt_morph import apply_morphs
         commands = apply_morphs(commands, timeline, animated)

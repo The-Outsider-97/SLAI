@@ -18,7 +18,8 @@ from .utils.spt_helpers import finite, require_id
 # path_x/path_y are the same kind of offset, kept apart so that other effects run on top of a motion path; path_turn is the
 # angle in degrees a path turns the object by, about its centre, on top of any spin.
 PATH_PROPERTIES = frozenset({"path_x", "path_y", "path_turn"})
-MOTION_PROPERTIES = frozenset({"shift_x", "shift_y", "zoom", "spin", "reveal_x", "reveal_y"}) | PATH_PROPERTIES
+# typing is the share of a text box's letters, words or lines (the track's `unit`) that show.
+MOTION_PROPERTIES = frozenset({"shift_x", "shift_y", "zoom", "spin", "reveal_x", "reveal_y", "typing"}) | PATH_PROPERTIES
 PROPERTIES = frozenset({"opacity", "x", "y", "width", "height", "rotation", "scale_x",
                         "scale_y", "visible", "fill_color"}) | MOTION_PROPERTIES | COLORS | DISCRETE | set(RANGES) | {"geometry"}
 BASIC_EASINGS = frozenset({"linear", "step", "ease", "ease-in", "ease-out", "ease-in-out"})
@@ -47,12 +48,14 @@ def _value(value, prop):
         return finite(value, "animation zoom", minimum=0, maximum=100)
     if prop in {"reveal_x", "reveal_y"}:
         return finite(value, f"animation {prop}", minimum=-1, maximum=1)
+    if prop == "typing":
+        return finite(value, "animation typing", minimum=0, maximum=1)
     return finite(value, f"animation {prop}")
 
 
 def validate_track(track, *, object_ids, max_keyframes=100_000):
     allowed = {"id", "target_id", "property", "keyframes", "easing", "delay", "duration",
-               "repeat", "fill", "composition", "trigger", "order", "effect", "sound", "motion", "pivot", "direction", "space", "curve", "crossfade", "relative", "morph"}
+               "repeat", "fill", "composition", "trigger", "order", "effect", "sound", "motion", "pivot", "direction", "space", "curve", "crossfade", "relative", "morph", "unit", "cursor"}
     if not isinstance(track, dict) or set(track) - allowed or not {"id", "target_id", "property", "keyframes"} <= set(track):
         raise ValidationError("invalid animation track fields")
     require_id(track["id"], "track id"); require_id(track["target_id"], "animation target")
@@ -73,6 +76,10 @@ def validate_track(track, *, object_ids, max_keyframes=100_000):
     frames = track["keyframes"]
     if not isinstance(frames, list) or not frames or len(frames) > max_keyframes:
         raise ResourceLimitError("invalid animation keyframe count")
+    if ("unit" in track or "cursor" in track) and prop != "typing":
+        raise ValidationError("a typing unit is for typing effects")
+    if track.get("unit", "letter") not in {"letter", "word", "line"} or type(track.get("cursor", True)) is not bool:
+        raise ValidationError("type by letter, word or line, with the cursor on or off")
     if track.get("direction","direct") not in {"cw","ccw","shortest","direct"} or track.get("space","rgb") not in {"rgb","oklab"}:
         raise ValidationError("Unsupported rotation or color interpolation.")
     if any(type(track.get(key,False)) is not bool for key in ("crossfade","relative")):

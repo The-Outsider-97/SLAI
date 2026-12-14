@@ -1,8 +1,13 @@
 """Interpolation primitives shared by the native timeline and motion recipes."""
 from functools import lru_cache
-from math import cbrt
+from math import copysign
 from .utils.spt_errors import ValidationError
 from .utils.spt_helpers import finite
+
+def cbrt(x):
+    """Real cube root; math.cbrt needs Python 3.11 and the project supports 3.10."""
+    return copysign(abs(x) ** (1 / 3), x)
+
 
 COLORS = {"fill_color", "stroke_color", "text_color"}
 DISCRETE = {"font_family", "italic", "underline", "strike", "visible"}

@@ -59,7 +59,7 @@ def validate_motion(spec) -> dict:
     clean = []
     for point in points:
         if not isinstance(point, dict) or not {"x", "y", "duration"} <= set(point) or set(point) - {"x", "y", "duration", "easing", "wait", "turn", "handles", "curve", "sharp"}:
-            raise ValidationError("a path point has x, y and duration, and may have easing, wait and turn")
+            raise ValidationError("a path point has x, y and duration, and may have easing, wait, turn, handles, curve and sharp")
         easing = point.get("easing", "ease-in-out")
         if easing not in LEG_EASINGS: raise ValidationError("unsupported easing for a path")
         item = {"x": finite(point["x"], "path x", minimum=-1e6, maximum=1e6),

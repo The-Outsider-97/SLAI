@@ -79,8 +79,7 @@ against the authored content.
 ## Authoring extensions and interoperability
 
 The public entry point remains `src.utils.spt.SPTDocument`. The presentation
-editor runs from the [SPT repository](https://github.com/The-Outsider-97/SPT/tree/codex/spt-authoring-motion)
-in `applications/spt`. Shared format readers, validation, history and the
+editor runs from `applications/spt`. Shared format readers, validation, history and the
 animation compiler live here. Install Pillow for raster import and conversion.
 
 ### Custom guides and clipboard transfers
@@ -150,6 +149,9 @@ when opening a new deck with a reader that reports an unknown requirement.
 | `vertex-geometry` | An optional base outline uses normalized coordinates, stable IDs and an explicit open or closed flag. |
 | `keyframe-styles` | Property keys, segment easing, relative motion, pivots, colors, typography and compatible geometry. |
 | `advanced-path` | Extended path recipes with smoothing, handles, arc-length lookup or reverse travel. |
+| `growing-text` | A text box can use `text_fit: grow`: its height follows its text. |
+| `text-typing` | A `typing` animation shows a text box's letters, words or lines one after another (track `unit`, `cursor`). |
+| `templates-v1` | The deck uses template masters, layouts and placeholders. See [Templates](#templates). |
 
 The [schema](schemas/spt_1_0.json) defines the structural constraints.
 `spt_validation`, `spt_elements` and `spt_animations` also check cross-object
@@ -236,6 +238,72 @@ on Catmull–Rom parameterization](https://www.cemyuksel.com/research/catmullrom
 and the Open XML references for [custom geometry](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.customgeometry)
 and [drawing paths](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.path).
 
+## Templates
+
+A template is part of an ordinary `.spt`. There is no template file type and
+nothing outside the package is needed to open or show the deck.
+
+| Part | Where it lives | Notes |
+| --- | --- | --- |
+| Theme | `theme` (`colors`, `fonts`, `text`, `object`) | Colour keys are `background`, `text`, `accent1` to `accent3`, `muted`, `surface`, `dark`. A value of `@name` refers to one. |
+| Master | an entry of `masters`, with `template` (`id`, `name`, `version`, `builtin`) and `objects` | Art every layout shares, stored once. Not copied to slides. |
+| Layout | an entry of `layouts`: `key`, `role`, `template`, `objects`, `placeholders`, optional `background`, `transition` | `objects` is art drawn above the master. `role` is one of `title`, `section`, `content`, `two-column`, `text-image`, `full-image`, `data`, `summary`, `closing`, `blank`. |
+| Placeholder (definition) | `layout.placeholders[]`: `id`, `role`, `name`, `bounds`, `style`, `prompt`, optional `kind: "shape"` | Roles: `title`, `subtitle`, `body`, `body2`, `image`, `author`, `date`. |
+| Placeholder (on a slide) | an ordinary element with `placeholder: {id, role}` | Text or an empty picture frame. It can be moved, restyled and linked like any object. |
+
+Master and layout art is drawn as commands with `master: true` and ids
+`master:<owner>:<object>`, beneath the slide's own objects. It is not in
+`elements`, has no selection and no animation. `{slide_number}` and `{slides}`
+in art text are filled in when a slide is drawn. Images in template art are
+ordinary `assets` and count toward the same size limits. An asset that no
+master or layout uses any more is dropped.
+
+**Role.** A slide's role is `layout.role`, so it follows the slide through
+duplicate, copy and paste, reorder and export. Changing the layout changes the
+role. A new deck made from a template starts on its title layout, and the
+untouched first slide of a deck that has no template becomes the title slide
+when a template is applied.
+
+**Style cascade.** theme, then master, then layout, then placeholder style,
+then the object's own `style`. An empty placeholder is left out of shows and
+every export. The editor asks for it (`prompts`) only to draw the prompt text
+and dashed frame on its editing surface.
+
+**Operations.** `apply_template` (`template`, `scope` of `theme`, `layout`,
+`all` or `insert`, optional `slide_ids` and `layout`), `set_layout`,
+`add_slide` with a layout that has placeholders, `add_placeholder`,
+`restore_placeholder`, `use_placeholder` (move a picture into an empty frame),
+and `fill_placeholders` (`slide_id`, `fills` by role) for agents. Applying
+never deletes words, pictures, notes, links, animation tracks or morph
+references, keeps object ids, keeps a placeholder the person moved or resized,
+and returns warnings for anything it could not place. Each call is one undo
+step. Applying the same template at a higher `template.version` replaces its
+master and layouts when no slide uses the old ones and maps slides by layout
+`key`. Other templates' layouts stay while a slide uses them.
+
+**Editing a template.** `metadata.template_edit` marks a deck whose first slide
+is the Master and whose other slides are the layouts (`source_refs` hold
+`{template_master: true}` or `{template_layout: {key, role}}`). Saving reads it
+back into a template. This is also the export format of a template. Import
+accepts such a file, any `.spt` (its master art and slides' layouts become a
+template) or the template JSON.
+
+**Clipboard.** A copied slide carries its layout, master and theme colours.
+Pasting into another deck reuses the same template's layout when its `key` is
+already there and otherwise installs a copy, filling only missing colours.
+
+**Exports.** PDF, pictures and the web page use the same resolved scene as the
+editor. PowerPoint export draws master and layout art as shapes on each slide,
+not as PowerPoint masters, and reports shapes it can only approximate.
+Gradients are not part of the format; the built-in designs use shapes with
+opacity.
+
+The [schema](schemas/spt_1_0.json) leaves `masters` and `layouts` open;
+`spt_validation` checks them (`templates`): known layout roles, one id per
+placeholder within a layout, well-formed master and layout art, art assets that
+exist, and the shape of a master's `template` record. The writer declares
+`templates-v1` exactly when a master or layout carries template data.
+
 ## Object morphs and slide routes
 
 Decks keep the 1.0 envelope. The manifest requires `object-morph-v1` for a morph track, a Morph transition, additional contours or element lineage. Older readers fail at feature negotiation. Documents lacking these fields keep their former feature set. Store links, normalized arc coordinates, sparse poses and timing. Derived glyphs, samples and correspondence plans are transient.
@@ -286,7 +354,7 @@ A destination transition uses `kind="morph"`, duration and a `morph` object. Eac
 
 Slide duplication and paste preserve an original lineage UUID and create fresh element and track IDs. Partial copies drop dangling edges. Deletion cleans links and exclusions in the same transaction. The validator rejects invalid owners, duplicate destinations on one route, cycles and non-finite controls. Reuse normal history, revision checks, snapshots and recovery for agent edits.
 
-Limits include 64 edges per timeline, 64 active pairs per route, 256 stored links per destination, 16,384 candidate comparisons for similarity, 96 contours per object, 512 points per contour, 4,096 normalized points per object and 8,192 after alignment. Glyph extraction caps paragraph and run work and only reads locally discovered font files. See the [editor guide](https://github.com/The-Outsider-97/SPT/blob/codex/spt-assistant-review/docs/AUTHORING.md) for font dependencies and playback limitations. PowerPoint export substitutes Fade for Morph, retains authored objects, reports lost effects and exports the main outline of a compound object. There is no verified native PowerPoint Morph round trip.
+Limits include 64 edges per timeline, 64 active pairs per route, 256 stored links per destination, 16,384 candidate comparisons for similarity, 96 contours per object, 512 points per contour, 4,096 normalized points per object and 8,192 after alignment. Glyph extraction caps paragraph and run work and only reads locally discovered font files. See the [editor README](../../../applications/spt/README.md) for font dependencies and playback limitations. PowerPoint export substitutes Fade for Morph, retains authored objects, reports lost effects and exports the main outline of a compound object. There is no verified native PowerPoint Morph round trip.
 
 ### Design references
 

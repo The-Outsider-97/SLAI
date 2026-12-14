@@ -66,6 +66,12 @@ def make_clip(data, assets, slide_id, element_ids=None):
         "assets": {i: (deepcopy(data["assets"][i]), assets[i]) for i in used},
     }
     if element_ids is None:
+        layout = next((l for l in data["layouts"] if l["id"] == slide["layout_id"]), None)
+        if layout and (layout.get("role") or layout.get("placeholders")):
+            # A slide from a template brings its layout, so it still looks right in a deck that lacks it.
+            clip["layout"] = deepcopy(layout)
+            clip["master"] = deepcopy(next(m for m in data["masters"] if m["id"] == layout["master_id"]))
+            clip["theme"] = deepcopy(data["theme"])
         clip["slide"] = deepcopy(slide)
         clip["guides"] = [dict(g) for g in data["extensions"].get("guides", []) if g["scope"] == slide_id]
     return clip
@@ -105,6 +111,30 @@ def _moved_tracks(tracks, mapping, order):
     return copies
 
 
+def _adopt_layout(work, operation):
+    """The layout a pasted slide needs in this deck: the same template's layout if the deck has it, else a copy of the one carried."""
+    layout, master = operation.get("layout"), operation.get("master")
+    if not layout or not master:
+        return None
+    ident = master.get("template")
+    for held in work["masters"]:
+        if ident and held.get("template") == ident:
+            found = next((l for l in work["layouts"] if l["master_id"] == held["id"] and l.get("key") == layout.get("key")), None)
+            if found:
+                return found["id"]
+            break
+    else:
+        held = None
+    if held is None:
+        held = {**deepcopy(master), "id": new_id()}
+        work["masters"].append(held)
+    copy = {**deepcopy(layout), "id": new_id(), "master_id": held["id"]}
+    work["layouts"].append(copy)
+    carried = (operation.get("theme") or {}).get("colors", {})
+    work["theme"] = {**work["theme"], "colors": {**carried, **work["theme"].get("colors", {})}}   # only colours the deck lacks
+    return copy["id"]
+
+
 def paste_slides(work, operation):
     items = operation["items"]
     slides = {item["slide"]["id"]: new_id() for item in items}
@@ -126,7 +156,7 @@ def paste_slide(work, operation, slides=None, objects=None):
     if any(s["id"] == slide["id"] for s in work["slides"]):
         raise ValidationError("slide id already exists")
     if slide["layout_id"] not in {x["id"] for x in work["layouts"]}:
-        slide["layout_id"] = work["layouts"][0]["id"]
+        slide["layout_id"] = _adopt_layout(work, operation) or work["layouts"][0]["id"]
     slide_ids = {s["id"] for s in work["slides"]}
     foreign = operation.get("source_document", work["document_id"]) != work["document_id"]
     elements, mapping = _fresh(operation["elements"], set() if foreign else slide_ids, source["id"],

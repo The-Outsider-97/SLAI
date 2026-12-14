@@ -30,6 +30,16 @@ def _tokens(value, colors, stack=()):
     return value
 
 
+def resolve_tokens(value, colors):
+    """Like the cascade's colour tokens, but a colour the theme lacks becomes grey: master art must still draw under another theme."""
+    if isinstance(value, str) and value.startswith("@"):
+        found = colors.get(value[1:])
+        return resolve_tokens(found, colors) if isinstance(found, str) and found != value else "#808080"
+    if isinstance(value, dict): return {k: resolve_tokens(v, colors) for k, v in value.items()}
+    if isinstance(value, list): return [resolve_tokens(v, colors) for v in value]
+    return value
+
+
 def resolve_style(document, slide, element):
     theme = validate_theme(document["theme"])
     masters = {m["id"]: m for m in document["masters"]}
@@ -41,10 +51,15 @@ def resolve_style(document, slide, element):
         result = merge(result, theme.get("text", {}))
     result = merge(result, master.get("style", {}))
     result = merge(result, layout.get("style", {}))
+    link = element.get("placeholder")
+    if link:
+        slot = next((p for p in layout.get("placeholders", []) if p["id"] == link["id"]), None)
+        if slot: result = merge(result, slot.get("style", {}))
     result = merge(result, element.get("style", {}))
     return _tokens(result, theme.get("colors", {}))
 
 
 def resolve_background(document, slide):
     colors = document["theme"].get("colors", {})
-    return _tokens({"fill": colors.get("background", "#ffffff"), **slide["background"]}, colors)
+    layout = next((l for l in document["layouts"] if l["id"] == slide["layout_id"]), {})
+    return _tokens({"fill": colors.get("background", "#ffffff"), **layout.get("background", {}), **slide["background"]}, colors)
