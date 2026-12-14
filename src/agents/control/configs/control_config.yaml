@@ -1,0 +1,65 @@
+# SLAI Control subsystem settings. Loaded only by src/agents/control/utils/config_loader.py.
+# The agent facade never reads this file; its caps live in agents_config.yaml (control_agent) and can only narrow these.
+control:
+  schema_version: 1
+
+  limits:
+    max_state_dim: 16
+    max_input_dim: 8
+    max_output_dim: 16
+    max_horizon: 40
+    max_decision_variables: 120      # horizon x inputs handed to the QP solver
+    max_constraint_rows: 2000
+    max_systems: 128
+    max_system_versions: 16
+    max_sessions: 128
+    max_rollout_steps: 2000
+    max_identification_samples: 5000
+    max_trajectory_points: 5000
+    max_history: 512                 # diagnostic samples kept per session
+    max_request_cache: 128           # idempotency entries kept per session
+    max_payload_items: 100000        # numbers and strings in one request
+    max_session_lifetime_seconds: 86400
+
+  timing:
+    solver_time_limit_seconds: 1.0
+    max_observation_age_seconds: 2.0
+    max_clock_skew_seconds: 0.5
+    period_tolerance: 0.25           # allowed |dt - k*Ts| as a fraction of Ts
+    max_missed_periods: 3
+    proposal_validity_periods: 1.0
+
+  numerics:
+    symmetry_tolerance: 1.0e-9
+    max_condition_number: 1.0e+10
+    constraint_tolerance: 1.0e-7
+    optimality_tolerance: 1.0e-4     # relative KKT stationarity residual accepted from the QP solver
+    riccati_residual_tolerance: 1.0e-7
+    stability_margin: 1.0e-9
+    reference_tolerance: 1.0e-3     # relative model mismatch accepted in a supplied state trajectory
+    max_admissible_set_steps: 60
+    tube_alpha_max: 0.05
+    tube_max_terms: 600
+
+  estimation:
+    nis_probability: 0.999           # chi-square gate for one innovation
+    max_inconsistent_updates: 3
+    max_missing_updates: 3
+    max_covariance_trace: 1.0e+6
+
+  identification:
+    min_samples_per_parameter: 5
+    max_condition_number: 1.0e+8
+    validation_fraction: 0.3
+    max_validation_nrmse: 0.15
+
+  persistence:
+    owner: control
+    classification: confidential
+    session_purpose: control_session
+    session_tag: control_session
+    session_ttl_seconds: 86400
+
+  live:
+    enabled: false                   # physical actuation stays disabled; see README "Live operation"
+    max_approval_ttl_seconds: 3600
