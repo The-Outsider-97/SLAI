@@ -1,0 +1,227 @@
+{
+  "rules": "chronos.rules.v2",
+  "scope": "frozen search only, uniform opponent model, current NPCs and rules for both variants",
+  "config": {
+    "trials": 48,
+    "sizes": [
+      9,
+      11,
+      13
+    ],
+    "levels": [
+      "rookie",
+      "regular",
+      "veteran"
+    ],
+    "seed": 731240,
+    "samples": 12,
+    "perStyle": 3,
+    "maxTurns": 40
+  },
+  "baselineFiles": {
+    "app.py": "3d6fba07a890fe330f02e90c7a534eca38f10ced81b25eb68ad4015fdd854321",
+    "brain.py": "5bc11dc5fadaf499c5902bb71879da6ad29c0927d52d64edeb13ab19071c12a3",
+    "bridge.py": "fa2459a4ba829972f2c13466e1eaa79c9a203c34fd2befffb9669aa64bf6fbb9",
+    "heur.py": "ea2388534dd41212356b70bf5bee07f1db19833290a1a0c7e18c67743a96c8ef",
+    "knowledge.py": "21df319e5680f6aa643a2ac7e99152aae54b76d97435370431cd2962dad98638",
+    "learner.py": "c1559f02689064ad81a21fd6302533c016cf5a770301754e99cc465b7fc109ca",
+    "match.py": "b7aa023347ddb1adbff1f7a2e8daf4990ba9bc558b020831314bfbbcc9893bea",
+    "model3d.py": "8411f77c43d8e126184f90acb201faf3ed47b466b1329cc020b639b2f9b698da",
+    "models3d.py": "73bc0d896a67a6ea9164a3ba290688ccaabc9b60293e55d67d24a2c0744f1dd6",
+    "npc.py": "ddbf8327b1835ab74d995f25328ad9607459118970d6204b02d5b629844f4959",
+    "opponent.py": "4e771aaebf47363777a4ade4f0ee4829474fcb3985b83c914269a15fb69710ff",
+    "preferences.py": "769743cf55ffb745d428559f7c3c11cb524b0ad4d2b09c203e68f5184f03c664",
+    "routes.py": "447ada06356b0ea21f17375bd2c13861a46a31202e3ddcb84f6fd8c689ee5630",
+    "rules.py": "829e4d498e4b9f4d30099b3aff50053fe62580cc03c545171b53ba4e7db9362a",
+    "run_chronos.py": "5c49a0734378863e2394829597b772caf91702998888b315f33fe46398a531e2",
+    "search.py": "e7afb4ca7d7276524e1f9f47a0b746f68847ed1b2b48ced7d6133b14f8b0273c",
+    "startup.py": "8859043175cb7ce327bb1b521f767d2ef5272591828f7d8e6f38a8c94217eba6",
+    "store.py": "345e6eec3bd0968268089913f43a66d4102b41acee2395e1d78cf8fb10a333d6",
+    "__init__.py": "76c6466dba3dbf7d7302f747c5ff2a5d4a4017785f4903c4072ecfd95bc70c2c",
+    "__main__.py": "523e0a4081166acb770de3c45631a881b60df6a2c3b85741555ac136060a475d"
+  },
+  "summary": {
+    "baseline": {
+      "games": 864,
+      "wins": 757,
+      "losses": 103,
+      "draws": 4,
+      "score": 0.8784722222222222,
+      "score95": [
+        0.8549935067210316,
+        0.8986002366533353
+      ],
+      "coreAdvantage": 3.1863425925925926,
+      "strategosSurvival": 0.9814814814814815,
+      "illegalPlans": 0,
+      "decisions": 5424,
+      "decisionMeanMs": 26.28176943103681,
+      "decisionP95Ms": 36.879299907013774,
+      "simulations": 1504584,
+      "simulationsPerSecond": 10554.609195458244,
+      "agentUsage": {}
+    },
+    "updated": {
+      "games": 864,
+      "wins": 799,
+      "losses": 63,
+      "draws": 2,
+      "score": 0.9259259259259259,
+      "score95": [
+        0.9065144375899142,
+        0.9415665947090676
+      ],
+      "coreAdvantage": 3.303240740740741,
+      "strategosSurvival": 0.9930555555555556,
+      "illegalPlans": 0,
+      "decisions": 5265,
+      "decisionMeanMs": 25.837626592463973,
+      "decisionP95Ms": 34.653100185096264,
+      "simulations": 1449257,
+      "simulationsPerSecond": 10653.551600186072,
+      "agentUsage": {}
+    }
+  },
+  "byOpponent": {
+    "rookie": {
+      "baseline": {
+        "games": 288,
+        "wins": 288,
+        "losses": 0,
+        "draws": 0,
+        "score": 1.0,
+        "score95": [
+          0.9868366949742601,
+          1.0
+        ],
+        "coreAdvantage": 4.8125,
+        "strategosSurvival": 1,
+        "illegalPlans": 0,
+        "decisions": 1123,
+        "decisionMeanMs": 29.21147301535181,
+        "decisionP95Ms": 37.294300040230155,
+        "simulations": 337332,
+        "simulationsPerSecond": 10283.10635771751,
+        "agentUsage": {}
+      },
+      "updated": {
+        "games": 288,
+        "wins": 288,
+        "losses": 0,
+        "draws": 0,
+        "score": 1.0,
+        "score95": [
+          0.9868366949742601,
+          1.0
+        ],
+        "coreAdvantage": 4.822916666666667,
+        "strategosSurvival": 1,
+        "illegalPlans": 0,
+        "decisions": 1122,
+        "decisionMeanMs": 26.95297148330187,
+        "decisionP95Ms": 34.310099901631474,
+        "simulations": 301950,
+        "simulationsPerSecond": 9984.711601299678,
+        "agentUsage": {}
+      }
+    },
+    "regular": {
+      "baseline": {
+        "games": 288,
+        "wins": 274,
+        "losses": 14,
+        "draws": 0,
+        "score": 0.9513888888888888,
+        "score95": [
+          0.9200683467988553,
+          0.9708258917195738
+        ],
+        "coreAdvantage": 3.548611111111111,
+        "strategosSurvival": 0.9965277777777778,
+        "illegalPlans": 0,
+        "decisions": 2042,
+        "decisionMeanMs": 26.22513667701759,
+        "decisionP95Ms": 36.843900103121996,
+        "simulations": 571920,
+        "simulationsPerSecond": 10679.76720212121,
+        "agentUsage": {}
+      },
+      "updated": {
+        "games": 288,
+        "wins": 286,
+        "losses": 1,
+        "draws": 1,
+        "score": 0.9947916666666666,
+        "score95": [
+          0.9777608645619156,
+          0.9987962815063629
+        ],
+        "coreAdvantage": 3.71875,
+        "strategosSurvival": 0.9965277777777778,
+        "illegalPlans": 0,
+        "decisions": 1950,
+        "decisionMeanMs": 25.85455200049835,
+        "decisionP95Ms": 34.43240001797676,
+        "simulations": 538180,
+        "simulationsPerSecond": 10674.706085969845,
+        "agentUsage": {}
+      }
+    },
+    "veteran": {
+      "baseline": {
+        "games": 288,
+        "wins": 195,
+        "losses": 89,
+        "draws": 4,
+        "score": 0.6840277777777778,
+        "score95": [
+          0.6282115167797984,
+          0.7349992112315613
+        ],
+        "coreAdvantage": 1.1979166666666667,
+        "strategosSurvival": 0.9479166666666666,
+        "illegalPlans": 0,
+        "decisions": 2259,
+        "decisionMeanMs": 24.876540107673158,
+        "decisionP95Ms": 36.749300081282854,
+        "simulations": 595332,
+        "simulationsPerSecond": 10593.830470994219,
+        "agentUsage": {}
+      },
+      "updated": {
+        "games": 288,
+        "wins": 225,
+        "losses": 62,
+        "draws": 1,
+        "score": 0.7829861111111112,
+        "score95": [
+          0.7318209093146611,
+          0.8267012479103543
+        ],
+        "coreAdvantage": 1.3680555555555556,
+        "strategosSurvival": 0.9826388888888888,
+        "illegalPlans": 0,
+        "decisions": 2193,
+        "decisionMeanMs": 25.251935067982828,
+        "decisionP95Ms": 34.839500207453966,
+        "simulations": 609127,
+        "simulationsPerSecond": 10999.540794584682,
+        "agentUsage": {}
+      }
+    }
+  },
+  "scoreDifference": 0.04745370370370372,
+  "pairedScoreDifference95": [
+    0.024305555555555546,
+    0.07002314814814813
+  ],
+  "cpuSeconds": 276.140625,
+  "limits": [
+    "Finite paired games cannot establish general playing strength.",
+    "Policy learning and optional agent performance are measured separately.",
+    "Search candidates and opponent coverage change; simulation counts are reported, not assumed equal."
+  ],
+  "bootstrapCluster": "seed, with all boards, opponents and sides together",
+  "recordsArchive": "benchmark-final-records.json.gz",
+  "recordsArchiveSHA256": "0d839d9d140cebe1ed70d48032af20d20a8df2435a1d59cc43f9909ce5bb1511"
+}

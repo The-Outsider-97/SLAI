@@ -81,6 +81,8 @@ The [default factory specifications](src/agents/agent_factory.py) register **27 
 | [Network](src/agents/network_agent.py) | Communication transport, routing, reliability, and connection lifecycle. |
 | [Observability](src/agents/observability_agent.py) | Tracing, diagnostics, metrics, and runtime performance analysis. |
 | [Negotiation](src/agents/negotiation_agent.py) | Advisory negotiation, bargaining and mediation analysis, coalition evaluation, and governed agreement commitment. |
+| [Control](src/agents/control_agent.py) | Feedback control of declared dynamic systems (PID, LQR, Kalman, MPC, identification); advisory and simulation by default. |
+| [Prediction](src/agents/prediction_agent.py) | Advisory forecasting with uncertainty, abstention, backtesting and outcome reconciliation; executes nothing. |
 | [Optimization](src/agents/optimization_agent.py) | Optimization problem formulation and compatible numerical solving. |
 | [Orchestrator](src/agents/orchestrator_agent.py) | Micro-task handling, specialist acquisition, and bounded delegation. |
 | [Perception](src/agents/perception_agent.py) | Modality processing, representation fusion, and task-specific perception. |

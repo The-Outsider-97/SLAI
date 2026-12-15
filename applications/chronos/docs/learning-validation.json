@@ -1,0 +1,1801 @@
+{
+  "config": {
+    "games": 24,
+    "seed": 20261206,
+    "sizes": [
+      9,
+      11,
+      13
+    ],
+    "opponents": [
+      "rookie",
+      "regular",
+      "veteran",
+      "self"
+    ],
+    "mode": "train",
+    "samples": 8,
+    "per_style": 2,
+    "think_ms": 1000,
+    "max_turns": 20,
+    "curriculum": false,
+    "memory_policy": true,
+    "namespace": "default",
+    "checkpoint_version": null
+  },
+  "rules": "chronos.rules.v2",
+  "learning": {
+    "mode": "train",
+    "available": true,
+    "schema": "chronos.learning.v2",
+    "stateDir": null,
+    "live": 0,
+    "ledger": 30,
+    "head": {
+      "policyId": "chronos.style-residual-softmax-reinforce-829476da54df",
+      "trainingStep": 8,
+      "consumedEpisodes": 30,
+      "consumedTransitions": 219,
+      "parameterHash": "829476da54df2e15",
+      "parametersChangedThisRun": true,
+      "checkpointId": null,
+      "restoredFrom": null,
+      "restore": "not_attempted",
+      "store": {
+        "live_episodes": 0,
+        "pending_episodes": 0,
+        "pending_transitions": 0,
+        "remembered_episode_ids": 30,
+        "counters": {
+          "episodes_started": 30,
+          "decisions_recorded": 219,
+          "rewards_recorded": 219,
+          "decisions_without_reward_event": 0,
+          "episodes_ended": 30,
+          "episodes_taken": 30,
+          "transitions_taken": 219
+        },
+        "rejections": {},
+        "bounds": {
+          "max_live_episodes": 64,
+          "max_decisions_per_episode": 20000,
+          "max_pending_episodes": 256,
+          "remembered_episode_ids": 4096
+        }
+      },
+      "updates": {
+        "applied": 8,
+        "skipped": {
+          "insufficient_batch": 23
+        }
+      },
+      "lastUpdate": {
+        "updated": true,
+        "skip_reason": null,
+        "grad_norm": 0.23528965973904611,
+        "param_delta_norm": 0.011764482986952306,
+        "credited_transitions": 9,
+        "mean_return": -0.14537499999999995
+      },
+      "counters": {
+        "episodes_started": 30,
+        "decisions": 219,
+        "feedback_events": 219,
+        "episodes_ended:train": 30,
+        "transitions_consumed": 219
+      },
+      "lastError": null
+    },
+    "counters": {
+      "decisions": 219,
+      "answered": 219,
+      "fallbacks": 0,
+      "rejected": 0,
+      "feedback": 219,
+      "episodes_started": 30,
+      "episodes_finished": 30,
+      "episodes_duplicate": 0,
+      "episodes_unknown": 0,
+      "episodes_aborted": 0,
+      "updates_applied": 7,
+      "updates_skipped": 23,
+      "executed_overrides": 140
+    },
+    "lastError": null,
+    "pipeline": {
+      "decisionsRecorded": 219,
+      "rewardEventsRecorded": 219,
+      "episodesFinished": 30,
+      "optimizerSteps": 7,
+      "parametersChanged": true,
+      "checkpointsSaved": 0,
+      "checkpointsRestored": 0
+    }
+  },
+  "runId": "926acb25fbf7d740",
+  "summary": {
+    "games": 24,
+    "wins": 20,
+    "losses": 4,
+    "draws": 0,
+    "score": 0.8333333333333334,
+    "score95": [
+      0.6414652961213058,
+      0.9332143199927109
+    ],
+    "coreAdvantage": 1.9583333333333333,
+    "strategosSurvival": 1,
+    "illegalPlans": 0,
+    "decisions": 219,
+    "decisionMeanMs": 77.57534246575342,
+    "decisionP95Ms": 107.2,
+    "simulations": 32939,
+    "simulationsPerSecond": 1938.8427806227558,
+    "agentUsage": {
+      "collaborative:off": 219,
+      "knowledge:real": 219,
+      "learner:real": 219,
+      "planning:fallback": 219,
+      "search:real": 219
+    }
+  },
+  "records": [
+    {
+      "game": 0,
+      "id": "batch-926acb25fbf7d740-0",
+      "side": 0,
+      "size": 9,
+      "opponent": "rookie",
+      "result": "win",
+      "reason": "core",
+      "turns": 4,
+      "coreAdvantage": 5,
+      "strategosAlive": 1,
+      "decisionMs": [
+        1356.5,
+        62.9,
+        73.4,
+        49.4
+      ],
+      "simulations": 424,
+      "searchMs": 1542.2000000000003,
+      "agentUsage": {
+        "knowledge:real": 4,
+        "planning:fallback": 4,
+        "search:real": 4,
+        "learner:real": 4,
+        "collaborative:off": 4
+      },
+      "learning": {
+        "0": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-0:0",
+          "terminal_reward": 1.0,
+          "decisions": 4,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 0,
+            "mean_return": null,
+            "param_hash_before": "c279cbb94c656c2ae1836ac561499ebb5dff1ba8e2634753234887d3792590c0",
+            "param_hash_after": "c279cbb94c656c2ae1836ac561499ebb5dff1ba8e2634753234887d3792590c0"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 1,
+      "id": "batch-926acb25fbf7d740-1",
+      "side": 1,
+      "size": 9,
+      "opponent": "rookie",
+      "result": "win",
+      "reason": "core",
+      "turns": 3,
+      "coreAdvantage": 4,
+      "strategosAlive": 1,
+      "decisionMs": [
+        61.3,
+        70.4,
+        76.5
+      ],
+      "simulations": 328,
+      "searchMs": 208.2,
+      "agentUsage": {
+        "knowledge:real": 3,
+        "planning:fallback": 3,
+        "search:real": 3,
+        "learner:real": 3,
+        "collaborative:off": 3
+      },
+      "learning": {
+        "1": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-1:1",
+          "terminal_reward": 1.0,
+          "decisions": 3,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 0,
+            "mean_return": null,
+            "param_hash_before": "c279cbb94c656c2ae1836ac561499ebb5dff1ba8e2634753234887d3792590c0",
+            "param_hash_after": "c279cbb94c656c2ae1836ac561499ebb5dff1ba8e2634753234887d3792590c0"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 2,
+      "id": "batch-926acb25fbf7d740-2",
+      "side": 0,
+      "size": 9,
+      "opponent": "regular",
+      "result": "win",
+      "reason": "core",
+      "turns": 7,
+      "coreAdvantage": 4,
+      "strategosAlive": 1,
+      "decisionMs": [
+        65.6,
+        66.1,
+        80.6,
+        76.5,
+        76.6,
+        74.6,
+        48.7
+      ],
+      "simulations": 888,
+      "searchMs": 488.7,
+      "agentUsage": {
+        "knowledge:real": 7,
+        "planning:fallback": 7,
+        "search:real": 7,
+        "learner:real": 7,
+        "collaborative:off": 7
+      },
+      "learning": {
+        "0": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-2:0",
+          "terminal_reward": 1.0,
+          "decisions": 7,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 0,
+            "mean_return": null,
+            "param_hash_before": "c279cbb94c656c2ae1836ac561499ebb5dff1ba8e2634753234887d3792590c0",
+            "param_hash_after": "c279cbb94c656c2ae1836ac561499ebb5dff1ba8e2634753234887d3792590c0"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 3,
+      "id": "batch-926acb25fbf7d740-3",
+      "side": 1,
+      "size": 9,
+      "opponent": "regular",
+      "result": "win",
+      "reason": "core",
+      "turns": 4,
+      "coreAdvantage": 2,
+      "strategosAlive": 1,
+      "decisionMs": [
+        62.6,
+        70.7,
+        101.2,
+        96.5
+      ],
+      "simulations": 504,
+      "searchMs": 331.0,
+      "agentUsage": {
+        "knowledge:real": 4,
+        "planning:fallback": 4,
+        "search:real": 4,
+        "learner:real": 4,
+        "collaborative:off": 4
+      },
+      "learning": {
+        "1": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-3:1",
+          "terminal_reward": 1.0,
+          "decisions": 4,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": true,
+            "skip": null,
+            "transitions": 18,
+            "credited": 7,
+            "grad_norm": 0.4428242377685148,
+            "param_delta": 0.022141211888425744,
+            "step": 1,
+            "mean_return": 0.8546691090567218,
+            "param_hash_before": "c279cbb94c656c2ae1836ac561499ebb5dff1ba8e2634753234887d3792590c0",
+            "param_hash_after": "eb0acfff92c79f9c5b0f0dad0e462d1be6f1bc8572fcb97bbaf9e640c83b84a6"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 4,
+      "id": "batch-926acb25fbf7d740-4",
+      "side": 0,
+      "size": 9,
+      "opponent": "veteran",
+      "result": "win",
+      "reason": "core",
+      "turns": 8,
+      "coreAdvantage": 5,
+      "strategosAlive": 1,
+      "decisionMs": [
+        68.2,
+        62.4,
+        105.1,
+        100.4,
+        80.7,
+        80.1,
+        74.7,
+        60.9
+      ],
+      "simulations": 1116,
+      "searchMs": 632.5,
+      "agentUsage": {
+        "knowledge:real": 8,
+        "planning:fallback": 8,
+        "search:real": 8,
+        "learner:real": 8,
+        "collaborative:off": 8
+      },
+      "learning": {
+        "0": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-4:0",
+          "terminal_reward": 1.0,
+          "decisions": 8,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 1,
+            "mean_return": null,
+            "param_hash_before": "eb0acfff92c79f9c5b0f0dad0e462d1be6f1bc8572fcb97bbaf9e640c83b84a6",
+            "param_hash_after": "eb0acfff92c79f9c5b0f0dad0e462d1be6f1bc8572fcb97bbaf9e640c83b84a6"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 5,
+      "id": "batch-926acb25fbf7d740-5",
+      "side": 1,
+      "size": 9,
+      "opponent": "veteran",
+      "result": "win",
+      "reason": "core",
+      "turns": 6,
+      "coreAdvantage": 1,
+      "strategosAlive": 1,
+      "decisionMs": [
+        61.0,
+        65.7,
+        103.3,
+        86.5,
+        66.6,
+        85.8
+      ],
+      "simulations": 805,
+      "searchMs": 468.90000000000003,
+      "agentUsage": {
+        "knowledge:real": 6,
+        "planning:fallback": 6,
+        "search:real": 6,
+        "learner:real": 6,
+        "collaborative:off": 6
+      },
+      "learning": {
+        "1": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-5:1",
+          "terminal_reward": 1.0,
+          "decisions": 6,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 1,
+            "mean_return": null,
+            "param_hash_before": "eb0acfff92c79f9c5b0f0dad0e462d1be6f1bc8572fcb97bbaf9e640c83b84a6",
+            "param_hash_after": "eb0acfff92c79f9c5b0f0dad0e462d1be6f1bc8572fcb97bbaf9e640c83b84a6"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 6,
+      "id": "batch-926acb25fbf7d740-6",
+      "side": 0,
+      "size": 9,
+      "opponent": "self",
+      "result": "loss",
+      "reason": "core",
+      "turns": 7,
+      "coreAdvantage": -3,
+      "strategosAlive": 1,
+      "decisionMs": [
+        58.9,
+        64.7,
+        65.0,
+        63.4,
+        83.4,
+        94.3,
+        73.3,
+        82.5,
+        79.9,
+        80.0,
+        84.5,
+        45.3,
+        45.4,
+        29.2
+      ],
+      "simulations": 1724,
+      "searchMs": 949.8,
+      "agentUsage": {
+        "knowledge:real": 14,
+        "planning:fallback": 14,
+        "search:real": 14,
+        "learner:real": 14,
+        "collaborative:off": 14
+      },
+      "learning": {
+        "0": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-6:0",
+          "terminal_reward": -1.0,
+          "decisions": 7,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 1,
+            "mean_return": null,
+            "param_hash_before": "eb0acfff92c79f9c5b0f0dad0e462d1be6f1bc8572fcb97bbaf9e640c83b84a6",
+            "param_hash_after": "eb0acfff92c79f9c5b0f0dad0e462d1be6f1bc8572fcb97bbaf9e640c83b84a6"
+          }
+        },
+        "1": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-6:1",
+          "terminal_reward": 1.0,
+          "decisions": 7,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": true,
+            "skip": null,
+            "transitions": 28,
+            "credited": 11,
+            "grad_norm": 0.1898250365388396,
+            "param_delta": 0.00949125182694198,
+            "step": 2,
+            "mean_return": 0.34782413982364174,
+            "param_hash_before": "eb0acfff92c79f9c5b0f0dad0e462d1be6f1bc8572fcb97bbaf9e640c83b84a6",
+            "param_hash_after": "46436c53688fd6a4efd222d023f9314de52dc797e46d080260d2584682013f4c"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 7,
+      "id": "batch-926acb25fbf7d740-7",
+      "side": 1,
+      "size": 9,
+      "opponent": "self",
+      "result": "win",
+      "reason": "core",
+      "turns": 6,
+      "coreAdvantage": 3,
+      "strategosAlive": 1,
+      "decisionMs": [
+        57.2,
+        63.0,
+        65.2,
+        59.3,
+        87.3,
+        96.8,
+        81.6,
+        69.3,
+        69.0,
+        88.0,
+        77.5,
+        64.0
+      ],
+      "simulations": 1429,
+      "searchMs": 878.1999999999999,
+      "agentUsage": {
+        "knowledge:real": 12,
+        "planning:fallback": 12,
+        "search:real": 12,
+        "learner:real": 12,
+        "collaborative:off": 12
+      },
+      "learning": {
+        "0": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-7:0",
+          "terminal_reward": -1.0,
+          "decisions": 6,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 2,
+            "mean_return": null,
+            "param_hash_before": "46436c53688fd6a4efd222d023f9314de52dc797e46d080260d2584682013f4c",
+            "param_hash_after": "46436c53688fd6a4efd222d023f9314de52dc797e46d080260d2584682013f4c"
+          }
+        },
+        "1": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-7:1",
+          "terminal_reward": 1.0,
+          "decisions": 6,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 2,
+            "mean_return": null,
+            "param_hash_before": "46436c53688fd6a4efd222d023f9314de52dc797e46d080260d2584682013f4c",
+            "param_hash_after": "46436c53688fd6a4efd222d023f9314de52dc797e46d080260d2584682013f4c"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 8,
+      "id": "batch-926acb25fbf7d740-8",
+      "side": 0,
+      "size": 11,
+      "opponent": "rookie",
+      "result": "win",
+      "reason": "core",
+      "turns": 4,
+      "coreAdvantage": 5,
+      "strategosAlive": 1,
+      "decisionMs": [
+        61.9,
+        55.4,
+        59.9,
+        83.7
+      ],
+      "simulations": 451,
+      "searchMs": 260.9,
+      "agentUsage": {
+        "knowledge:real": 4,
+        "planning:fallback": 4,
+        "search:real": 4,
+        "learner:real": 4,
+        "collaborative:off": 4
+      },
+      "learning": {
+        "0": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-8:0",
+          "terminal_reward": 1.0,
+          "decisions": 4,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 2,
+            "mean_return": null,
+            "param_hash_before": "46436c53688fd6a4efd222d023f9314de52dc797e46d080260d2584682013f4c",
+            "param_hash_after": "46436c53688fd6a4efd222d023f9314de52dc797e46d080260d2584682013f4c"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 9,
+      "id": "batch-926acb25fbf7d740-9",
+      "side": 1,
+      "size": 11,
+      "opponent": "rookie",
+      "result": "win",
+      "reason": "core",
+      "turns": 5,
+      "coreAdvantage": 5,
+      "strategosAlive": 1,
+      "decisionMs": [
+        67.4,
+        59.5,
+        66.5,
+        81.5,
+        49.6
+      ],
+      "simulations": 556,
+      "searchMs": 324.5,
+      "agentUsage": {
+        "knowledge:real": 5,
+        "planning:fallback": 5,
+        "search:real": 5,
+        "learner:real": 5,
+        "collaborative:off": 5
+      },
+      "learning": {
+        "1": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-9:1",
+          "terminal_reward": 1.0,
+          "decisions": 5,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": true,
+            "skip": null,
+            "transitions": 21,
+            "credited": 8,
+            "grad_norm": 0.20828906668277225,
+            "param_delta": 0.010414453334138611,
+            "step": 3,
+            "mean_return": 0.27681019019052383,
+            "param_hash_before": "46436c53688fd6a4efd222d023f9314de52dc797e46d080260d2584682013f4c",
+            "param_hash_after": "77211edea082284062b59c11c38b2e59030680a44f3b3cdc5400967af69c3822"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 10,
+      "id": "batch-926acb25fbf7d740-10",
+      "side": 0,
+      "size": 11,
+      "opponent": "regular",
+      "result": "win",
+      "reason": "core",
+      "turns": 4,
+      "coreAdvantage": 2,
+      "strategosAlive": 1,
+      "decisionMs": [
+        65.2,
+        64.7,
+        59.8,
+        82.9
+      ],
+      "simulations": 458,
+      "searchMs": 272.6,
+      "agentUsage": {
+        "knowledge:real": 4,
+        "planning:fallback": 4,
+        "search:real": 4,
+        "learner:real": 4,
+        "collaborative:off": 4
+      },
+      "learning": {
+        "0": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-10:0",
+          "terminal_reward": 1.0,
+          "decisions": 4,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 3,
+            "mean_return": null,
+            "param_hash_before": "77211edea082284062b59c11c38b2e59030680a44f3b3cdc5400967af69c3822",
+            "param_hash_after": "77211edea082284062b59c11c38b2e59030680a44f3b3cdc5400967af69c3822"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 11,
+      "id": "batch-926acb25fbf7d740-11",
+      "side": 1,
+      "size": 11,
+      "opponent": "regular",
+      "result": "win",
+      "reason": "core",
+      "turns": 4,
+      "coreAdvantage": 3,
+      "strategosAlive": 1,
+      "decisionMs": [
+        55.6,
+        60.0,
+        63.6,
+        64.2
+      ],
+      "simulations": 451,
+      "searchMs": 243.39999999999998,
+      "agentUsage": {
+        "knowledge:real": 4,
+        "planning:fallback": 4,
+        "search:real": 4,
+        "learner:real": 4,
+        "collaborative:off": 4
+      },
+      "learning": {
+        "1": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-11:1",
+          "terminal_reward": 1.0,
+          "decisions": 4,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 3,
+            "mean_return": null,
+            "param_hash_before": "77211edea082284062b59c11c38b2e59030680a44f3b3cdc5400967af69c3822",
+            "param_hash_after": "77211edea082284062b59c11c38b2e59030680a44f3b3cdc5400967af69c3822"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 12,
+      "id": "batch-926acb25fbf7d740-12",
+      "side": 0,
+      "size": 11,
+      "opponent": "veteran",
+      "result": "win",
+      "reason": "core",
+      "turns": 9,
+      "coreAdvantage": 2,
+      "strategosAlive": 1,
+      "decisionMs": [
+        56.3,
+        65.4,
+        59.3,
+        90.2,
+        81.3,
+        76.8,
+        83.5,
+        103.9,
+        29.9
+      ],
+      "simulations": 1240,
+      "searchMs": 646.5999999999999,
+      "agentUsage": {
+        "knowledge:real": 9,
+        "planning:fallback": 9,
+        "search:real": 9,
+        "learner:real": 9,
+        "collaborative:off": 9
+      },
+      "learning": {
+        "0": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-12:0",
+          "terminal_reward": 1.0,
+          "decisions": 9,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 3,
+            "mean_return": null,
+            "param_hash_before": "77211edea082284062b59c11c38b2e59030680a44f3b3cdc5400967af69c3822",
+            "param_hash_after": "77211edea082284062b59c11c38b2e59030680a44f3b3cdc5400967af69c3822"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 13,
+      "id": "batch-926acb25fbf7d740-13",
+      "side": 1,
+      "size": 11,
+      "opponent": "veteran",
+      "result": "win",
+      "reason": "core",
+      "turns": 4,
+      "coreAdvantage": 2,
+      "strategosAlive": 1,
+      "decisionMs": [
+        52.5,
+        57.3,
+        61.0,
+        73.0
+      ],
+      "simulations": 392,
+      "searchMs": 243.8,
+      "agentUsage": {
+        "knowledge:real": 4,
+        "planning:fallback": 4,
+        "search:real": 4,
+        "learner:real": 4,
+        "collaborative:off": 4
+      },
+      "learning": {
+        "1": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-13:1",
+          "terminal_reward": 1.0,
+          "decisions": 4,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": true,
+            "skip": null,
+            "transitions": 21,
+            "credited": 11,
+            "grad_norm": 0.5280806041699789,
+            "param_delta": 0.026404030208498946,
+            "step": 4,
+            "mean_return": 0.8534331367202819,
+            "param_hash_before": "77211edea082284062b59c11c38b2e59030680a44f3b3cdc5400967af69c3822",
+            "param_hash_after": "f796cf4914d17ba3510c956beebaee3e807ee2147c1947246aab1919f9a17e3c"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 14,
+      "id": "batch-926acb25fbf7d740-14",
+      "side": 0,
+      "size": 11,
+      "opponent": "self",
+      "result": "win",
+      "reason": "sudden_death",
+      "turns": 12,
+      "coreAdvantage": 2,
+      "strategosAlive": 1,
+      "decisionMs": [
+        60.1,
+        61.0,
+        58.9,
+        64.2,
+        65.2,
+        64.1,
+        80.6,
+        82.1,
+        86.5,
+        100.6,
+        75.6,
+        64.9,
+        75.1,
+        104.5,
+        62.7,
+        92.2,
+        92.8,
+        66.3,
+        47.8,
+        46.5,
+        140.6,
+        148.4,
+        100.3,
+        107.7
+      ],
+      "simulations": 7023,
+      "searchMs": 1948.7,
+      "agentUsage": {
+        "knowledge:real": 24,
+        "planning:fallback": 24,
+        "search:real": 24,
+        "learner:real": 24,
+        "collaborative:off": 24
+      },
+      "learning": {
+        "0": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-14:0",
+          "terminal_reward": 1.0,
+          "decisions": 12,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 4,
+            "mean_return": null,
+            "param_hash_before": "f796cf4914d17ba3510c956beebaee3e807ee2147c1947246aab1919f9a17e3c",
+            "param_hash_after": "f796cf4914d17ba3510c956beebaee3e807ee2147c1947246aab1919f9a17e3c"
+          }
+        },
+        "1": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-14:1",
+          "terminal_reward": -1.0,
+          "decisions": 12,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 4,
+            "mean_return": null,
+            "param_hash_before": "f796cf4914d17ba3510c956beebaee3e807ee2147c1947246aab1919f9a17e3c",
+            "param_hash_after": "f796cf4914d17ba3510c956beebaee3e807ee2147c1947246aab1919f9a17e3c"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 15,
+      "id": "batch-926acb25fbf7d740-15",
+      "side": 1,
+      "size": 11,
+      "opponent": "self",
+      "result": "win",
+      "reason": "core",
+      "turns": 8,
+      "coreAdvantage": 1,
+      "strategosAlive": 1,
+      "decisionMs": [
+        55.8,
+        62.4,
+        61.3,
+        68.6,
+        66.9,
+        64.0,
+        75.8,
+        78.4,
+        71.6,
+        69.6,
+        71.6,
+        73.5,
+        42.8,
+        105.7,
+        70.8,
+        73.4
+      ],
+      "simulations": 2208,
+      "searchMs": 1112.2000000000003,
+      "agentUsage": {
+        "knowledge:real": 16,
+        "planning:fallback": 16,
+        "search:real": 16,
+        "learner:real": 16,
+        "collaborative:off": 16
+      },
+      "learning": {
+        "0": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-15:0",
+          "terminal_reward": -1.0,
+          "decisions": 8,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 4,
+            "mean_return": null,
+            "param_hash_before": "f796cf4914d17ba3510c956beebaee3e807ee2147c1947246aab1919f9a17e3c",
+            "param_hash_after": "f796cf4914d17ba3510c956beebaee3e807ee2147c1947246aab1919f9a17e3c"
+          }
+        },
+        "1": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-15:1",
+          "terminal_reward": 1.0,
+          "decisions": 8,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": true,
+            "skip": null,
+            "transitions": 40,
+            "credited": 11,
+            "grad_norm": 0.37021790137360033,
+            "param_delta": 0.018510895068680016,
+            "step": 5,
+            "mean_return": -0.14887499999999995,
+            "param_hash_before": "f796cf4914d17ba3510c956beebaee3e807ee2147c1947246aab1919f9a17e3c",
+            "param_hash_after": "413806727dc2e6d1e86e6a61351df4857a9d45ad59c43fc1baacac97e884d31f"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 16,
+      "id": "batch-926acb25fbf7d740-16",
+      "side": 0,
+      "size": 13,
+      "opponent": "rookie",
+      "result": "win",
+      "reason": "core",
+      "turns": 4,
+      "coreAdvantage": 5,
+      "strategosAlive": 1,
+      "decisionMs": [
+        69.0,
+        58.9,
+        60.5,
+        60.3
+      ],
+      "simulations": 394,
+      "searchMs": 248.7,
+      "agentUsage": {
+        "knowledge:real": 4,
+        "planning:fallback": 4,
+        "search:real": 4,
+        "learner:real": 4,
+        "collaborative:off": 4
+      },
+      "learning": {
+        "0": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-16:0",
+          "terminal_reward": 1.0,
+          "decisions": 4,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 5,
+            "mean_return": null,
+            "param_hash_before": "413806727dc2e6d1e86e6a61351df4857a9d45ad59c43fc1baacac97e884d31f",
+            "param_hash_after": "413806727dc2e6d1e86e6a61351df4857a9d45ad59c43fc1baacac97e884d31f"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 17,
+      "id": "batch-926acb25fbf7d740-17",
+      "side": 1,
+      "size": 13,
+      "opponent": "rookie",
+      "result": "win",
+      "reason": "core",
+      "turns": 5,
+      "coreAdvantage": 5,
+      "strategosAlive": 1,
+      "decisionMs": [
+        58.8,
+        56.7,
+        62.6,
+        75.1,
+        68.6
+      ],
+      "simulations": 518,
+      "searchMs": 321.79999999999995,
+      "agentUsage": {
+        "knowledge:real": 5,
+        "planning:fallback": 5,
+        "search:real": 5,
+        "learner:real": 5,
+        "collaborative:off": 5
+      },
+      "learning": {
+        "1": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-17:1",
+          "terminal_reward": 1.0,
+          "decisions": 5,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 5,
+            "mean_return": null,
+            "param_hash_before": "413806727dc2e6d1e86e6a61351df4857a9d45ad59c43fc1baacac97e884d31f",
+            "param_hash_after": "413806727dc2e6d1e86e6a61351df4857a9d45ad59c43fc1baacac97e884d31f"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 18,
+      "id": "batch-926acb25fbf7d740-18",
+      "side": 0,
+      "size": 13,
+      "opponent": "regular",
+      "result": "win",
+      "reason": "strategos",
+      "turns": 10,
+      "coreAdvantage": 0,
+      "strategosAlive": 1,
+      "decisionMs": [
+        63.6,
+        67.2,
+        68.2,
+        65.1,
+        85.0,
+        99.6,
+        85.9,
+        77.6,
+        98.2,
+        104.4
+      ],
+      "simulations": 1554,
+      "searchMs": 814.8000000000001,
+      "agentUsage": {
+        "knowledge:real": 10,
+        "planning:fallback": 10,
+        "search:real": 10,
+        "learner:real": 10,
+        "collaborative:off": 10
+      },
+      "learning": {
+        "0": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-18:0",
+          "terminal_reward": 1.0,
+          "decisions": 10,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 5,
+            "mean_return": null,
+            "param_hash_before": "413806727dc2e6d1e86e6a61351df4857a9d45ad59c43fc1baacac97e884d31f",
+            "param_hash_after": "413806727dc2e6d1e86e6a61351df4857a9d45ad59c43fc1baacac97e884d31f"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 19,
+      "id": "batch-926acb25fbf7d740-19",
+      "side": 1,
+      "size": 13,
+      "opponent": "regular",
+      "result": "win",
+      "reason": "core",
+      "turns": 4,
+      "coreAdvantage": 4,
+      "strategosAlive": 1,
+      "decisionMs": [
+        69.7,
+        64.9,
+        65.6,
+        68.5
+      ],
+      "simulations": 432,
+      "searchMs": 268.70000000000005,
+      "agentUsage": {
+        "knowledge:real": 4,
+        "planning:fallback": 4,
+        "search:real": 4,
+        "learner:real": 4,
+        "collaborative:off": 4
+      },
+      "learning": {
+        "1": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-19:1",
+          "terminal_reward": 1.0,
+          "decisions": 4,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": true,
+            "skip": null,
+            "transitions": 23,
+            "credited": 11,
+            "grad_norm": 0.4777555766148516,
+            "param_delta": 0.023887778830742584,
+            "step": 6,
+            "mean_return": 0.8606581644892518,
+            "param_hash_before": "413806727dc2e6d1e86e6a61351df4857a9d45ad59c43fc1baacac97e884d31f",
+            "param_hash_after": "722b26b6fee54e9f20f6f95509a5029ce70b7c4ffe104fbc20487b176074a2b5"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 20,
+      "id": "batch-926acb25fbf7d740-20",
+      "side": 0,
+      "size": 13,
+      "opponent": "veteran",
+      "result": "win",
+      "reason": "core",
+      "turns": 10,
+      "coreAdvantage": 3,
+      "strategosAlive": 1,
+      "decisionMs": [
+        60.1,
+        59.8,
+        65.2,
+        77.3,
+        79.8,
+        75.6,
+        77.7,
+        119.4,
+        116.9,
+        84.2
+      ],
+      "simulations": 1650,
+      "searchMs": 816.0000000000001,
+      "agentUsage": {
+        "knowledge:real": 10,
+        "planning:fallback": 10,
+        "search:real": 10,
+        "learner:real": 10,
+        "collaborative:off": 10
+      },
+      "learning": {
+        "0": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-20:0",
+          "terminal_reward": 1.0,
+          "decisions": 10,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 6,
+            "mean_return": null,
+            "param_hash_before": "722b26b6fee54e9f20f6f95509a5029ce70b7c4ffe104fbc20487b176074a2b5",
+            "param_hash_after": "722b26b6fee54e9f20f6f95509a5029ce70b7c4ffe104fbc20487b176074a2b5"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 21,
+      "id": "batch-926acb25fbf7d740-21",
+      "side": 1,
+      "size": 13,
+      "opponent": "veteran",
+      "result": "loss",
+      "reason": "core",
+      "turns": 12,
+      "coreAdvantage": -3,
+      "strategosAlive": 1,
+      "decisionMs": [
+        65.5,
+        78.5,
+        87.6,
+        106.9,
+        92.2,
+        83.7,
+        68.7,
+        86.9,
+        113.0,
+        96.6,
+        80.5,
+        156.2
+      ],
+      "simulations": 2866,
+      "searchMs": 1116.3,
+      "agentUsage": {
+        "knowledge:real": 12,
+        "planning:fallback": 12,
+        "search:real": 12,
+        "learner:real": 12,
+        "collaborative:off": 12
+      },
+      "learning": {
+        "1": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-21:1",
+          "terminal_reward": -1.0,
+          "decisions": 12,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 6,
+            "mean_return": null,
+            "param_hash_before": "722b26b6fee54e9f20f6f95509a5029ce70b7c4ffe104fbc20487b176074a2b5",
+            "param_hash_after": "722b26b6fee54e9f20f6f95509a5029ce70b7c4ffe104fbc20487b176074a2b5"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 22,
+      "id": "batch-926acb25fbf7d740-22",
+      "side": 0,
+      "size": 13,
+      "opponent": "self",
+      "result": "loss",
+      "reason": "core",
+      "turns": 11,
+      "coreAdvantage": -4,
+      "strategosAlive": 1,
+      "decisionMs": [
+        62.9,
+        55.0,
+        58.0,
+        65.5,
+        55.9,
+        53.5,
+        71.2,
+        83.2,
+        85.7,
+        78.4,
+        75.8,
+        86.5,
+        60.9,
+        88.0,
+        107.2,
+        86.7,
+        46.2,
+        35.4,
+        48.7,
+        33.9,
+        38.6,
+        49.2
+      ],
+      "simulations": 2738,
+      "searchMs": 1426.4,
+      "agentUsage": {
+        "knowledge:real": 22,
+        "planning:fallback": 22,
+        "search:real": 22,
+        "learner:real": 22,
+        "collaborative:off": 22
+      },
+      "learning": {
+        "0": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-22:0",
+          "terminal_reward": -1.0,
+          "decisions": 11,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 6,
+            "mean_return": null,
+            "param_hash_before": "722b26b6fee54e9f20f6f95509a5029ce70b7c4ffe104fbc20487b176074a2b5",
+            "param_hash_after": "722b26b6fee54e9f20f6f95509a5029ce70b7c4ffe104fbc20487b176074a2b5"
+          }
+        },
+        "1": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-22:1",
+          "terminal_reward": 1.0,
+          "decisions": 11,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": true,
+            "skip": null,
+            "transitions": 44,
+            "credited": 11,
+            "grad_norm": 0.419814757598116,
+            "param_delta": 0.0209907378799058,
+            "step": 7,
+            "mean_return": -0.18584842010841038,
+            "param_hash_before": "722b26b6fee54e9f20f6f95509a5029ce70b7c4ffe104fbc20487b176074a2b5",
+            "param_hash_after": "5e13dca557d783e2e659485be0c76d9d6b405e834a401d1860c2369faca6ee0a"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    },
+    {
+      "game": 23,
+      "id": "batch-926acb25fbf7d740-23",
+      "side": 1,
+      "size": 13,
+      "opponent": "self",
+      "result": "loss",
+      "reason": "core",
+      "turns": 12,
+      "coreAdvantage": -6,
+      "strategosAlive": 1,
+      "decisionMs": [
+        55.8,
+        53.8,
+        56.5,
+        60.3,
+        57.4,
+        55.8,
+        71.6,
+        74.2,
+        80.1,
+        76.1,
+        38.0,
+        36.9,
+        51.8,
+        51.9,
+        71.1,
+        72.9,
+        140.5,
+        129.4,
+        33.7,
+        26.3,
+        46.4,
+        39.4,
+        22.4,
+        21.8
+      ],
+      "simulations": 2790,
+      "searchMs": 1424.1000000000001,
+      "agentUsage": {
+        "knowledge:real": 24,
+        "planning:fallback": 24,
+        "search:real": 24,
+        "learner:real": 24,
+        "collaborative:off": 24
+      },
+      "learning": {
+        "0": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-23:0",
+          "terminal_reward": 1.0,
+          "decisions": 12,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 7,
+            "mean_return": null,
+            "param_hash_before": "5e13dca557d783e2e659485be0c76d9d6b405e834a401d1860c2369faca6ee0a",
+            "param_hash_after": "5e13dca557d783e2e659485be0c76d9d6b405e834a401d1860c2369faca6ee0a"
+          }
+        },
+        "1": {
+          "status": "finished",
+          "token": "batch-926acb25fbf7d740-23:1",
+          "terminal_reward": -1.0,
+          "decisions": 12,
+          "truncated": false,
+          "head": {
+            "status": "ok",
+            "code": null,
+            "updated": false,
+            "skip": "insufficient_batch",
+            "transitions": 0,
+            "credited": 0,
+            "grad_norm": null,
+            "param_delta": null,
+            "step": 7,
+            "mean_return": null,
+            "param_hash_before": "5e13dca557d783e2e659485be0c76d9d6b405e834a401d1860c2369faca6ee0a",
+            "param_hash_after": "5e13dca557d783e2e659485be0c76d9d6b405e834a401d1860c2369faca6ee0a"
+          }
+        }
+      },
+      "illegalPlans": 0,
+      "resumedPartialEpisode": false,
+      "truncatedSearches": 0
+    }
+  ],
+  "policyBefore": "c279cbb94c656c2a",
+  "policyAfter": "829476da54df2e15",
+  "cpuSeconds": 18.109375,
+  "wallSeconds": 20.623148399870843,
+  "pythonPeakBytes": 6937832,
+  "opponentModels": {
+    "npc:rookie": {
+      "key": "npc:rookie",
+      "games": 6,
+      "turnsSeen": 6.2,
+      "confidence": 0.0,
+      "distribution": {
+        "core_rush": 0.133,
+        "core_hold": 0.161,
+        "hunt": 0.146,
+        "guard": 0.248,
+        "contest": 0.069,
+        "trade": 0.173,
+        "probe": 0.069
+      },
+      "likelyStyle": "guard",
+      "movesMean": 2.31,
+      "strategosRate": 0.068,
+      "forecastHits": 7,
+      "forecastTotal": 24,
+      "forecastBrier": 0.8636,
+      "centreRate": 0.0,
+      "openingPositions": 23,
+      "features": {
+        "aggression": 0.389,
+        "core_pref": 0.293,
+        "defence": 0.248,
+        "strategos_activity": 0.068,
+        "confidence": 0.0,
+        "predictability": 0.043
+      }
+    },
+    "npc:regular": {
+      "key": "npc:regular",
+      "games": 6,
+      "turnsSeen": 7.7,
+      "confidence": 0.007,
+      "distribution": {
+        "core_rush": 0.126,
+        "core_hold": 0.234,
+        "hunt": 0.211,
+        "guard": 0.232,
+        "contest": 0.066,
+        "trade": 0.066,
+        "probe": 0.066
+      },
+      "likelyStyle": "core_hold",
+      "movesMean": 4.0,
+      "strategosRate": 0.277,
+      "forecastHits": 12,
+      "forecastTotal": 32,
+      "forecastBrier": 0.8407,
+      "centreRate": 0.119,
+      "openingPositions": 24,
+      "features": {
+        "aggression": 0.342,
+        "core_pref": 0.36,
+        "defence": 0.232,
+        "strategos_activity": 0.277,
+        "confidence": 0.007,
+        "predictability": 0.073
+      }
+    },
+    "npc:veteran": {
+      "key": "npc:veteran",
+      "games": 6,
+      "turnsSeen": 12.8,
+      "confidence": 0.031,
+      "distribution": {
+        "core_rush": 0.312,
+        "core_hold": 0.176,
+        "hunt": 0.203,
+        "guard": 0.06,
+        "contest": 0.071,
+        "trade": 0.118,
+        "probe": 0.06
+      },
+      "likelyStyle": "core_rush",
+      "movesMean": 3.72,
+      "strategosRate": 0.855,
+      "forecastHits": 23,
+      "forecastTotal": 48,
+      "forecastBrier": 0.7854,
+      "centreRate": 0.639,
+      "openingPositions": 24,
+      "features": {
+        "aggression": 0.392,
+        "core_pref": 0.488,
+        "defence": 0.06,
+        "strategos_activity": 0.855,
+        "confidence": 0.031,
+        "predictability": 0.09
+      }
+    },
+    "slai": {
+      "key": "slai",
+      "games": 12,
+      "turnsSeen": 11.5,
+      "confidence": 0.145,
+      "distribution": {
+        "core_rush": 0.447,
+        "core_hold": 0.101,
+        "hunt": 0.146,
+        "guard": 0.072,
+        "contest": 0.09,
+        "trade": 0.072,
+        "probe": 0.072
+      },
+      "likelyStyle": "core_rush",
+      "movesMean": 2.63,
+      "strategosRate": 0.927,
+      "forecastHits": 80,
+      "forecastTotal": 111,
+      "forecastBrier": 0.4487,
+      "centreRate": 0.387,
+      "openingPositions": 28,
+      "features": {
+        "aggression": 0.308,
+        "core_pref": 0.549,
+        "defence": 0.072,
+        "strategos_activity": 0.927,
+        "confidence": 0.145,
+        "predictability": 0.149
+      }
+    }
+  },
+  "limits": [
+    "Finite sampled opponent plans do not prove a forced win.",
+    "Self-play results measure mechanics and training, not strength against held-out opponents.",
+    "Python allocation tracing adds overhead; latency comparisons need identical instrumentation."
+  ]
+}

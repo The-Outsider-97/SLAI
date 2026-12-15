@@ -1,0 +1,8 @@
+{
+  "decisions": 18,
+  "mean_ms": 136.2781499952285,
+  "p95_ms": 147.84440002404153,
+  "simulations": 5316,
+  "simulations_per_second": 2167.136355634956,
+  "profiled": true
+}
