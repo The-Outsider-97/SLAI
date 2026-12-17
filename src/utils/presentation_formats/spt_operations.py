@@ -9,7 +9,7 @@ from .spt_morph_spec import remap_transition
 from .spt_animations import validate_track
 from .spt_clipboard import paste_elements, paste_slide, paste_slides
 from .spt_effects import effect_tracks
-from .spt_elements import edit_text, new_element, shape_payload, text_payload, validate_element
+from .spt_elements import edit_text, new_element, shape_payload, text_payload, validate_action, validate_element
 from . import spt_shapes
 from .spt_keys import apply_preset, edit_keys, paint_animation, paste_keys, update_tracks
 from .spt_groups import dissolve_leftover, group, is_plain, ungroup
@@ -352,15 +352,22 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
                     element["payload"] = {**element["payload"], "paragraphs": done}; changed.add(eid); total += count
             if not total: raise ValidationError("Nothing matched" + (f"; {skipped} in locked objects were left alone" if skipped else ""))
             if skipped: warnings.append(f"{skipped} match(es) in locked objects were left alone.")
-        elif op == "set_slide_link":
+        elif op in {"set_slide_link", "set_object_action"}:
             element = work["elements"].get(operation["element_id"])
             if element is None: raise ReferenceError("element does not exist")
             if element["locked"]: raise ConflictError("element is locked")
-            target = operation["target_slide_id"]
-            if target is None:
+            if op == "set_slide_link":
+                target = operation["target_slide_id"]
+                action = None if target is None else {"slide_id": target}
+            else:
+                if "action" not in operation: raise ValidationError("object action is required")
+                action = operation["action"]
+            if action is None:
                 element.pop("action", None)
             else:
-                element["action"] = {"slide_id": _slide(work, target)["id"]}
+                validate_action(action)
+                if "slide_id" in action: _slide(work, action["slide_id"])
+                element["action"] = deepcopy(action)
             changed.add(element["id"])
         elif op == "resize_canvas":
             for key in ("width", "height"):

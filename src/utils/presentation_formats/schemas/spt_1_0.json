@@ -60,8 +60,12 @@
             "overflow_mode": {"enum": ["clip", "visible", "scroll"]}
           }},
           "action": {
-            "type": "object", "required": ["slide_id"], "additionalProperties": false,
-            "properties": {"slide_id": {"type": "string", "format": "uuid"}}
+            "oneOf": [
+              {"type": "object", "required": ["slide_id"], "additionalProperties": false,
+               "properties": {"slide_id": {"type": "string", "format": "uuid"}}},
+              {"type": "object", "required": ["kind"], "additionalProperties": false,
+               "properties": {"kind": {"const": "return"}}}
+            ]
           }
         }
       }

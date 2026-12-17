@@ -138,6 +138,16 @@ def validate_crop(value):
         raise ValidationError("a crop must leave part of the picture")
 
 
+def validate_action(action):
+    """The inert action record carried by an object, not executable code."""
+    if not isinstance(action, dict):
+        raise ValidationError("an object action must be a record")
+    if set(action) == {"slide_id"}:
+        require_id(action["slide_id"], "action slide id")
+    elif set(action) != {"kind"} or action["kind"] != "return":
+        raise ValidationError("unsupported object action")
+
+
 def validate_element(value: dict, *, asset_ids=frozenset()):
     required = {"id", "kind", "name", "bounds", "transform", "parent_id", "z_index", "style",
                 "visible", "locked", "accessibility", "payload"}
@@ -146,10 +156,7 @@ def validate_element(value: dict, *, asset_ids=frozenset()):
     if "edit_hidden" in value and type(value["edit_hidden"]) is not bool:
         raise ValidationError("edit_hidden is true or false")
     if "action" in value:
-        action = value["action"]
-        if not isinstance(action, dict) or set(action) != {"slide_id"}:
-            raise ValidationError("a slide action requires a single slide_id")
-        require_id(action["slide_id"], "action slide id")
+        validate_action(value["action"])
     if "lineage" in value: require_id(value["lineage"], "object lineage")
     if "placeholder" in value:
         link = value["placeholder"]
