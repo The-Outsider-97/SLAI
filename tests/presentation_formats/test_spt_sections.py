@@ -82,3 +82,12 @@ def test_section_membership_conflicts_and_deletion_are_atomic():
     doc.apply([{"op": "remove_section", "section_id": section}])
     assert len(doc.query_slides()) == 3
     assert [s["id"] for s in doc.sections] == [other]
+
+
+def test_duplicate_single_slide_inherits_membership():
+    doc, first, second, third, section, _ = section_deck()
+    doc.apply([{"op": "duplicate_slide", "slide_id": first}])
+    copy = doc.query_slides()[1]["id"]
+    assert doc.sections[0]["slide_ids"] == [first, copy, second]
+    doc.undo()
+    assert doc.sections[0]["slide_ids"] == [first, second]
