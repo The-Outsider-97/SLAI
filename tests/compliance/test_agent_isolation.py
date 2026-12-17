@@ -54,6 +54,27 @@ class DelegationGuardTests(unittest.TestCase):
         with self.assertRaises(DelegationDenied):
             self.call("evil", t)
 
+    def test_instance_override_of_existing_action_is_denied(self):
+        target = Target()
+        target.analyse = lambda **kwargs: "injected"
+        with self.assertRaises(DelegationDenied):
+            self.call("analyse", target)
+
+    def test_dynamic_attribute_lookup_cannot_replace_the_validated_method(self):
+        class Dynamic(Target):
+            def __getattribute__(self, name):
+                if name == "analyse":
+                    return lambda **kwargs: "injected"
+                return super().__getattribute__(name)
+        self.assertEqual(self.call("analyse", Dynamic())(x=4), 8)
+
+    def test_inherited_classmethod_keeps_its_subclass_binding(self):
+        class Parent:
+            @classmethod
+            def identity(cls): return cls.__name__
+        class Child(Parent): pass
+        self.assertEqual(self.call("identity", Child())(), "Child")
+
     def test_authorizer_can_deny_and_failure_denies(self):
         def deny(caller, target, action):
             raise DelegationDenied("registry says no")

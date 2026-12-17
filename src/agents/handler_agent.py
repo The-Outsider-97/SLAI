@@ -1064,6 +1064,8 @@ class HandlerAgent(BaseAgent):
 
     def _telemetry_history(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
         history_limit = coerce_int(limit, self.telemetry_buffer_size, minimum=1, maximum=self.telemetry_buffer_size)
+        if isinstance(self.memory, HandlerMemory):
+            return self.memory.recent_telemetry(limit=history_limit, event_type="handler_recovery", decision_only=True)
         if hasattr(self.memory, "recent_telemetry") and callable(self.memory.recent_telemetry):
             return self.memory.recent_telemetry(limit=history_limit)
         value = shared_memory_get(self.shared_memory, "handler:telemetry", default=[])

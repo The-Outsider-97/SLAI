@@ -38,6 +38,7 @@ SECURITY_HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Resource-Policy": "same-origin",
     "Permissions-Policy": "geolocation=(), camera=(), microphone=()",
 }
+OPEN_TARGET = re.compile(r"[a-z]{3,12}:[0-9a-f]{1,64}")      # what a link may ask the page to open: "reminder:<id>"
 TOOLS_FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.(?:css|woff2|svg|png)$")
 ASSET_FILE = re.compile(r"^(?:[A-Za-z0-9_-]{1,24}/)?[A-Za-z0-9][A-Za-z0-9 _.-]{0,80}\.(?:png|svg|ico|jpg|jpeg|webp|mp3|ogg|wav)$")
 MIME_FIX = {".js": "text/javascript", ".mjs": "text/javascript", ".svg": "image/svg+xml", ".json": "application/json", ".css": "text/css",
@@ -116,6 +117,22 @@ class Handler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------------ plumbing
     def _send(self, resp: Response) -> None:
+        if getattr(self, "_body_pending", False):
+            self.close_connection = True
+            # A small POST may arrive just after its headers. Closing a Windows socket
+            # with unread bytes can reset it before the caller sees the refusal.
+            # Discard only framed, bounded, unconsumed bodies. Never parse or reuse them.
+            length = self.headers.get("Content-Length", "")
+            if (not self._body_started and "Transfer-Encoding" not in self.headers
+                    and re.fullmatch(r"[0-9]{1,5}", length) and 0 < int(length) <= 65536):
+                prior = self.connection.gettimeout()
+                try:
+                    self.connection.settimeout(0.1)
+                    self.rfile.read1(int(length))
+                except OSError:
+                    pass
+                finally:
+                    self.connection.settimeout(prior)
         self.send_response(resp.status)
         self.send_header("Content-Type", resp.content_type)
         for key, value in SECURITY_HEADERS.items():
@@ -163,6 +180,10 @@ class Handler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------------ dispatch
     def _handle(self) -> None:
+        # A refusal can occur before a Request exists. Never reuse that stream
+        # while there may still be bytes from the rejected body on it.
+        self._body_started = False
+        self._body_pending = self.headers.get("Content-Length", "0") != "0" or "Transfer-Encoding" in self.headers
         parts = urlsplit(self.path)
         path = unquote(parts.path)
         query = dict(parse_qsl(parts.query, keep_blank_values=True))
@@ -173,7 +194,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/" and "token" in query:                  # token exchange: /?token=...  ->  cookie, then a clean URL
                 if hmac.compare_digest(query["token"].encode(), options.token.encode()):
                     cookie = f"{identity.cookie}={options.token}; Path=/; HttpOnly; SameSite=Strict"
-                    return self._send(Response(302, b"", "text/plain", {"Location": "/", "Set-Cookie": cookie}))
+                    # A link that asks to show one thing (a phone notification opening its reminder) keeps that one value, and only if it is plain.
+                    wanted = query.get("open", "")
+                    where = f"/?open={wanted}" if OPEN_TARGET.fullmatch(wanted) else "/"
+                    return self._send(Response(302, b"", "text/plain", {"Location": where, "Set-Cookie": cookie}))
                 return self._send(Response(403, identity.locked_page, "text/html; charset=utf-8"))
             if not self._authorised():
                 if path.startswith("/api/"):
@@ -241,8 +265,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             out = handler(self.server.app, request)
         finally:
-            if mutating and not request._read and length:
-                self.close_connection = True              # an unread body would corrupt the next request on this connection
+            self._body_started = request._read
+        if request._read and "Transfer-Encoding" not in self.headers:
+            self._body_pending = False
         return out if isinstance(out, Response) else ok(out)
 
     # ------------------------------------------------------------------ static files

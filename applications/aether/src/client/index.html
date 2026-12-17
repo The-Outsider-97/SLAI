@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-skin="soft">
+
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Aether Shift</title>
+    <link rel="icon" href="/assets/logo.svg">
+    <link rel="stylesheet" href="/tools/slai-ui.css">
+    <link rel="stylesheet" href="startup/loader.css">
+    <link rel="stylesheet" href="/aether.css">
+  </head>
+
+  <body>
+    <a href="/" class="home-btn" id="home-btn">Home</a>
+
+    <main class="aether-shell">
+      <header class="top-bar">
+        <div>
+          <div class="title-row">
+            <h1>AETHER SHIFT</h1>
+            <button type="button" id="guide-toggle" class="guide-btn" aria-label="Quick guide" aria-expanded="false" aria-controls="quick-guide">i</button>
+          </div>
+          <p class="subtitle">TACTICAL SPATIAL WARFARE</p>
+          <div id="quick-guide" class="quick-guide hidden" role="dialog" aria-label="Quick Guide">
+            <h3>Quick Guide</h3>
+            <ul>
+              <li>Goal: connect your edge (Red: top, Blue: bottom) to the opposite edge, OR hold 3 Power Wells.</li>
+              <li>Turn: take 2 actions from the cards below.</li>
+              <li>A path counts tiles of your colour, grey tiles and tiles you have attuned.</li>
+            </ul>
+            <p><strong>Actions</strong></p>
+            <ul>
+              <li>Place: put the next tile on an empty square beside your architect or your paths.</li>
+              <li>Shift: click an edge square to push its row or column one step. You may not push a line straight back.</li>
+              <li>Rotate: turn an unlocked tile a quarter turn.</li>
+              <li>Advance: move your architect along a connected path.</li>
+              <li>Attune: spend a resonator to lock the tile under or beside you. On a Power Well this captures it.</li>
+            </ul>
+            <p>After 60 turns, or when a position repeats three times, the board decides: most Wells, then longest reach.</p>
+            <p>Keys: 1 to 5 choose an action card.</p>
+          </div>
+        </div>
+
+        <div class="status-right">
+          <h2 id="turn-label">Red Architect's Turn</h2>
+          <p id="actions-label">ACTIONS: 2</p>
+          <div class="mode-row">
+            <div class="mode-wrap">
+              <label for="mode-select">MODE:</label>
+              <select id="mode-select">
+                <option value="player-slai">PLAYER V. SLAI</option>
+                <option value="npc-slai">NPC V. SLAI</option>
+                <option value="player-npc">PLAYER V. NPC</option>
+              </select>
+            </div>
+            <button type="button" id="options-btn" class="top-btn">OPTIONS</button>
+            <button type="button" id="new-btn" class="top-btn">NEW MATCH</button>
+          </div>
+        </div>
+      </header>
+
+      <section class="board-row">
+        <aside id="player-1" class="player-card red active">
+          <h3>Red Architect</h3>
+          <p class="seat" id="p1-seat"></p>
+          <p><span>Resonators</span><strong id="p1-resonators"></strong></p>
+          <p><span>Power Wells</span><strong id="p1-wells"></strong></p>
+          <hr>
+          <p class="objective"><b>Objective:</b> Connect TOP edge to BOTTOM edge OR capture 3 Wells.</p>
+        </aside>
+
+        <div class="board-wrap">
+          <div class="lane red"></div>
+          <div id="board" class="board" role="grid" aria-label="Board, 5 by 5"></div>
+          <div class="lane blue"></div>
+          <p id="hint" class="hint-line" aria-live="polite"></p>
+        </div>
+
+        <aside id="player-2" class="player-card blue">
+          <h3>Blue Architect</h3>
+          <p class="seat" id="p2-seat"></p>
+          <p><span>Resonators</span><strong id="p2-resonators"></strong></p>
+          <p><span>Power Wells</span><strong id="p2-wells"></strong></p>
+          <hr>
+          <p class="objective"><b>Objective:</b> Connect BOTTOM edge to TOP edge OR capture 3 Wells.</p>
+        </aside>
+      </section>
+
+      <section class="action-deck">
+        <h4>ACTION DECK</h4>
+        <div id="action-cards" class="cards"></div>
+        <div id="deck-controls" class="deck-controls"></div>
+      </section>
+    </main>
+
+    <aside id="right-sidebar" class="right-sidebar">
+      <button type="button" id="sidebar-toggle" class="sidebar-toggle" aria-label="Toggle sidebar">❮</button>
+      <div class="sidebar-inner">
+        <div class="tabs" role="tablist">
+          <button type="button" role="tab" data-tab="comms" class="tab active" aria-selected="true">COMMS</button>
+          <button type="button" role="tab" data-tab="score" class="tab" aria-selected="false">SCOREBOARD</button>
+          <button type="button" role="tab" data-tab="slai" class="tab" aria-selected="false">SLAI</button>
+        </div>
+        <div id="comms-panel" class="panel">
+          <h5>SYSTEM LOG</h5>
+          <div id="log-box" class="log-box" aria-live="polite"></div>
+        </div>
+        <div id="score-panel" class="panel hidden">
+          <h5>MATCH STATUS</h5>
+          <div class="log-box score-status-box">
+            <p id="score-mode">Mode: -</p>
+            <p id="score-turn">Turn: -</p>
+            <p id="score-wells">Wells — Red: 0 / Blue: 0</p>
+            <p id="score-winner">Winner: In Progress</p>
+            <p id="score-score">Score: 0</p>
+            <p id="score-points">Points: 0</p>
+          </div>
+          <h5>STANDINGS</h5>
+          <div id="score-tally" class="score-tally"></div>
+          <h5>RESULT HISTORY</h5>
+          <div id="score-history" class="score-history"></div>
+        </div>
+        <div id="slai-panel" class="panel hidden">
+          <div id="slai-box" class="slai-box"></div>
+        </div>
+      </div>
+    </aside>
+
+    <div id="endgame-overlay" class="endgame-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="endgame-headline">
+      <div class="endgame-card">
+        <h2 id="endgame-headline">VICTORY</h2>
+        <p id="endgame-subtitle" class="endgame-subtitle">Edge link established.</p>
+        <p id="endgame-winner" class="endgame-winner">Red Architect wins the match.</p>
+        <p id="endgame-learned" class="endgame-learned"></p>
+        <button id="restart-btn" type="button" class="restart-btn">Start New Match</button>
+        <button id="review-btn" type="button" class="review-btn">View the board</button>
+      </div>
+    </div>
+
+    <noscript>Aether needs JavaScript.</noscript>
+    <script src="startup/loader.js" data-name="Aether Shift" data-logo="/assets/logo.svg" data-variant="branded" data-subtitle="Tactical Spatial Warfare"></script>
+    <script type="module" src="/js/aether/src/client/main.js"></script>
+  </body>
+</html>

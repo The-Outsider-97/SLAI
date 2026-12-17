@@ -184,15 +184,25 @@ class DelegationRanker:
             raise ValueError("ADR checkpoint hash or feature schema mismatch")
         self.torch = torch
         self.device = device
-        self.net = nn.Sequential(nn.Linear(INPUT_DIM, meta["width"]), nn.ReLU(), nn.Linear(meta["width"], 2))
+        # Inference loads every parameter from the checkpoint. Meta construction
+        # avoids random initialization and leaves the host's RNG untouched.
+        self.net = nn.Sequential(nn.Linear(INPUT_DIM, meta["width"], device="meta"),
+                                 nn.ReLU(), nn.Linear(meta["width"], 2, device="meta"))
         state = torch.load(checkpoint, map_location="cpu", weights_only=True)
-        self.net.load_state_dict(state, strict=True)
-        self.net.to(device).eval()
+        self.net.load_state_dict(state, strict=True, assign=True)
+        if not all(torch.isfinite(parameter).all().item() for parameter in self.net.parameters()):
+            raise ValueError("ADR checkpoint contains non-finite parameters")
+        self.net.to(device=device, dtype=torch.float32).eval()
         features = json.loads((self.path / "features.json").read_text(encoding="utf-8"))
         self.mean, self.scale = features["mean"], features["scale"]
         if len(self.mean) != INPUT_DIM or len(self.scale) != INPUT_DIM:
             logger.error("ADR preprocessing schema mismatch at %s", self.path)
             raise ValueError("ADR preprocessing schema mismatch")
+        self.mean = [float(v) for v in self.mean]
+        self.scale = [float(v) for v in self.scale]
+        if (not all(math.isfinite(v) for v in self.mean)
+                or not all(math.isfinite(v) and v > 0 for v in self.scale)):
+            raise ValueError("ADR preprocessing requires finite means and positive finite scales")
         self.version = meta["version"]
         self.has_latency = bool(meta.get("has_latency", False))
         logger.info("ADR model loaded: version=%s device=%s has_latency=%s",
@@ -207,8 +217,12 @@ class DelegationRanker:
                          INPUT_DIM, sorted({len(r) for r in rows}))
             raise ValueError("ADR feature dimensionality mismatch")
         matrix = [[(float(v) - m) / max(1e-6, s) for v, m, s in zip(row, self.mean, self.scale)] for row in rows]
+        if not all(math.isfinite(v) and abs(v) <= torch.finfo(torch.float32).max for row in matrix for v in row):
+            raise ValueError("ADR features must normalize to finite float32 values")
         with torch.inference_mode():
             out = self.net(torch.tensor(matrix, dtype=torch.float32, device=self.device)).cpu()
+            if not torch.isfinite(out).all().item():
+                raise ValueError("ADR inference produced non-finite outputs")
             probs = torch.sigmoid(out[:, 0]).tolist()
             latencies = torch.expm1(out[:, 1].clamp(min=0, max=18)).tolist()
         logger.debug("ADR predicted %d candidate(s)", len(rows))
@@ -238,7 +252,7 @@ class DelegationRankerStrategy:
         if self.mode != "disabled":
             try:
                 self.model = DelegationRanker(config["model_dir"])
-            except (FileNotFoundError, ValueError, KeyError, RuntimeError, ImportError) as exc:
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError, ImportError) as exc:
                 logger.warning("ADR unavailable, deterministic routing retained: %s", exc)
         self.last_report = None
         logger.info("DelegationRankerStrategy initialized: mode=%s policy=%s model=%s",
@@ -258,12 +272,23 @@ class DelegationRankerStrategy:
         if self.model is not None:
             try:
                 predictions = self.model.predict([rows[n] for n, _, _ in baseline])
+                if not isinstance(predictions, (list, tuple)) or len(predictions) != len(baseline):
+                    raise ValueError("ADR must return one prediction per candidate")
                 utilities = {}
                 for (name, _, _), pred in zip(baseline, predictions):
-                    success_probability = pred["success_probability"]
-                    p = float(success_probability) if success_probability is not None else 0.0
+                    if not isinstance(pred, Mapping):
+                        raise ValueError("ADR predictions must be mappings")
+                    p = float(pred["success_probability"])
                     lat = pred["latency_ms"]
+                    uncertainty = float(pred["uncertainty_proxy"])
+                    if (not math.isfinite(p) or not 0 <= p <= 1
+                            or not math.isfinite(uncertainty) or not 0 <= uncertainty <= 1
+                            or (lat is not None and (not math.isfinite(float(lat)) or float(lat) < 0))):
+                        raise ValueError("ADR prediction outside its finite output contract")
+                    lat = float(lat) if lat is not None else None
                     utility = self.success_value * p - (self.latency_weight * lat if lat is not None else 0)
+                    if not math.isfinite(utility):
+                        raise ValueError("ADR utility must be finite")
                     utilities[name] = utility
                 confident = all(
                     p["uncertainty_proxy"] is not None
@@ -279,7 +304,7 @@ class DelegationRankerStrategy:
                     low, high = min(scores), max(scores)
                     combined = [(n,m,(1-self.advisory_mix)*((score-low)/max(high-low,1e-9)) + self.advisory_mix*utilities[n]) for n,m,score in baseline]
                     ranked = sorted(combined, key=lambda t: (-t[2], t[0]))
-            except (RuntimeError, ValueError, OverflowError) as exc:
+            except (RuntimeError, ValueError, TypeError, KeyError, OverflowError) as exc:
                 logger.warning("ADR inference failure; baseline retained: %s", exc)
                 ranked = baseline
         # Ranking tuple contract preserved; scores report learned utility in active mode.

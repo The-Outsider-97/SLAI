@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-08",
+  "pythonFocused": {
+    "tests": 116,
+    "failures": 0,
+    "errors": 0,
+    "seconds": 6.666
+  },
+  "pythonFull": {
+    "tests": 223,
+    "failures": 6,
+    "errors": 4,
+    "seconds": 155.243,
+    "status": "failed",
+    "limitations": [
+      "Windows private checkpoint directory permissions",
+      "Windows outgoing loopback sockets",
+      "locked SQLite file during failed HTTP fixture cleanup"
+    ],
+    "failuresByTest": [
+      "LearnerCounters.test_optimizer_steps_follow_the_service",
+      "LedgerRotation.test_durable_receipts_survive_rotation",
+      "ReadinessChecks.test_a_failing_checkpoint_is_reported_as_a_persistence_failure",
+      "ReadinessChecks.test_healthy_path",
+      "Learning.test_the_real_learner_trains_checkpoints_and_restores",
+      "WholeGame.test_games_run_through_every_stage_and_learn"
+    ],
+    "errorsByTest": [
+      "BatchWorkflow.test_learned_and_unlearned_policies_can_be_compared_on_matched_games",
+      "Api.setUpClass",
+      "Learning.test_evaluate_mode_never_changes_the_policy",
+      "Learning.test_the_action_mask_is_obeyed"
+    ]
+  },
+  "typescript": {
+    "tests": 47,
+    "failures": 0,
+    "typecheck": "passed",
+    "productionBuild": "passed"
+  },
+  "browserE2E": {
+    "status": "pending",
+    "localBlocker": "npm registry DNS unavailable; prior loopback connection denied"
+  },
+  "hostedCI": {
+    "status": "blocked_billing",
+    "jobsExecuted": false,
+    "implementationCommit": "3d0375c6bbcd296c31ac6b5ea3c40f645cb05935ecbf6f71048056e7f5ee6eaf",
+    "pushRun": 47952321393,
+    "pullRequestRun": 47952398955,
+    "url": "https://github.com/The-Outsider-97/chronos/actions/runs/47952321393",
+    "annotation": "The job was not started because your account is locked due to a billing issue."
+  },
+  "evidenceLogs": {
+    "chronos-feature-restored-final.log": "55bbe97e097618951859ab03ebf6f46d171fd509c91bbb91a6737d303f0a037a",
+    "chronos-expansion-restored-final.log": "083545e154d51628fdca41adce12fa29d5eb63bcfe54305ec871cb8dacaad91a"
+  },
+  "github": {
+    "branch": "codex/strategic-complexity-expansion",
+    "pullRequest": "https://github.com/The-Outsider-97/chronos/pull/2",
+    "status": "draft",
+    "implementationPushed": true,
+    "mainMerged": false
+  }
+}

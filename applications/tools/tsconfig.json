@@ -14,5 +14,5 @@
     "noEmit": true,
     "types": []
   },
-  "include": ["web/src/**/*.ts"]
+  "include": ["web/src/**/*.ts", "web/shell/**/*.ts"]
 }

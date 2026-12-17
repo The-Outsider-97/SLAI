@@ -1,36 +1,117 @@
-from .secure_memory import *
-from .adaptive_security import *
-from .attention_monitor import *
-from .compliance_checker import *
-from .cyber_safety import *
-from .reward_model import *
-from .safety_guard import *
-from .secure_hacker import *
-from .secure_stpa import *
-from .modules import *
+"""Public subsystem exports, loaded on demand like src.agents."""
+from importlib import import_module
+
+# Preserve both export order and the original last-module-wins resolution.
+_EXPORTS_BY_MODULE = {'secure_memory': ('MODULE_VERSION',
+                   'CHECKPOINT_SCHEMA_VERSION',
+                   'ENTRY_SCHEMA_VERSION',
+                   'AUDIT_SCHEMA_VERSION',
+                   'MemoryMetadata',
+                   'AccessDecision',
+                   'MemoryAuditEvent',
+                   'SecureMemory'),
+ 'adaptive_security': ('MODULE_VERSION',
+                       'ANALYSIS_SCHEMA_VERSION',
+                       'SUPPLY_CHAIN_SCHEMA_VERSION',
+                       'AdaptiveAnalysisResult',
+                       'RateLimitDecision',
+                       'SupplyChainCheckResult',
+                       'AdaptiveSecurity'),
+ 'attention_monitor': ('MODULE_VERSION',
+                       'ANALYSIS_SCHEMA_VERSION',
+                       'ASSESSMENT_SCHEMA_VERSION',
+                       'AttentionTensorSummary',
+                       'AttentionSecurityAssessment',
+                       'AttentionAnalysisResult',
+                       'AttentionMonitor',
+                       'AttentionAdapter'),
+ 'compliance_checker': ('MODULE_VERSION',
+                        'EVALUATION_SCHEMA_VERSION',
+                        'REPORT_SCHEMA_VERSION',
+                        'EvidenceItem',
+                        'ControlEvaluation',
+                        'SectionEvaluation',
+                        'ComplianceChecker'),
+ 'cyber_safety': ('MODULE_VERSION',
+                  'ANALYSIS_SCHEMA_VERSION',
+                  'EVENT_SCHEMA_VERSION',
+                  'THREAT_SCHEMA_VERSION',
+                  'CyberFinding',
+                  'CyberAnalysisResult',
+                  'EventAnalysisResult',
+                  'RunningStatistic',
+                  'ThreatAssessmentResult',
+                  'CyberSafetyModule'),
+ 'reward_model': ('MODULE_VERSION',
+                  'EVALUATION_SCHEMA_VERSION',
+                  'FEEDBACK_SCHEMA_VERSION',
+                  'REPORT_SCHEMA_VERSION',
+                  'RewardComponent',
+                  'RewardEvaluation',
+                  'FeedbackTrainingSummary',
+                  'RewardModel'),
+ 'safety_guard': ('MODULE_VERSION',
+                  'ANALYSIS_SCHEMA_VERSION',
+                  'REPORT_SCHEMA_VERSION',
+                  'GuardPattern',
+                  'GuardFinding',
+                  'SafetyAnalysis',
+                  'SafetyGuard'),
+ 'secure_hacker': ('MODULE_VERSION',
+                   'REPORT_SCHEMA_VERSION',
+                   'CASE_SCHEMA_VERSION',
+                   'AdversarialCaseResult',
+                   'SecureHackerReport',
+                   'SecureHacker'),
+ 'secure_stpa': ('MODULE_VERSION',
+                 'SCOPE_SCHEMA_VERSION',
+                 'UCA_SCHEMA_VERSION',
+                 'CONTEXT_SCHEMA_VERSION',
+                 'SCENARIO_SCHEMA_VERSION',
+                 'REPORT_SCHEMA_VERSION',
+                 'STPAScope',
+                 'UnsafeControlAction',
+                 'ContextTableEntry',
+                 'LossScenario',
+                 'SecureSTPA'),
+ 'modules': ('MODULE_VERSION',
+             'MODEL_SCHEMA_VERSION',
+             'TELEMETRY_SCHEMA_VERSION',
+             'SUPPORTED_PROBLEM_TYPES',
+             'SUPPORTED_LOSSES',
+             'SUPPORTED_OPTIMIZERS',
+             'SUPPORTED_LR_SCHEDULERS',
+             'SUPPORTED_INITIALIZERS',
+             'ACTIVATION_FUNCTIONS',
+             'TrainingEpochRecord',
+             'TrainingRunSummary',
+             'NeuralNetworkDataError',
+             'NeuralNetworkPersistenceError',
+             'mean_squared_error',
+             'mean_squared_error_derivative',
+             'Neuron',
+             'NeuralLayer',
+             'NeuralNetwork',
+             'MODULE_VERSION',
+             'FEATURE_SCHEMA_VERSION',
+             'FeatureExtractionResult',
+             'DomainReputationRecord',
+             'SafetyFeatures',
+             'ScoreIndicator',
+             'ScoreReport',
+             'ScoreModel')}
+_EXPORT_MODULE = {name: module for module, names in _EXPORTS_BY_MODULE.items() for name in names}
+__all__ = [name for names in _EXPORTS_BY_MODULE.values() for name in names]
 
 
-from .secure_memory import __all__ as _secure_memory_exports
-from .adaptive_security import __all__ as _adaptive_security_exports
-from .attention_monitor import __all__ as _attention_monitor_exports
-from .compliance_checker import __all__ as _compliance_checker_exports
-from .cyber_safety import __all__ as _cyber_safety_exports
-from .reward_model import __all__ as _reward_model_exports
-from .safety_guard import __all__ as _safety_guard_exports
-from .secure_hacker import __all__ as _secure_hacker_exports
-from .secure_stpa import __all__ as _secure_stpa_exports
-from .modules import __all__ as _safety_modules_exports
+def __getattr__(name):
+    module = _EXPORT_MODULE.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(import_module(f".{module}", __name__), name)
+    globals()[name] = value
+    return value
 
 
-__all__ = [
-    *_secure_memory_exports,
-    *_adaptive_security_exports,
-    *_attention_monitor_exports,
-    *_compliance_checker_exports,
-    *_cyber_safety_exports,
-    *_reward_model_exports,
-    *_safety_guard_exports,
-    *_secure_hacker_exports,
-    *_secure_stpa_exports,
-    *_safety_modules_exports,
-] # type: ignore
+def __dir__():
+    return sorted(set(globals()) | set(__all__))

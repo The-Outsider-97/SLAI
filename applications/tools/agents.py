@@ -16,11 +16,13 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import math
+import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Callable, Iterable, Iterator, Mapping
+from typing import Any, Callable, ContextManager, Iterable, Iterator, Mapping
 
 from .errors import BadRequest, DependencyMissing
 
@@ -36,6 +38,36 @@ class AgentSpec:
     module: str         # module under src.agents
     cls: str            # class in that module
     purpose: str = ""   # what the application uses it for
+
+
+def _observed(agent: str, payload: Mapping[str, Any]) -> ContextManager[Any]:
+    """SLAI Communication's execution record, when a host has installed a runtime. Never imports ``src`` by itself."""
+    manager = sys.modules.get("src.communication.communication_manager")
+    if manager is None or manager.installed_communication() is None:
+        return nullcontext()
+    from src.communication.communication_integration import APPLICATION_PRINCIPAL, observe_execution
+    return observe_execution(agent, payload, caller=APPLICATION_PRINCIPAL)
+
+
+_observing: ContextVar[str | None] = ContextVar("agent_hub_observing", default=None)
+
+
+@contextmanager
+def observed_execution(agent: str, payload: Mapping[str, Any]) -> Iterator[Any]:
+    """Record one execution of ``agent`` once, however many hub layers it passes through.
+
+    Yields the outcome to mark as failed, or ``None`` when nothing is recorded here: no runtime, or an enclosing block already records this agent.
+    """
+    name = "".join(str(agent).split())
+    if _observing.get() == name:
+        yield None
+        return
+    token = _observing.set(name)
+    try:
+        with _observed(agent, payload) as outcome:
+            yield outcome
+    finally:
+        _observing.reset(token)
 
 
 class AgentHub:
@@ -76,6 +108,11 @@ class AgentHub:
                 self._reasons[key] = f"{type(exc).__name__}: {exc}"
                 return None
             return self._agents[key]
+
+    def reset(self, key: str) -> None:
+        """Forget a cached load failure so the next :meth:`load` tries again. A working agent is left in place."""
+        with self._lock:
+            self._reasons.pop(key, None)
 
     def available(self, key: str) -> bool:
         return self.load(key) is not None
@@ -129,7 +166,11 @@ class AgentHub:
         call: dict[str, Any] = {"request_id": request_id, "ok": True}
         started = time.perf_counter()
         try:
-            yield call
+            # Direct component calls are recorded like AgentHub.call; "Reader Agent" is the agent ReaderAgent.
+            with observed_execution("".join(agent.split()), {}) as observed:
+                yield call
+                if not call["ok"] and observed is not None:
+                    observed.failed()
         except BaseException:
             call["ok"] = False
             raise
@@ -141,7 +182,12 @@ class AgentHub:
         agent, label, operation = self.require(key), self.specs[key].label, str(payload.get("operation", payload.get("op", "")))
         started = time.perf_counter()
         try:
-            answer = agent.perform_task(dict(payload))
+            # Applications call agents directly, so Communication records the exchange here (no-op without a runtime).
+            with observed_execution(getattr(agent, "name", None) or label, payload) as observed:
+                answer = agent.perform_task(dict(payload))
+                if not (isinstance(answer, Mapping) and answer.get("status") == "ok"):
+                    if observed is not None:
+                        observed.failed()
         except Exception as exc:                              # noqa: BLE001
             self.record(label, operation, None, (time.perf_counter() - started) * 1000, ok=False)
             if type(exc).__module__.startswith(self._package.split(".")[0] + "."):

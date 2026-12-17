@@ -81,6 +81,8 @@ The [default factory specifications](src/agents/agent_factory.py) register **27 
 | [Network](src/agents/network_agent.py) | Communication transport, routing, reliability, and connection lifecycle. |
 | [Observability](src/agents/observability_agent.py) | Tracing, diagnostics, metrics, and runtime performance analysis. |
 | [Negotiation](src/agents/negotiation_agent.py) | Advisory negotiation, bargaining and mediation analysis, coalition evaluation, and governed agreement commitment. |
+| [Control](src/agents/control_agent.py) | Feedback control of declared dynamic systems (PID, LQR, Kalman, MPC, identification); advisory and simulation by default. |
+| [Prediction](src/agents/prediction_agent.py) | Advisory forecasting with uncertainty, abstention, backtesting and outcome reconciliation; executes nothing. |
 | [Optimization](src/agents/optimization_agent.py) | Optimization problem formulation and compatible numerical solving. |
 | [Orchestrator](src/agents/orchestrator_agent.py) | Micro-task handling, specialist acquisition, and bounded delegation. |
 | [Perception](src/agents/perception_agent.py) | Modality processing, representation fusion, and task-specific perception. |
@@ -223,6 +225,7 @@ LANTRA conversational feedback can be retained and used as retrieval context or 
 
 ## Further documentation
 
+- [SPT visual editor, presenter and PowerPoint comparison](applications/spt/README.md)
 - [Agent architecture and runtime contracts](src/agents/README.md)
 - [Factory construction and lifecycle](src/agents/factory/README.md)
 - [BaseAgent infrastructure](src/agents/base/README.md)

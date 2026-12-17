@@ -14,6 +14,9 @@ Vocabulary used in code, telemetry and docs (they are different things and are r
                             each applied update changes the parameter hash and increments ``training_step``.
 * **fallback**              an answer produced by the *environment* when this service did not answer.  The adapter must label
                             it so; this service only ever reports ``source="learned"``.
+* **behaviour version**     every decision is stamped with ``policy.behavior_fingerprint`` (parameters + temperature).  An episode whose
+                            decisions were not all sampled by the behaviour being updated is *stale*: it gets no gradient credit but its
+                            rewards still feed the baseline; it is counted in ``stale_policy_*`` (episodes that overlap an optimizer step).
 * **evaluation**            ``mode="evaluate"`` (or ``learning_enabled=False``): greedy answers, episodes are recorded for
                             statistics only and are never queued for training.  It cannot silently train.
 
@@ -184,7 +187,7 @@ class ExternalLearningService:
             if m not in MODES:
                 raise ContractError("invalid_mode", f"mode must be one of {MODES}, got {m!r}")
             effective = "train" if (m == "train" and self.learning_enabled) else "evaluate"
-            self._guard(lambda: self.store.start_episode(episode_id, policy_version=self.policy.state_hash[:16], mode=effective))
+            self._guard(lambda: self.store.start_episode(episode_id, policy_version=self.policy.behavior_fingerprint, mode=effective))
             self._episode_mode[episode_id] = effective
             if len(self._episode_mode) > 4 * self.config.max_live_episodes:
                 for k in [k for k in self._episode_mode if not self.store.is_live(k)]:
@@ -205,7 +208,7 @@ class ExternalLearningService:
                 raise
             self._guard(lambda: self.store.add_decision(
                 episode_id, decision_id, observation, action.index, action_probability=action.probability,
-                policy_version=self.policy.state_hash[:16], sequence=sequence))
+                policy_version=self.policy.behavior_fingerprint, sequence=sequence))
             self._counters["decisions"] += 1
             return DecisionResult(action=action, policy=self.metadata().brief(), episode_mode=mode)
 
@@ -276,6 +279,11 @@ class ExternalLearningService:
         else:
             self._skips[res.skip_reason or "unknown"] += 1
         self._counters["transitions_consumed"] += res.transitions
+        if res.stale_policy_episodes:
+            # decisions sampled by another behaviour than the one that was updated are never credited (see ResidualSoftmaxPolicy.update)
+            self._counters["stale_policy_episodes"] += res.stale_policy_episodes
+            self._counters["stale_policy_transitions"] += res.stale_policy_transitions
+            self._counters["unversioned_policy_transitions"] += res.unversioned_policy_transitions
         if res.updated and self.config.autosave_every_updates and self._updates_applied % self.config.autosave_every_updates == 0:
             try:
                 self.save_checkpoint(reason="autosave")

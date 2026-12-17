@@ -16,12 +16,13 @@ def ob(x=(1.0, 0.0, 0.5), mask=None, prior=None) -> Observation:
     return Observation.make(list(x), mask, prior, feature_dim=D, action_dim=A)
 
 
-def episode(items, ep="e", terminal=None) -> EpisodeRecord:
-    """items: [(obs, action, reward)] -> EpisodeRecord"""
+def episode(policy, items, ep="e", terminal=None, version=None) -> EpisodeRecord:
+    """items: [(obs, action, reward)] -> EpisodeRecord sampled by ``policy`` as it is now (``version`` overrides the stamp)."""
+    version = policy.behavior_fingerprint if version is None else version
     ts = tuple(Transition(episode_id=ep, decision_id=f"{ep}/{i}", sequence=i, observation=o, action=a, reward=r, next_observation=None,
-                          terminated=i == len(items) - 1, truncated=False, policy_version="v", timestamp=1.0)
+                          terminated=i == len(items) - 1, truncated=False, policy_version=version, timestamp=1.0)
                for i, (o, a, r) in enumerate(items))
-    return EpisodeRecord(ep, ts, True, False, sum(t.reward for t in ts), 0.0, 1.0, "v")
+    return EpisodeRecord(ep, ts, True, False, sum(t.reward for t in ts), 0.0, 1.0, version)
 
 
 class PolicyTests(unittest.TestCase):
@@ -77,7 +78,7 @@ class PolicyTests(unittest.TestCase):
         p = ResidualSoftmaxPolicy(D, A, PolicyHyperparameters(learning_rate=0.3))
         o = ob(); before = p.probabilities(o)[2]
         h0, s0, id0 = p.parameter_hash, p.state_hash, p.policy_id
-        res = p.update([episode([(o, 2, 1.0)] * 5)])
+        res = p.update([episode(p, [(o, 2, 1.0)] * 5)])
         self.assertTrue(res.updated); self.assertIsNone(res.skip_reason)
         self.assertGreater(p.probabilities(o)[2], before)                                  # inference sees the update
         self.assertNotEqual(p.parameter_hash, h0); self.assertNotEqual(p.state_hash, s0); self.assertNotEqual(p.policy_id, id0)
@@ -93,20 +94,20 @@ class PolicyTests(unittest.TestCase):
 
     def test_baseline_is_subtracted_so_expected_returns_produce_no_push(self):
         p = ResidualSoftmaxPolicy(D, A, PolicyHyperparameters(learning_rate=0.3, baseline_momentum=0.5)); o = ob()
-        first = p.update([episode([(o, 2, 1.0)] * 4, ep="a")])
+        first = p.update([episode(p, [(o, 2, 1.0)] * 4, ep="a")])
         self.assertGreater(first.grad_norm, 0)
-        for i in range(30): last = p.update([episode([(o, 2, 1.0)] * 4, ep=f"b{i}")])  # same return every time -> baseline converges to it
+        for i in range(30): last = p.update([episode(p, [(o, 2, 1.0)] * 4, ep=f"b{i}")])  # same return every time -> baseline converges to it
         self.assertLess(last.grad_norm, first.grad_norm * 1e-3)
         self.assertAlmostEqual(last.baseline, 2.5, places=6)   # mean of the returns-to-go [4, 3, 2, 1]
 
     def test_negative_return_lowers_the_probability_of_the_chosen_action(self):
         p = ResidualSoftmaxPolicy(D, A, PolicyHyperparameters(learning_rate=0.3)); o = ob(); before = p.probabilities(o)[1]
-        p.update([episode([(o, 1, -1.0)] * 4)])
+        p.update([episode(p, [(o, 1, -1.0)] * 4)])
         self.assertLess(p.probabilities(o)[1], before)
 
     def test_zero_advantage_changes_nothing_and_keeps_identity(self):
         p = ResidualSoftmaxPolicy(D, A); id0, h0, s0 = p.policy_id, p.parameter_hash, p.state_hash
-        res = p.update([episode([(ob(), 1, 0.0)] * 3)])
+        res = p.update([episode(p, [(ob(), 1, 0.0)] * 3)])
         self.assertFalse(res.updated); self.assertEqual(res.skip_reason, "zero_gradient")
         self.assertEqual((p.policy_id, p.parameter_hash, p.training_step), (id0, h0, 0))   # a new identity only on a real change
         self.assertNotEqual(p.state_hash, s0)      # ...but the learner's own statistics (baseline sample count) did advance
@@ -114,7 +115,7 @@ class PolicyTests(unittest.TestCase):
 
     def test_overridden_decisions_are_not_credited(self):
         p = ResidualSoftmaxPolicy(D, A); o = ob()
-        ep = episode([(o, 1, 1.0)] * 3)
+        ep = episode(p, [(o, 1, 1.0)] * 3)
         ep = EpisodeRecord(ep.episode_id, tuple(Transition(**{**t.__dict__, "executed_action": 2}) for t in ep.transitions), True, False, 3.0, 0, 1, "v")
         h0 = p.parameter_hash
         res = p.update([ep])
@@ -124,47 +125,47 @@ class PolicyTests(unittest.TestCase):
     def test_invalid_transitions_are_counted_and_skipped(self):
         p = ResidualSoftmaxPolicy(D, A); good = ob()
         masked = ob(mask=[True, False, True, True])
-        res = p.update([episode([(masked, 1, 1.0), (good, 0, 1.0)])])                     # action 1 was illegal in `masked`
+        res = p.update([episode(p, [(masked, 1, 1.0), (good, 0, 1.0)])])                     # action 1 was illegal in `masked`
         self.assertTrue(res.updated); self.assertEqual(res.invalid_values, 1); self.assertEqual(res.credited_transitions, 1)
-        res = p.update([episode([(masked, 1, 1.0)], ep="x")])
+        res = p.update([episode(p, [(masked, 1, 1.0)], ep="x")])
         self.assertEqual(res.skip_reason, "no_valid_transitions")
         self.assertEqual(p.update([]).skip_reason, "empty_batch")
 
     def test_gradient_and_parameter_bounds(self):
         p = ResidualSoftmaxPolicy(D, A, PolicyHyperparameters(learning_rate=10.0, max_grad_norm=0.1, max_param_norm=0.2, advantage_clip=100))
-        res = p.update([episode([(ob((5, 5, 5)), 0, 50.0)] * 20)])
+        res = p.update([episode(p, [(ob((5, 5, 5)), 0, 50.0)] * 20)])
         self.assertLessEqual(res.grad_norm_clipped, 0.1 + 1e-12); self.assertGreater(res.grad_norm, 0.1)
         self.assertLessEqual(p.param_norm(), 0.2 + 1e-9)
 
     def test_learned_residual_never_overrides_masks_or_prior_scale(self):
         p = ResidualSoftmaxPolicy(D, A, PolicyHyperparameters(learning_rate=1.0, max_param_norm=0.5))
         o = ob(mask=[True, True, True, False], prior=[0, 0, 5.0, 0])
-        for _ in range(50): p.update([episode([(o, 0, 1.0)] * 5)])
+        for _ in range(50): p.update([episode(p, [(o, 0, 1.0)] * 5)])
         self.assertEqual(p.probabilities(o)[3], 0.0)
         self.assertEqual(p.act(o, greedy=True).index, 2)                                  # a bounded residual cannot beat a strong prior
 
     def test_non_finite_batch_is_refused_and_parameters_are_untouched(self):
         p = ResidualSoftmaxPolicy(D, A, PolicyHyperparameters(learning_rate=0.1)); o = ob()
-        p.update([episode([(o, 1, 1.0)] * 2)]); snap = copy.deepcopy(p.export_arrays()); h = p.parameter_hash
-        bad = episode([(o, 1, float("nan"))])
+        p.update([episode(p, [(o, 1, 1.0)] * 2)]); snap = copy.deepcopy(p.export_arrays()); h = p.parameter_hash
+        bad = episode(p, [(o, 1, float("nan"))])
         res = p.update([bad])
         self.assertFalse(res.updated); self.assertEqual(p.parameter_hash, h)
         np.testing.assert_array_equal(p.W, snap["W"])
 
     def test_entropy_bonus_and_weight_decay_run(self):
         p = ResidualSoftmaxPolicy(D, A, PolicyHyperparameters(learning_rate=0.1, entropy_coef=0.05, weight_decay=0.01))
-        self.assertTrue(p.update([episode([(ob(), 0, 1.0)] * 4)]).updated)
+        self.assertTrue(p.update([episode(p, [(ob(), 0, 1.0)] * 4)]).updated)
 
     # ------------------------------------------------------------------ persistence primitives
     def test_load_state_round_trip_and_validation(self):
-        a = ResidualSoftmaxPolicy(D, A, PolicyHyperparameters(learning_rate=0.3)); a.update([episode([(ob(), 2, 1.0)] * 3)])
+        a = ResidualSoftmaxPolicy(D, A, PolicyHyperparameters(learning_rate=0.3)); a.update([episode(a, [(ob(), 2, 1.0)] * 3)])
         b = ResidualSoftmaxPolicy(D, A)
         b.load_state(a.export_arrays(), a.counters(), expect_parameter_hash=a.parameter_hash, expect_state_hash=a.state_hash)
         self.assertEqual((b.parameter_hash, b.state_hash, b.training_step, b.consumed_transitions), (a.parameter_hash, a.state_hash, 1, 3))
         np.testing.assert_array_equal(b.probabilities(ob()), a.probabilities(ob()))
 
     def test_load_state_failure_leaves_live_state_untouched(self):
-        a = ResidualSoftmaxPolicy(D, A, PolicyHyperparameters(learning_rate=0.3)); a.update([episode([(ob(), 2, 1.0)] * 3)])
+        a = ResidualSoftmaxPolicy(D, A, PolicyHyperparameters(learning_rate=0.3)); a.update([episode(a, [(ob(), 2, 1.0)] * 3)])
         h, s = a.parameter_hash, a.state_hash
         arrs = a.export_arrays()
         for bad in ({**arrs, "W": np.zeros((A + 1, D))}, {**arrs, "W": arrs["W"] * np.nan}, {"W": arrs["W"]}):

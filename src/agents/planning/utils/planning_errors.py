@@ -1308,4 +1308,4 @@ if __name__ == "__main__":
         print(f"  ts      : {_fmt_ts(err.timestamp)}")
         print()
 
-    print("=== All error classes instantiated successfully ===\n")
+    print("=== All error classes instantiated successfully ===\n")
