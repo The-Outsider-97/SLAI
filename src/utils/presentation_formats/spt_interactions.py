@@ -2,7 +2,8 @@
 
 Authored variables are ordered: derived expressions can only refer to earlier
 definitions. Actions are evaluated against a staged state in order, and navigation
-or cue advancement is a single terminal operation. No automatic event dispatch.
+or cue advancement is a single terminal operation. Automatic events reuse the
+same planner; each batch is bounded, staged and independent of rendering.
 """
 from __future__ import annotations
 
@@ -17,6 +18,9 @@ MAX_VARIABLES = 64
 MAX_STEPS = 16
 MAX_OBJECTS = 256
 TERMINAL = ("navigate", "return", "cue")
+AUTOMATIC_FEATURE = "automatic-interactions-v1"
+AUTOMATIC = ("slide_enter", "slide_leave", "cue_complete", "variable_change")
+MAX_EVENT_RULES = 32
 
 
 def variables(document):
@@ -126,9 +130,16 @@ def recompute(records, values):
 
 
 def validate_sequence(action, types=None, records=None, slide_ids=None):
-    if (not isinstance(action, dict) or set(action) - {"kind", "trigger", "condition", "steps", "else_steps"}
-            or action.get("kind") != "sequence" or action.get("trigger") != "activate"):
-        raise ValidationError("A declarative action requires the activate trigger and an ordered sequence.")
+    if (not isinstance(action, dict) or set(action) - {"kind", "trigger", "condition", "steps", "else_steps", "watch"}
+            or action.get("kind") != "sequence" or action.get("trigger") not in ("activate", *AUTOMATIC)):
+        raise ValidationError("A declarative action requires a supported trigger and an ordered sequence.")
+    trigger = action["trigger"]
+    if trigger == "variable_change":
+        key = require_id(action.get("watch"), "watched variable id")
+        if types is not None and key not in types:
+            raise ReferenceError("Automatic event watches a missing variable.")
+    elif "watch" in action:
+        raise ValidationError("Only variable-change triggers may watch a variable.")
     if "condition" in action:
         _require_type(action["condition"], types, "boolean")
     if "else_steps" in action and "condition" not in action:
@@ -141,6 +152,8 @@ def validate_sequence(action, types=None, records=None, slide_ids=None):
             if not isinstance(step, dict) or not isinstance(step.get("op"), str):
                 raise ValidationError("Invalid declarative action step.")
             op = step["op"]
+            if op in TERMINAL and trigger != "activate":
+                raise ValidationError("Automatic events cannot navigate, return or advance cues.")
             if op in TERMINAL and index != len(steps) - 1:
                 raise ValidationError("Navigation or cue advancement must be the final step.")
             if op == "set" and set(step) == {"op", "variable", "value"}:
@@ -230,6 +243,9 @@ def validate_document(document):
         if "session_binding" in element:
             validate_binding(element["session_binding"], element, types)
             bound[eid] = element["session_binding"]
+    for slide in document["slides"]:
+        if len(automatic_actions(document["elements"][eid] for eid in slide["object_ids"])) > MAX_EVENT_RULES:
+            raise ValidationError("A slide may contain at most 32 automatic event rules.")
     # Morphing and typing can synthesize their own temporary text or object IDs.
     # Refuse the combination instead of silently showing an incorrect bound value.
     if bound:
@@ -281,6 +297,48 @@ def plan(action, records, values, feedback, all_bindings, *, can_return, can_cue
     return staged, feedback, terminal
 
 
+def automatic_actions(elements):
+    """Object ownership order, not paint visibility, determines event rule order."""
+    return [e["action"] for e in elements if is_sequence(e.get("action"))
+            and e["action"]["trigger"] in AUTOMATIC]
+
+
+def dispatch(actions, records, values, feedback, all_bindings, event, *, before=None):
+    """One atomic event batch; each rule fires at most once, including watch chains.
+
+    A watch sees a net change made by a preceding successful action, even if a
+    later action restores the value. No recursive callbacks or navigation.
+    """
+    if event not in AUTOMATIC or len(actions) > MAX_EVENT_RULES:
+        raise ValidationError("Invalid automatic event batch.")
+    staged = dict(values)
+    changed = {key for key, value in staged.items()
+               if before is not None and before.get(key) != value}
+    fired = set()
+
+    def apply(index, action):
+        nonlocal staged, feedback
+        previous = staged
+        staged, feedback, terminal = plan(action, records, staged, feedback, all_bindings,
+                                          can_return=False, can_cue=False)
+        if terminal is not None:
+            raise ValidationError("Automatic events cannot navigate, return or advance cues.")
+        changed.update(key for key, value in staged.items() if previous[key] != value)
+        fired.add(index)
+
+    if event != "variable_change":
+        for index, action in enumerate(actions):
+            if action["trigger"] == event:
+                apply(index, action)
+    while True:
+        match = next(((i, a) for i, a in enumerate(actions) if i not in fired
+                      and a["trigger"] == "variable_change" and a["watch"] in changed), None)
+        if match is None:
+            break
+        apply(*match)
+    return staged, feedback
+
+
 def bind_scene(scene, values):
     """Apply display-only overrides to a freshly compiled scene, never the document.
 
@@ -302,7 +360,7 @@ def bind_scene(scene, values):
 
 def describe(document):
     """Read-only graph and variable usage, built from the same native records."""
-    edges, usages = [], {v["id"]: {"count": 0, "items": []} for v in variables(document)}
+    edges, rules, usages = [], [], {v["id"]: {"count": 0, "items": []} for v in variables(document)}
     def use(key, item):
         usage = usages[key]
         usage["count"] += 1
@@ -324,6 +382,11 @@ def describe(document):
             elif action.get("kind") == "return":
                 edges.append({"from": sid, "to": None, "kind": "return", "object": eid})
             elif is_sequence(action):
+                if action["trigger"] in AUTOMATIC:
+                    rules.append({"slide": sid, "object": eid, "trigger": action["trigger"],
+                                  **({"watch": action["watch"]} if "watch" in action else {})})
+                    if "watch" in action:
+                        use(action["watch"], {"slide": sid, "object": eid, "kind": "watch"})
                 for field in ("steps", "else_steps"):
                     for step in action.get(field, []):
                         op = step["op"]
@@ -359,4 +422,4 @@ def describe(document):
     edges.sort(key=lambda edge: (order[edge["from"]], edge["kind"], edge.get("object", "")))
     # Bound the response even when many ASTs refer to the same variable.
     return {"start": following, "edges": edges,
-            "usage": usages}
+            "usage": usages, "automatic_rules": rules}
