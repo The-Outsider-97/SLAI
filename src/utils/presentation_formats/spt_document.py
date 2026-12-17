@@ -333,6 +333,12 @@ class SPTDocument:
             return deepcopy(self._data["playback"].get("music"))
 
     @property
+    def sections(self):
+        """Native section records, detached from the authoritative document."""
+        with self._lock:
+            return deepcopy(self._data["sections"])
+
+    @property
     def guides(self):
         with self._lock:
             return deepcopy(self._data["extensions"].get("guides", []))
