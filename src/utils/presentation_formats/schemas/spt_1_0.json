@@ -247,8 +247,9 @@
                     "const": "sequence"
                   },
                   "trigger": {
-                    "const": "activate"
+                    "enum": ["activate", "slide_enter", "slide_leave", "cue_complete", "variable_change"]
                   },
+                  "watch": {"type": "string", "format": "uuid"},
                   "condition": {
                     "$ref": "#/$defs/sessionExpression"
                   },

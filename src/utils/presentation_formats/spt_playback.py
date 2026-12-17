@@ -42,6 +42,14 @@ class SlideShow:
         self._values = interactions.initial(self._variables)
         self._bindings = interactions.bindings(document._data)
         self._feedback = ""
+        self._interaction_error = ""
+        self._event_trace = deque(maxlen=128)
+        self._event_number = 0
+        self._automatic_by_slide = {
+            slide["id"]: interactions.automatic_actions(
+                document._data["elements"][eid] for eid in slide["object_ids"])
+            for slide in document._data["slides"]
+        }
         if slide_id is None:
             slide_id = next((s for s in self._order if not self._slides[s]["hidden"]), None)
             if slide_id is None:
@@ -63,10 +71,48 @@ class SlideShow:
         self._slide = self.document.slide_details(slide_id, include_elements=False)
         self._clicks = list(clicks)
         self._cue_count = sum(
-            t.get("trigger") == "on-click" for t in self._slide["timeline"]["tracks"]
+            t.get("trigger") == "on-click" and not t.get("muted")
+            for t in self._slide["timeline"]["tracks"]
         )
         self._reset_clock(elapsed)
         self.ended = False
+        # Restoring a historical visit does not replay its completed cues.
+        self._completed_cue = len(self._clicks)
+        self._automatic("slide_enter")
+
+    def _automatic(self, event):
+        actions = self._automatic_by_slide[self.slide_id]
+        if not any(a["trigger"] == event for a in actions):
+            return False
+        status = "applied"
+        try:
+            self._values, self._feedback = interactions.dispatch(
+                actions, self._variables, self._values, self._feedback, self._bindings, event)
+        except ValidationError as exc:
+            # Leave/enter and clock events are independent atomic batches.
+            # Do not stop a show or expose private expression failures to viewers.
+            self._interaction_error = str(exc)
+            status = "rejected"
+        self._trace_event(event, status)
+        return True
+
+    def _trace_event(self, event, status):
+        self._event_number += 1
+        self._event_trace.append({"number": self._event_number, "event": event,
+                                  "slide": self.slide_id, "status": status})
+
+    def _sync_cue(self):
+        cue = len(self._clicks)
+        if self.ended or self.paused or self.blank or cue <= self._completed_cue:
+            return
+        if not any(a["trigger"] == "cue_complete" for a in self._automatic_by_slide[self.slide_id]):
+            self._completed_cue = cue
+            return
+        elapsed = self._elapsed()
+        if elapsed >= active_until(self._slide["timeline"], elapsed, self._clicks, self.reduced_motion):
+            self._completed_cue = cue
+            if self._automatic("cue_complete"):
+                self.sequence += 1
 
     def _reset_clock(self, elapsed):
         self._offset = elapsed
@@ -88,6 +134,7 @@ class SlideShow:
         if target is not None and target not in self._slides:
             raise ReferenceError("slide does not exist")
         elapsed = self._elapsed()
+        self._automatic("slide_leave")
         self._reverse = None
         self._history.append((self.slide_id, elapsed, tuple(self._clicks)))
         self._outgoing = (
@@ -106,6 +153,8 @@ class SlideShow:
         reverse = not self.ended and not self.reduced_motion and spec["kind"] == "morph"
         elapsed = self._elapsed()
         remaining = max(0., spec["duration"] - elapsed) if reverse and self._outgoing else 0.
+        if not self.ended:
+            self._automatic("slide_leave")
         self._outgoing = self._scene(elapsed) if reverse else None
         self._reverse = None
         self._enter(*self._history.pop())
@@ -114,6 +163,7 @@ class SlideShow:
 
     @_at_show_revision
     def control(self, action, *, target=None, expected_sequence=None):
+        self._sync_cue()
         if expected_sequence is not None and expected_sequence != self.sequence:
             raise ConflictError("Show position changed. Try again.")
         if action == "blank":
@@ -125,6 +175,7 @@ class SlideShow:
             self._reverse = None
             if not self.ended and self._clicks:
                 self._reset_clock(self._clicks.pop()["time"])
+                self._completed_cue = len(self._clicks)
                 self._outgoing = None
             elif self._history:
                 self._restore_visit()
@@ -146,9 +197,26 @@ class SlideShow:
             if self.blank or hit is None or hit["style"].get("opacity", 1) == 0:
                 raise ValidationError("This object has no visible slide link.")
             if interactions.is_sequence(hit["action"]):
+                if hit["action"]["trigger"] != "activate":
+                    raise ValidationError("This interaction runs automatically, not on activation.")
                 values, feedback, terminal = interactions.plan(
                     hit["action"], self._variables, self._values, self._feedback, self._bindings,
                     can_return=bool(self._history), can_cue=len(self._clicks) < self._cue_count)
+                actions = self._automatic_by_slide[self.slide_id]
+                watched = any(a["trigger"] == "variable_change" and
+                              values[a["watch"]] != self._values[a["watch"]] for a in actions)
+                try:
+                    values, feedback = interactions.dispatch(
+                        actions, self._variables, values, feedback, self._bindings,
+                        "variable_change", before=self._values)
+                except ValidationError:
+                    if watched:
+                        self._trace_event("variable_change", "rejected")
+                    raise
+                if watched:
+                    self._trace_event("variable_change", "applied")
+                # Publish before leave/enter so they see the committed action values.
+                self._values, self._feedback = values, feedback
                 if terminal:
                     if terminal["op"] == "navigate":
                         self._visit(terminal["slide_id"])
@@ -156,13 +224,13 @@ class SlideShow:
                         self._restore_visit()
                     else:
                         self._clicks.append({"kind": "click", "time": self._elapsed()})
-                self._values, self._feedback = values, feedback
             elif hit["action"].get("kind") == "return":
                 self._restore_visit()
             else:
                 self._visit(hit["action"]["slide_id"])
         else:
             raise ValidationError("unknown show control")
+        self._sync_cue()
         self.sequence += 1
 
     def _sounds(self, elapsed):
@@ -175,6 +243,7 @@ class SlideShow:
 
     @_at_show_revision
     def frame(self, *, presenter=False, since=None):
+        self._sync_cue()
         elapsed = self._elapsed()
         spec, start = self._reverse or (self._slide["transition"], 0)
         transition = evaluate_transition(spec, max(0., elapsed-start)) if self._outgoing else None
@@ -210,6 +279,8 @@ class SlideShow:
                     result.update(transition=transition, outgoing=self._outgoing)
         if presenter:
             result.update(
+                **({"interaction_error": self._interaction_error} if self._interaction_error else {}),
+                **({"automatic_trace": [dict(item) for item in self._event_trace]} if self._event_trace else {}),
                 **({"session_values": dict(self._values),
                     "session_names": {v["id"]: v["name"] for v in self._variables}} if self._variables else {}),
                 title=self._slide["title"],

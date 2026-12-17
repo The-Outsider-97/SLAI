@@ -25,8 +25,11 @@ def slide_to_svg(document, slide_id, *, strict=False, reduced_motion=True, asset
     for eid in slide["object_ids"]:
         if "action" in document["elements"][eid]:
             kind = document["elements"][eid]["action"].get("kind")
+            action = document["elements"][eid]["action"]
             feature = {"return": "history-return", "sequence": "declarative-interaction"}.get(kind, "slide-link")
-            findings.append(ConversionFinding(eid, feature, "omitted", "a standalone SVG has no deck navigation"))
+            if kind == "sequence" and action.get("trigger") != "activate":
+                feature = "automatic-interaction"
+            findings.append(ConversionFinding(eid, feature, "omitted", "a standalone SVG cannot execute presentation interactions"))
     for eid in slide["object_ids"]:
         if "session_binding" in document["elements"][eid]:
             findings.append(ConversionFinding(eid, "session-binding", "static", "Authored fallback shown; session values are not transferred."))
