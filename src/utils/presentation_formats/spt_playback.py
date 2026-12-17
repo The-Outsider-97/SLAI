@@ -43,6 +43,8 @@ class SlideShow:
         self._bindings = interactions.bindings(document._data)
         self._feedback = ""
         self._interaction_error = ""
+        self._event_trace = deque(maxlen=128)
+        self._event_number = 0
         self._automatic_by_slide = {
             slide["id"]: interactions.automatic_actions(
                 document._data["elements"][eid] for eid in slide["object_ids"])
@@ -82,18 +84,29 @@ class SlideShow:
         actions = self._automatic_by_slide[self.slide_id]
         if not any(a["trigger"] == event for a in actions):
             return False
+        status = "applied"
         try:
             self._values, self._feedback = interactions.dispatch(
                 actions, self._variables, self._values, self._feedback, self._bindings, event)
-        except (ValidationError, ReferenceError) as exc:
+        except ValidationError as exc:
             # Leave/enter and clock events are independent atomic batches.
             # Do not stop a show or expose private expression failures to viewers.
             self._interaction_error = str(exc)
+            status = "rejected"
+        self._trace_event(event, status)
         return True
+
+    def _trace_event(self, event, status):
+        self._event_number += 1
+        self._event_trace.append({"number": self._event_number, "event": event,
+                                  "slide": self.slide_id, "status": status})
 
     def _sync_cue(self):
         cue = len(self._clicks)
         if self.ended or self.paused or self.blank or cue <= self._completed_cue:
+            return
+        if not any(a["trigger"] == "cue_complete" for a in self._automatic_by_slide[self.slide_id]):
+            self._completed_cue = cue
             return
         elapsed = self._elapsed()
         if elapsed >= active_until(self._slide["timeline"], elapsed, self._clicks, self.reduced_motion):
@@ -150,9 +163,9 @@ class SlideShow:
 
     @_at_show_revision
     def control(self, action, *, target=None, expected_sequence=None):
+        self._sync_cue()
         if expected_sequence is not None and expected_sequence != self.sequence:
             raise ConflictError("Show position changed. Try again.")
-        self._sync_cue()
         if action == "blank":
             self.blank = not self.blank
         elif action == "pause":
@@ -189,9 +202,19 @@ class SlideShow:
                 values, feedback, terminal = interactions.plan(
                     hit["action"], self._variables, self._values, self._feedback, self._bindings,
                     can_return=bool(self._history), can_cue=len(self._clicks) < self._cue_count)
-                values, feedback = interactions.dispatch(
-                    self._automatic_by_slide[self.slide_id], self._variables, values, feedback,
-                    self._bindings, "variable_change", before=self._values)
+                actions = self._automatic_by_slide[self.slide_id]
+                watched = any(a["trigger"] == "variable_change" and
+                              values[a["watch"]] != self._values[a["watch"]] for a in actions)
+                try:
+                    values, feedback = interactions.dispatch(
+                        actions, self._variables, values, feedback, self._bindings,
+                        "variable_change", before=self._values)
+                except ValidationError:
+                    if watched:
+                        self._trace_event("variable_change", "rejected")
+                    raise
+                if watched:
+                    self._trace_event("variable_change", "applied")
                 # Publish before leave/enter so they see the committed action values.
                 self._values, self._feedback = values, feedback
                 if terminal:
@@ -257,6 +280,7 @@ class SlideShow:
         if presenter:
             result.update(
                 **({"interaction_error": self._interaction_error} if self._interaction_error else {}),
+                **({"automatic_trace": list(self._event_trace)} if self._event_trace else {}),
                 **({"session_values": dict(self._values),
                     "session_names": {v["id"]: v["name"] for v in self._variables}} if self._variables else {}),
                 title=self._slide["title"],

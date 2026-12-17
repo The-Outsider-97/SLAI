@@ -576,6 +576,10 @@ def to_pptx(data, assets):
     if data["playback"].get("music"):
         note(data["document_id"], "music", "omitted", "background music is not carried into PowerPoint")
     for index, slide in enumerate(slides, 1):
+        for eid in slide["object_ids"]:
+            action = data["elements"][eid].get("action") or {}
+            if action.get("kind") == "sequence" and action.get("trigger") != "activate":
+                note(eid, "automatic-interaction", "omitted", "Automatic events are not transferred, including hidden rule owners.")
         scene = compile_slide(data, slide["id"], authored=True)
         rels = [("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml")]
         shapes, number = [], 1
@@ -595,7 +599,7 @@ def to_pptx(data, assets):
             link = ""
             action = command.get("action") or {}
             target = action.get("slide_id")
-            if action.get("kind") == "sequence":
+            if action.get("kind") == "sequence" and action.get("trigger") == "activate":
                 note(command["id"], "declarative-interaction", "omitted", "Conditional and ordered session actions are not transferred.")
             if "session_binding" in command:
                 note(command["id"], "session-binding", "static", "Authored fallback shown; session values are not transferred.")

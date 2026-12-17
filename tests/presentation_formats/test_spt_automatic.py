@@ -72,6 +72,7 @@ def test_native_lifecycle_and_clock():
     assert read() == {"Entry": 1, "Leave": 0, "Cue": 0, "Watched": 1}
     assert show.frame(presenter=True)["cue_count"] == 1
     assert "session_values" not in show.frame()
+    assert "automatic_trace" not in show.frame()
     with pytest.raises(ValidationError, match="automatically"):
         show.control("activate", target=owner)
     show.control("next")
@@ -84,6 +85,7 @@ def test_native_lifecycle_and_clock():
     now[0] = 3.3
     assert read()["Cue"] == 1
     assert read()["Cue"] == 1  # audience/presenter polling does not replay
+    assert [t["event"] for t in show.frame(presenter=True)["automatic_trace"]] == ["slide_enter", "cue_complete"]
     show.control("next")
     assert show.slide_id == second and read()["Leave"] == 1
     show.control("back")
@@ -124,3 +126,23 @@ def test_failed_entry_is_atomic_and_presenter_only():
     assert "outside its bounds" in frame["interaction_error"]
     assert "interaction_error" not in show.frame()
     show.control("jump", target=doc.query_slides()[1]["id"])
+
+def test_automatic_export_losses():
+    doc, first, _, _, _ = make_deck()
+    _, svg = doc.to_svg(first)
+    _, pptx = doc.to_pptx()
+    assert any(f.feature == "automatic-interaction" for f in svg.findings)
+    assert sum(f.feature == "automatic-interaction" for f in pptx.findings) == 4
+
+
+def test_pending_cue_invalidates_stale_control():
+    doc, first, _, ids, _ = make_deck()
+    now = [0.0]
+    show = doc.start_show(clock=lambda: now[0], reduced_motion=False)
+    show.control("next")
+    old = show.sequence
+    now[0] = 1.0
+    with pytest.raises(ConflictError):
+        show.control("next", expected_sequence=old)
+    assert show.slide_id == first
+    assert show.frame(presenter=True)["session_values"][ids["Cue"]] == 1
