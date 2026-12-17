@@ -280,7 +280,7 @@ class SlideShow:
         if presenter:
             result.update(
                 **({"interaction_error": self._interaction_error} if self._interaction_error else {}),
-                **({"automatic_trace": list(self._event_trace)} if self._event_trace else {}),
+                **({"automatic_trace": [dict(item) for item in self._event_trace]} if self._event_trace else {}),
                 **({"session_values": dict(self._values),
                     "session_names": {v["id"]: v["name"] for v in self._variables}} if self._variables else {}),
                 title=self._slide["title"],
