@@ -249,3 +249,30 @@ def test_random_edit_sequences_keep_every_invariant(seed):
             assert doc.content_digest() == digest and doc.revision == revision_now, f"{where}: playing the show changed the authored document"
             shows += 1
     assert accepted > STEPS // 4 and refused > 0 and shows > 5, f"seed {seed} did not exercise enough: accepted {accepted}, refused {refused}, shows {shows}"
+
+
+def test_history_entries_are_never_shared_with_the_live_document():
+    """The undo and redo stacks hold the replaced document without copying it, so nothing may write to a document that is also on a stack."""
+    doc = SPTDocument.new("History aliasing")
+    first = doc.apply([{"op": "add_slide", "title": "One"}])
+    del first
+    states = [content(doc)]
+    for n in range(4):
+        doc.apply([{"op": "add_slide", "title": f"Slide {n}"}])
+        states.append(content(doc))
+    for want in reversed(states[:-1]):                                                      # walk all the way back
+        doc.undo()
+        assert content(doc) == want
+    doc.add_asset(b"\x89PNG\r\n\x1a\n" + b"0" * 32, media_type="image/png", filename="dot.png")   # an in-place write on the live document
+    assert not doc.history_state()["redo"], "a new edit must end the redo history"
+    doc.undo()
+    assert content(doc) == states[0], "writing to the live document changed an entry on the undo stack"
+    for want in states[1:]:                                                                 # the redo side after an undo: edit, then undo and redo
+        doc.redo() if doc.history_state()["redo"] else None
+    after_undo = content(doc)
+    doc.apply([{"op": "add_slide", "title": "Extra"}])
+    doc.undo()
+    assert content(doc) == after_undo
+    doc.redo()
+    doc.undo()
+    assert content(doc) == after_undo
