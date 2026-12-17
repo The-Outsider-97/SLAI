@@ -108,7 +108,9 @@ def _validate(document, *, mode, limits, max_issues):
         from .spt_datasets import validate_store
         run("datasets", lambda: validate_store(document["extensions"]["datasets"]), "/extensions/datasets")
     from .spt_interactions import validate_document as validate_interactions
+    before_interactions = len(issues)
     run("interactions", lambda: validate_interactions(document), "/extensions/session_variables")
+    interaction_valid = len(issues) == before_interactions
     music = document["playback"].get("music")
     if music is not None:
         run("music", lambda: validate_sound(music, loop=True), "/playback/music")
@@ -155,7 +157,7 @@ def _validate(document, *, mode, limits, max_issues):
             if current not in document["elements"]: issues.append(Issue("error", "spt.reference", "group parent is missing", f"/elements/{eid}/parent_id")); break
             if current in seen: issues.append(Issue("error", ValidationError.code, "cyclic element group", f"/elements/{eid}/parent_id")); break
             seen.add(current); current = parents.get(current)
-    if mode == "strict":
+    if mode == "strict" and interaction_valid:
         checks.append("json-schema-2020-12")
         try:
             validator = _schema_validator()

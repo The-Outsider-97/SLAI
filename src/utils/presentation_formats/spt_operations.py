@@ -152,7 +152,8 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
                 copied = work["elements"][copied_id]
                 if copied.get("action", {}).get("slide_id") == source["id"]:
                     copied["action"]["slide_id"] = clone["id"]
-                spt_interactions.remap(copied, {source["id"]: clone["id"]}, set(work["slide_order"]) | {clone["id"]})
+                if spt_interactions.is_sequence(copied.get("action")):
+                    spt_interactions.remap(copied, {source["id"]: clone["id"]}, set(work["slide_order"]) | {clone["id"]})
             clone["object_ids"] = [mapping[i] for i in source["object_ids"]]
             clone["reading_order"] = [mapping[i] for i in source["reading_order"]]
             for track in clone["timeline"]["tracks"]:

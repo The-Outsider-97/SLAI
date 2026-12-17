@@ -258,3 +258,60 @@ def bind_scene(scene, values):
                 command["payload"]["paragraphs"][0]["runs"][0]["text"] = ex.display(ex.evaluate(binding["text"], values))
         result.append(command)
     return {**scene, "commands": result}
+
+
+def describe(document):
+    """Read-only graph and variable usage, built from the same native records."""
+    edges, usages = [], {v["id"]: [] for v in variables(document)}
+    slides = document["slides"]
+    following = None
+    for slide in reversed(slides):
+        sid = slide["id"]
+        if following is not None:
+            edges.append({"from": sid, "to": following, "kind": "linear"})
+        if not slide["hidden"]:
+            following = sid
+        for eid in slide["object_ids"]:
+            e = document["elements"][eid]
+            action = e.get("action") or {}
+            if "slide_id" in action:
+                edges.append({"from": sid, "to": action["slide_id"], "kind": "link", "object": eid})
+            elif action.get("kind") == "return":
+                edges.append({"from": sid, "to": None, "kind": "return", "object": eid})
+            elif is_sequence(action):
+                for field in ("steps", "else_steps"):
+                    for step in action.get(field, []):
+                        op = step["op"]
+                        if op in ("navigate", "return"):
+                            edges.append({"from": sid, "to": step.get("slide_id"),
+                                          "kind": ("true" if field == "steps" else "false")
+                                          if "condition" in action else "ordered",
+                                          "action": op, "object": eid})
+            def scan(value, label):
+                if isinstance(value, dict):
+                    if "var" in value and value["var"] in usages:
+                        usages[value["var"]].append({"slide": sid, "object": eid, "kind": label})
+                    if value.get("op") == "set" and value.get("variable") in usages:
+                        usages[value["variable"]].append({"slide": sid, "object": eid, "kind": "assignment"})
+                    for child in value.values():
+                        scan(child, label)
+                elif isinstance(value, list):
+                    for child in value:
+                        scan(child, label)
+            scan(action, "expression")
+            scan(e.get("session_binding", {}), "binding")
+    for v in variables(document):
+        if "derived" not in v:
+            continue
+        def refs(node):
+            if "var" in node:
+                yield node["var"]
+            for arg in node.get("args", []):
+                yield from refs(arg)
+        for key in refs(v["derived"]):
+            usages[key].append({"variable": v["id"], "kind": "derived"})
+    order = {sid: index for index, sid in enumerate(document["slide_order"])}
+    edges.sort(key=lambda edge: (order[edge["from"]], edge["kind"], edge.get("object", "")))
+    # Bound the response even when many ASTs refer to the same variable.
+    return {"start": following, "edges": edges,
+            "usage": {key: {"count": len(rows), "items": rows[:100]} for key, rows in usages.items()}}

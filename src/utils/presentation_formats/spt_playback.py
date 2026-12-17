@@ -149,7 +149,6 @@ class SlideShow:
                 values, feedback, terminal = interactions.plan(
                     hit["action"], self._variables, self._values, self._feedback, self._bindings,
                     can_return=bool(self._history), can_cue=len(self._clicks) < self._cue_count)
-                self._values, self._feedback = values, feedback
                 if terminal:
                     if terminal["op"] == "navigate":
                         self._visit(terminal["slide_id"])
@@ -157,6 +156,7 @@ class SlideShow:
                         self._restore_visit()
                     else:
                         self._clicks.append({"kind": "click", "time": self._elapsed()})
+                self._values, self._feedback = values, feedback
             elif hit["action"].get("kind") == "return":
                 self._restore_visit()
             else:
@@ -210,7 +210,8 @@ class SlideShow:
                     result.update(transition=transition, outgoing=self._outgoing)
         if presenter:
             result.update(
-                **({"session_values": dict(self._values)} if self._variables else {}),
+                **({"session_values": dict(self._values),
+                    "session_names": {v["id"]: v["name"] for v in self._variables}} if self._variables else {}),
                 title=self._slide["title"],
                 notes=deepcopy(self._slide["notes"]),
                 cue=len(self._clicks),

@@ -189,7 +189,7 @@ def slide_to_svg(document, slide_id, *, strict=False, reduced_motion=True, asset
 def capabilities():
     return {"native": {"read": True, "write": True, "editable": True},
             "editor": {"entry_point": "python -m applications.spt", "arrange": True, "undo_redo": True},
-            "playback": {"manual": True, "slide_links": True, "history_return": True, "presenter_notes": True,
+            "playback": {"manual": True, "slide_links": True, "history_return": True, "declarative_interactions": True, "presenter_notes": True,
                          "hidden_slides": True, "reduced_motion": True},
             "svg": {"write": True, "static": True},
             "pptx": {"read": False, "write": True, "static": True, "editable": True},
