@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
+from . import spt_interactions
 from .spt_margins import fit_guides
 from .spt_morph_spec import remap_transition
 
@@ -97,6 +98,10 @@ def _fresh(elements, slide_ids, source_slide_id, new_slide_id, slides=None, obje
                 copy["action"]["slide_id"] = new_slide_id
             elif target not in slide_ids:
                 del copy["action"]
+        redirects = dict(slides or {})
+        if source_slide_id and new_slide_id:
+            redirects[source_slide_id] = new_slide_id
+        spt_interactions.remap(copy, redirects, set(slide_ids) | set(redirects.values()))
         copies.append(copy)
     return copies, mapping
 
@@ -162,6 +167,8 @@ def paste_slide(work, operation, slides=None, objects=None):
         slide["layout_id"] = _adopt_layout(work, operation) or work["layouts"][0]["id"]
     slide_ids = {s["id"] for s in work["slides"]}
     foreign = operation.get("source_document", work["document_id"]) != work["document_id"]
+    if foreign and any(spt_interactions.interactive(e) for e in operation["elements"]):
+        raise ValidationError("Cross-deck paste of declarative actions or bindings requires their variable definitions; copy the whole deck instead.")
     elements, mapping = _fresh(operation["elements"], set() if foreign else slide_ids, source["id"],
                                slide["id"], slides, objects)
     known = set() if foreign else set(work["elements"])
@@ -190,6 +197,8 @@ def paste_elements(work, operation):
     """Add copies of the clipped objects on top of a slide, shifted aside if they would hide the originals exactly."""
     slide = _slide(work, operation["slide_id"])
     local = operation.get("source_document", work["document_id"]) == work["document_id"]
+    if not local and any(spt_interactions.interactive(e) for e in operation["elements"]):
+        raise ValidationError("Cross-deck paste of declarative actions or bindings requires their variable definitions; copy the whole deck instead.")
     elements, mapping = _fresh(operation["elements"], set(work["slide_order"]) if local else set(),
                                operation.get("source_slide_id"), None)
     if not elements:

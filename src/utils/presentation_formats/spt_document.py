@@ -331,6 +331,23 @@ class SPTDocument:
             validate_document(data).raise_for_errors()
             return type(self)(data, self._assets)
 
+    def interaction_summary(self):
+        from .spt_interactions import describe
+        with self._lock:
+            return describe(self._data)
+
+    @property
+    def session_variables(self):
+        from .spt_interactions import variables
+        with self._lock:
+            return deepcopy(variables(self._data))
+
+    @property
+    def session_runtime_variables(self):
+        from .spt_interactions import resolve_records
+        with self._lock:
+            return deepcopy(resolve_records(self._data))
+
     @property
     def datasets(self):
         """The presentation's shared datasets with the objects that show each one (see spt_datasets)."""

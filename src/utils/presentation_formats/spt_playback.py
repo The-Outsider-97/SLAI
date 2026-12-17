@@ -7,6 +7,7 @@ from copy import deepcopy
 from functools import wraps
 from time import monotonic
 
+from . import spt_interactions as interactions
 from .spt_timeline import active_until, sound_cues
 from .spt_transitions import evaluate_transition
 from .utils.spt_errors import ConflictError, ReferenceError, ValidationError
@@ -37,6 +38,10 @@ class SlideShow:
         self._order = list(self._slides)
         self._music = document.music
         self._visits = 0
+        self._variables = document.session_runtime_variables
+        self._values = interactions.initial(self._variables)
+        self._bindings = interactions.bindings(document._data)
+        self._feedback = ""
         if slide_id is None:
             slide_id = next((s for s in self._order if not self._slides[s]["hidden"]), None)
             if slide_id is None:
@@ -71,12 +76,13 @@ class SlideShow:
         return self._offset + (0 if self.paused else max(0.0, self.clock() - self._started))
 
     def _scene(self, elapsed):
-        return self.document.compile_slide(
+        scene = self.document.compile_slide(
             self.slide_id,
             time_seconds=elapsed,
             event_history=self._clicks,
             reduced_motion=self.reduced_motion,
         )
+        return interactions.bind_scene(scene, self._values) if self._bindings else scene
 
     def _visit(self, target):
         if target is not None and target not in self._slides:
@@ -139,7 +145,19 @@ class SlideShow:
             hit = next((c for c in commands if c["id"] == target and "action" in c), None)
             if self.blank or hit is None or hit["style"].get("opacity", 1) == 0:
                 raise ValidationError("This object has no visible slide link.")
-            if hit["action"].get("kind") == "return":
+            if interactions.is_sequence(hit["action"]):
+                values, feedback, terminal = interactions.plan(
+                    hit["action"], self._variables, self._values, self._feedback, self._bindings,
+                    can_return=bool(self._history), can_cue=len(self._clicks) < self._cue_count)
+                if terminal:
+                    if terminal["op"] == "navigate":
+                        self._visit(terminal["slide_id"])
+                    elif terminal["op"] == "return":
+                        self._restore_visit()
+                    else:
+                        self._clicks.append({"kind": "click", "time": self._elapsed()})
+                self._values, self._feedback = values, feedback
+            elif hit["action"].get("kind") == "return":
                 self._restore_visit()
             else:
                 self._visit(hit["action"]["slide_id"])
@@ -175,6 +193,7 @@ class SlideShow:
             "blank": self.blank,
             "ended": self.ended,
             "paused": self.paused,
+            **({"feedback": self._feedback} if self._feedback and not self.blank and not self.ended else {}),
             "music": None if self.ended else self._music,
             "sounds": [] if self.blank or self.ended else self._sounds(elapsed),
         }
@@ -191,6 +210,8 @@ class SlideShow:
                     result.update(transition=transition, outgoing=self._outgoing)
         if presenter:
             result.update(
+                **({"session_values": dict(self._values),
+                    "session_names": {v["id"]: v["name"] for v in self._variables}} if self._variables else {}),
                 title=self._slide["title"],
                 notes=deepcopy(self._slide["notes"]),
                 cue=len(self._clicks),

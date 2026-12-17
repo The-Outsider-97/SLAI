@@ -180,6 +180,8 @@ def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), red
             commands[-1]["geometry"]=deepcopy(state["geometry"])
         if "action" in element:
             commands[-1]["action"] = element["action"]
+        if "session_binding" in element:
+            commands[-1]["session_binding"] = element["session_binding"]
         if "reveal_x" in state or "reveal_y" in state:
             commands[-1]["reveal"] = [state.get("reveal_x", 1.0), state.get("reveal_y", 1.0)]
         if "typing" in state:

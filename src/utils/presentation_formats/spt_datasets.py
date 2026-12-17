@@ -23,6 +23,7 @@ from decimal import ROUND_HALF_EVEN, Decimal
 from hashlib import sha256
 
 from . import spt_charts, spt_tables
+from .spt_expressions import ARITHMETIC, numeric_operation
 from .spt_elements import edit_text, validate_element
 from .utils.spt_errors import ConflictError, ReferenceError, ResourceLimitError, ValidationError
 from .utils.spt_helpers import canonical_json, new_id, require_id
@@ -32,7 +33,7 @@ MAX_DATASETS, MAX_COLUMNS, MAX_ROWS, MAX_TEXT, MAX_BYTES = 64, 64, 20_000, 5_000
 TYPES = ("text", "number", "integer", "boolean", "date")
 AGGREGATES = ("none", "sum", "mean", "count", "min", "max")
 MISSING = ("error", "skip", "zero")
-FORMULAS = {"add": 2, "subtract": 2, "multiply": 2, "divide": 2}
+FORMULAS = dict.fromkeys(ARITHMETIC, 2)
 OPERATIONS = frozenset({"put_dataset", "duplicate_dataset", "remove_dataset", "bind_dataset", "unbind_dataset"})
 _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
 
@@ -159,8 +160,7 @@ def resolved(dataset):
             a, b = (row[index[x]] if isinstance(x, str) else x for x in field["args"])
             value = None
             if a is not None and b is not None and not (field["op"] == "divide" and b == 0):
-                value = {"add": lambda: a + b, "subtract": lambda: a - b,
-                         "multiply": lambda: a * b, "divide": lambda: a / b}[field["op"]]()
+                value = numeric_operation(field["op"], a, b)
                 if not math.isfinite(value):
                     value = None
             row.append(value)

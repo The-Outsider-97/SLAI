@@ -285,7 +285,7 @@ def _bind(work, slide, layout, customised=None):
     elements = work["elements"]
     slots = list(layout["placeholders"])
     owned = [elements[i] for i in slide["object_ids"] if elements[i]["parent_id"] is None]
-    free = lambda element: not element["locked"] and "action" not in element
+    free = lambda element: not element["locked"] and "action" not in element and "session_binding" not in element
     used = set()
 
     def put(element, slot):
