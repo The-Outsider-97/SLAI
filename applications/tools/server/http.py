@@ -273,12 +273,13 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------------ static files
     def _file(self, root: Path, rel: str, cache: str, *, ranged: bool = False) -> Response:
         root = root.resolve()
-        target = (root / rel).resolve()
         try:
+            target = (root / rel).resolve()
             target.relative_to(root)
-        except ValueError:
+            found = target.is_file()
+        except (ValueError, OSError):                       # outside the folder, or a name the file system cannot hold (a NUL byte, too long)
             raise NotFound("Not found") from None
-        if not target.is_file():
+        if not found:
             raise NotFound("Not found")
         mime = MIME_FIX.get(target.suffix.lower()) or mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         if mime.startswith("text/") or mime == "application/json":

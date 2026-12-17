@@ -50,7 +50,7 @@ def test_a_chart_is_previewed_while_typing_imported_from_a_file_and_edited_later
         # the chart is chosen: edit its type from the dialog and undo it
         page.locator("#editChart").click()
         page.locator("#chartKind").select_option("donut")
-        page.get_by_role("button", name="Apply").click()
+        page.get_by_role("button", name="Apply", exact=True).click()
         settle(page)
         assert things(doc, "chart")[0]["payload"]["chart_type"] == "donut"
         before = doc.revision

@@ -165,7 +165,9 @@ class SPTDocument:
                             or any(bounds.get(k) != item["bounds"][k] for k in ("x", "y", "width"))):
                         raise ValidationError("Only measured text height can amend the previous edit.")
             else:
-                self._undo.append((deepcopy(self._data), deepcopy(self._assets)))
+                # The replaced data and assets go on the undo stack as they are: nothing holds them for writing once `work` is current,
+                # and an undo that makes them current again takes them off the stack first.
+                self._undo.append((self._data, self._assets))
                 self._undo = self._undo[-self._history_limit:]
             self._data = work; self._assets = {k: self._assets[k] for k in work["assets"]}; self._redo.clear()
             if operation_id: self._idempotency[operation_id] = result
@@ -183,7 +185,7 @@ class SPTDocument:
         self._writable()
         with self._lock:
             if not self._undo: raise ConflictError("nothing to undo")
-            self._redo.append((deepcopy(self._data), deepcopy(self._assets)))
+            self._redo.append((self._data, self._assets))             # replaced just below, so the stack may keep it without a copy
             data, assets = self._undo.pop(); data["revision"] = self.revision + 1
             self._data, self._assets = data, assets
             return ApplyResult(self.revision, (self.document_id,), warnings=("undo created a new semantic revision",))
@@ -192,7 +194,7 @@ class SPTDocument:
         self._writable()
         with self._lock:
             if not self._redo: raise ConflictError("nothing to redo")
-            self._undo.append((deepcopy(self._data), deepcopy(self._assets)))
+            self._undo.append((self._data, self._assets))
             data, assets = self._redo.pop(); data["revision"] = self.revision + 1
             self._data, self._assets = data, assets
             return ApplyResult(self.revision, (self.document_id,), warnings=("redo created a new semantic revision",))
@@ -423,7 +425,7 @@ class SPTDocument:
             validate_document(work).raise_for_errors()
             from .spt_models import validate_new_assets
             validate_new_assets(self._data, work, staged_assets)
-            self._undo.append((deepcopy(self._data), deepcopy(self._assets))); self._undo = self._undo[-self._history_limit:]
+            self._undo.append((self._data, self._assets)); self._undo = self._undo[-self._history_limit:]
             self._data, self._assets = work, staged_assets; self._redo.clear()
             return result
 

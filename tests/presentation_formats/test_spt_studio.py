@@ -158,6 +158,47 @@ def test_browser_author_arrange_image_undo_download_and_reopen(browser, tmp_path
         page.close()
 
 
+def test_typing_in_the_text_field_is_not_taken_over_by_the_editor_that_opens_for_a_new_text_box(browser, tmp_path):
+    """Regression for the intermittent blank text after save and reopen.
+
+    A new text box is inserted and sized, and only then does its on-slide editor open and take the keyboard. Words typed into
+    the Text field in the meantime used to be followed by a Tab that landed in that editor, which stored a tab character
+    over them (about one run in twenty, by timing alone). The two requests that make the window are held in the page, so the
+    order is certain and the test does not depend on timing."""
+    from playwright.sync_api import expect
+
+    with local_app(SPTDocument.new()) as url:
+        page = browser.new_page(viewport={"width": 1360, "height": 920}, accept_downloads=True)
+        page.add_init_script("""
+            window.__sizing = true; window.__typed = true; window.__held = 0;
+            const real = window.fetch;
+            window.fetch = async (input, init) => {
+                const body = typeof init?.body === "string" ? init.body.replace(/[ \\n]/g, "") : "";
+                if (body.includes('"amend":true')) { window.__held++; while (window.__sizing) await new Promise(r => setTimeout(r, 20)); }
+                else if (body.includes('"set_text"')) { while (window.__typed) await new Promise(r => setTimeout(r, 20)); }
+                return real(input, init);
+            };""")
+        open_editor(page, url)
+        page.locator("#insertText").click()
+        page.wait_for_function("window.__held > 0")                    # the box exists; its sizing is waiting
+        expect(page.locator("#objectText")).to_be_enabled()
+        page.locator("#objectText").fill("Courtyard access")
+        page.evaluate("window.__sizing = false")                       # the box is sized, which is when its editor used to open
+        page.wait_for_timeout(400)
+        page.keyboard.press("Tab")                                     # moves on from whichever field has the keyboard
+        page.wait_for_timeout(200)
+        page.evaluate("window.__typed = false")
+        page.wait_for_timeout(600)
+        with page.expect_download() as downloaded:
+            page.locator("#saveDeck").click()
+        output = tmp_path / "saved.spt"
+        downloaded.value.save_as(output)
+        doc = SPTDocument.open(output)
+        text = doc.slide_details(doc.query_slides()[0]["id"])["elements"][0]["payload"]["paragraphs"]
+        assert [r["text"] for p in text for r in p["runs"]] == ["Courtyard access"]
+        page.close()
+
+
 def test_browser_keyboard_branch_notes_and_synchronized_audience(browser):
     from playwright.sync_api import expect
 
@@ -204,7 +245,7 @@ def test_browser_author_link_retime_sequence_and_present_from_current(browser):
         expect(page.locator("#slideList .thumb .slide-text").first).to_be_attached()
         page.locator("#layers [data-row]", has_text="Explore the entrance").first.locator(".layer-name").click()
         expect(page.locator("#objectText")).to_have_value("Explore the entrance →")
-        page.locator("#linkTarget").select_option(index=3)
+        page.locator("#linkTarget").select_option(label="3 · Review decision")  # by name: the list also holds non-slide actions
         page.locator("#animations summary").click()
         page.locator("#effect").select_option("fade-out")
         page.locator("#addEffect").click()

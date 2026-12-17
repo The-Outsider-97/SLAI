@@ -111,6 +111,16 @@ def _text_target(work, operation):
 
 
 def apply_operations(document, operations, *, expected_revision=None, operation_id=None):
+    """Apply a batch to a copy of the document. A request that is missing a field or has one of the wrong type is a refused edit
+    (``ValidationError``), whatever the operation; nothing outside the SPT errors comes out, and the document is never half changed."""
+    try:
+        return _apply_operations(document, operations, expected_revision=expected_revision, operation_id=operation_id)
+    except (KeyError, TypeError, AttributeError, ValueError, IndexError, ArithmeticError, RecursionError) as exc:
+        names = [o.get("op") for o in operations if isinstance(o, dict)] if isinstance(operations, list) else []
+        raise ValidationError(f"malformed operation ({type(exc).__name__}: {exc})", context={"operations": names[:20]}) from exc
+
+
+def _apply_operations(document, operations, *, expected_revision=None, operation_id=None):
     if expected_revision is not None and document["revision"] != expected_revision:
         raise ConflictError("stale presentation revision", context={"expected": expected_revision,
                                                                     "actual": document["revision"]})
