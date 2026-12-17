@@ -50,6 +50,9 @@ def make_clip(data, assets, slide_id, element_ids=None):
                     i for i in slide["object_ids"] if data["elements"][i]["parent_id"] == parent} <= chosen:
                 chosen.add(parent)
         wanted = [i for i in slide["object_ids"] if i in chosen]
+    from .spt_layers import superimposed
+    if set(wanted) & {r["element_id"] for r in superimposed(data)}:
+        raise ValidationError("Demote superimposed objects before copying them or their source slide.")
     elements = [deepcopy(data["elements"][i]) for i in wanted]
     used = {e["payload"]["asset_id"] for e in elements if e["payload"].get("asset_id")}
     selected = set(wanted)

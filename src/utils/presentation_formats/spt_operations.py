@@ -13,7 +13,7 @@ from .spt_elements import edit_text, new_element, shape_payload, text_payload, v
 from . import spt_shapes
 from .spt_keys import apply_preset, edit_keys, paint_animation, paste_keys, update_tracks
 from .spt_groups import dissolve_leftover, group, is_plain, ungroup
-from .spt_layers import place, reparent
+from .spt_layers import place, reparent, set_superimposed, prune_superimposed, superimposed
 from .spt_margins import fit_guides, fit_margins, set_guides, validate_margins
 from .spt_paths import OPTIONS as PATH_OPTIONS, convert_keys_to_path, convert_path_to_keys, set_path, set_paths
 from .spt_richtext import format_paragraphs, format_range, normalise, replace as replace_text
@@ -135,6 +135,8 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
             changed.add(slide["id"])
         elif op == "duplicate_slide":
             source = _slide(work, operation["slide_id"]); clone = deepcopy(source); clone["id"] = new_id()
+            if set(source["object_ids"]) & {r["element_id"] for r in superimposed(work)}:
+                raise ValidationError("Demote superimposed objects before duplicating their source slide.")
             clone["title"] = operation.get("title", source["title"] + " copy")
             mapping = {}
             for eid in source["object_ids"]:
@@ -543,6 +545,9 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
             slide = _slide(work, operation["slide_id"])
             changed.update(turn(work, slide, operation["element_ids"], operation["delta"], operation.get("pivot")))
             changed.add(slide["id"])
+        elif op == "set_superimposed_layer":
+            set_superimposed(work, operation)
+            changed.update((operation["element_id"], work["document_id"]))
         elif op == "set_guides":
             set_guides(work, operation["guides"], enforce_locks=True)
             changed.add(work["document_id"])
@@ -559,6 +564,7 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
         elif op in spt_datasets.OPERATIONS:
             spt_datasets.apply(work, operation, changed, warnings)
         else: raise ValidationError(f"unsupported presentation operation: {op}")
+    prune_superimposed(work, document)
     spt_datasets.prune(work)
     from .spt_connectors import refresh as refresh_connectors
     refresh_connectors(work)

@@ -301,6 +301,18 @@
     "extensions": {
       "type": "object",
       "properties": {
+        "superimposed_layers": {
+          "type": "array", "maxItems": 64,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["element_id", "mode", "slide_ids"],
+            "properties": {
+              "element_id": {"type": "string", "format": "uuid"},
+              "mode": {"enum": ["direct", "click_through"]},
+              "slide_ids": {"type": ["array", "null"], "minItems": 1, "uniqueItems": true, "items": {"type": "string", "format": "uuid"}}
+            }
+          }
+        },
         "guides": {
           "type": "array",
           "maxItems": 2048,

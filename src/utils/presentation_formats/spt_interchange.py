@@ -38,6 +38,8 @@ def slide_to_svg(document, slide_id, *, strict=False, reduced_motion=True, asset
         bg="#ffffff"
     body.append(f'<rect width="100%" height="100%" fill="{html.escape(str(bg))}"/>')
     for command in scene["commands"]:
+        if command.get("superimposed"):
+            findings.append(ConversionFinding(command["id"], "superimposed-layer", "static", "Authored visible layer; runtime persistence and input policy are not transferred."))
         b, style, payload = command["bounds"], command["style"], command["payload"]
         opacity = style.get("opacity", 1)
         opacity = min(1, max(0, opacity)) if type(opacity) in (float, int) else 1

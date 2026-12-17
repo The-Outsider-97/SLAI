@@ -151,6 +151,8 @@ class SPTDocument:
                                             operation_id=operation_id)
             self._guard_motion(work)
             validate_document(work).raise_for_errors()
+            from .spt_models import validate_new_assets
+            validate_new_assets(self._data, work, self._assets)
             if amend:
                 if not self._undo or self._redo or expected_revision != self.revision:
                     raise ConflictError("No current edit to amend.")
@@ -278,6 +280,8 @@ class SPTDocument:
             ops = operations(ids) if callable(operations) else operations
             work, result = apply_operations(work, ops, expected_revision=expected_revision)
             validate_document(work).raise_for_errors()
+            from .spt_models import validate_new_assets
+            validate_new_assets(self._data, work, staged_assets)
             self._undo.append((self._data, self._assets))
             self._undo = self._undo[-self._history_limit:]
             self._data, self._assets = work, staged_assets
@@ -298,6 +302,16 @@ class SPTDocument:
         if asset_id not in self._assets:
             raise ValidationError("Visual asset does not exist.")
         return preview_bytes(self._assets[asset_id], self._data["assets"][asset_id]["media_type"])
+
+    def model_render_data(self, asset_id):
+        """Read an embedded SGEO asset through the bounded shared view adapter."""
+        from .spt_models import MIME, render_data
+        with self._lock:
+            record = self._data["assets"].get(asset_id)
+            if not record or record["media_type"] != MIME or asset_id not in self._assets:
+                raise ValidationError("This presentation has no such 3D model.")
+            raw = self._assets[asset_id]
+        return deepcopy(render_data(raw))
 
     def audio_asset(self, asset_id):
         """The media type and bytes of a sound in the presentation."""
@@ -322,6 +336,12 @@ class SPTDocument:
     def guides(self):
         with self._lock:
             return deepcopy(self._data["extensions"].get("guides", []))
+
+    @property
+    def superimposed_layers(self):
+        with self._lock:
+            from .spt_layers import superimposed
+            return deepcopy(superimposed(self._data))
 
     def duplicate(self, title=None):
         """Independent identity for a presentation copy. Never inherit a write destination."""
@@ -395,6 +415,8 @@ class SPTDocument:
                 work["assets"].setdefault(asset_id, deepcopy(record)); staged_assets.setdefault(asset_id, raw)
             work, result = apply_operations(work, [*also, operation], expected_revision=expected_revision)
             validate_document(work).raise_for_errors()
+            from .spt_models import validate_new_assets
+            validate_new_assets(self._data, work, staged_assets)
             self._undo.append((deepcopy(self._data), deepcopy(self._assets))); self._undo = self._undo[-self._history_limit:]
             self._data, self._assets = work, staged_assets; self._redo.clear()
             return result
@@ -447,6 +469,10 @@ class SPTDocument:
             options = {"view": {**(view or {}), **metadata}, "visual": True}
         else:
             validate_native_bytes(kind, bytes(raw))
+            if kind == "sgeo" and isinstance(view, dict) and "dynamic3d" in view:
+                from .spt_models import render_data, validate_view
+                validate_view(view["dynamic3d"])
+                render_data(bytes(raw))
         return self._add_asset_element(slide_id, raw,
             lambda asset_id: new_element(kind, bounds, payload={"asset_id": asset_id, **options},
                                          role="image", alt_text=alt_text),
