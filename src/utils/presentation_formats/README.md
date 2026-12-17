@@ -238,6 +238,16 @@ on Catmull–Rom parameterization](https://www.cemyuksel.com/research/catmullrom
 and the Open XML references for [custom geometry](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.customgeometry)
 and [drawing paths](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.path).
 
+## Shared datasets
+
+`extensions["datasets"]` holds typed tables and their bindings to chart, table and text elements (`spt_datasets.py`).
+Bound elements keep materialised values, so a reader that ignores the extension still shows the right content.
+
+Operations: `put_dataset` (with `expected_version` for concurrent edits, `skip_locked` for locked targets),
+`duplicate_dataset`, `remove_dataset`, `bind_dataset`, `unbind_dataset`. They run through the same transaction, undo and
+validation as every other operation. Calculated columns are a closed set (add, subtract, multiply, divide) with unit
+checks; there is no expression language and nothing is evaluated or fetched on open.
+
 ## Templates
 
 A template is part of an ordinary `.spt`. There is no template file type and
