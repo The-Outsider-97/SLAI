@@ -70,7 +70,10 @@ def _validate(document, *, mode, limits, max_issues):
     section_slides = set(); section_ids = set()
     for section in document["sections"]:
         if (not isinstance(section, dict) or set(section) != {"id", "name", "slide_ids"}
-                or any(i not in slide_map for i in section.get("slide_ids", []))):
+                or not isinstance(section.get("name"), str)
+                or not isinstance(section.get("slide_ids"), list)
+                or any(not isinstance(i, str) or i not in slide_map for i in section["slide_ids"])
+                or len(set(section["slide_ids"])) != len(section["slide_ids"])):
             issues.append(Issue("error", ValidationError.code, "invalid presentation section", "/sections")); continue
         run("section", lambda s=section: require_id(s["id"], "section id"), "/sections")
         if section.get("id") in section_ids:
