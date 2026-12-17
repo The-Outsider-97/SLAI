@@ -332,6 +332,23 @@ class SPTDocument:
             return type(self)(data, self._assets)
 
     @property
+    def datasets(self):
+        """The presentation's shared datasets with the objects that show each one (see spt_datasets)."""
+        from .spt_datasets import usage
+        with self._lock:
+            return usage(self._data)
+
+    def dataset(self, dataset_id):
+        """One dataset with its schema and rows."""
+        from .spt_datasets import state
+        from .utils.spt_errors import ReferenceError
+        with self._lock:
+            item = state(self._data)["items"].get(dataset_id)
+            if item is None:
+                raise ReferenceError("dataset does not exist")
+            return deepcopy(item)
+
+    @property
     def margins(self):
         with self._lock:
             return deepcopy(self._data["extensions"].get("margins"))

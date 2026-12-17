@@ -23,6 +23,7 @@ from .spt_sound import sound_refs, validate_sound
 from .spt_transitions import validate_transition
 from .spt_turn import extent, turn
 from .spt_types import ApplyResult
+from . import spt_datasets
 from .utils.spt_errors import ConflictError, ReferenceError, ValidationError
 from .utils.spt_helpers import finite, json_safe, new_id
 
@@ -525,7 +526,10 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
             spt_data_ops.apply(work, operation, changed)
         elif op == "set_theme":
             work["theme"] = json_safe(operation["theme"]); changed.add(work["document_id"])
+        elif op in spt_datasets.OPERATIONS:
+            spt_datasets.apply(work, operation, changed, warnings)
         else: raise ValidationError(f"unsupported presentation operation: {op}")
+    spt_datasets.prune(work)
     from .spt_connectors import refresh as refresh_connectors
     refresh_connectors(work)
     def visuals(data):
