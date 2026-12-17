@@ -109,6 +109,11 @@ class AgentHub:
                 return None
             return self._agents[key]
 
+    def reset(self, key: str) -> None:
+        """Forget a cached load failure so the next :meth:`load` tries again. A working agent is left in place."""
+        with self._lock:
+            self._reasons.pop(key, None)
+
     def available(self, key: str) -> bool:
         return self.load(key) is not None
 
