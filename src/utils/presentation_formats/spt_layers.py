@@ -94,3 +94,101 @@ def reparent(work, slide, ids, parent_id):
         changed += dissolve_leftover(work, slide, old)
     _settle_groups(work, slide)
     return changed or list(ids)
+
+
+# Presentation-wide overlays retain their original slide ownership. The record
+# is a reference policy, never a second element or copy of its assets.
+SUPERIMPOSED_KINDS = frozenset({"text", "shape", "image", "sdrw", "table", "chart", "diagram"})
+SUPERIMPOSED_LIMIT = 64
+
+
+def superimposed(document):
+    return document["extensions"].get("superimposed_layers", [])
+
+
+def validate_superimposed(document):
+    from .utils.spt_helpers import require_id
+    records = superimposed(document)
+    if not isinstance(records, list) or len(records) > SUPERIMPOSED_LIMIT:
+        raise ValidationError("At most 64 superimposed layers are supported.")
+    if not records:
+        return
+    owners = {eid: s["id"] for s in document["slides"] for eid in s["object_ids"]}
+    slides = set(document["slide_order"])
+    elements = document["elements"]
+    animated = {eid for s in document["slides"] for t in s["timeline"]["tracks"]
+                for eid in (t["target_id"], t.get("morph", {}).get("to"))}
+    from .spt_connectors import references
+    connected = {eid for e in elements.values() if e["kind"] == "connector"
+                 for eid in references(e["payload"])}
+    seen = set()
+    for r in records:
+        if not isinstance(r, dict) or set(r) != {"element_id", "mode", "slide_ids"}:
+            raise ValidationError("Invalid superimposed layer record.")
+        eid = require_id(r["element_id"], "layer element")
+        if eid in seen or eid not in owners or eid not in elements:
+            raise ReferenceError("Layer must reference one distinct owned object.")
+        seen.add(eid)
+        item = elements[eid]
+        if (item["kind"] not in SUPERIMPOSED_KINDS or item["parent_id"] is not None
+                or "placeholder" in item or eid in animated or eid in connected):
+            raise ValidationError("A superimposed layer must be a standalone supported object without slide-local tracks, template placeholders or connector references.")
+        if r["mode"] not in ("direct", "click_through"):
+            raise ValidationError("Layer mode must be direct or click_through.")
+        action = item.get("action") or {}
+        if action and (r["mode"] == "click_through" or
+                       (action.get("kind") == "sequence" and action.get("trigger") != "activate")):
+            raise ValidationError("Layers support manual actions in direct mode only.")
+        scope = r["slide_ids"]
+        if scope is not None:
+            if not isinstance(scope, list) or not scope or len(scope) > len(slides):
+                raise ValidationError("Choose a nonempty layer slide scope, or the whole presentation.")
+            for sid in scope:
+                require_id(sid, "layer slide")
+            if len(set(scope)) != len(scope) or set(scope) - slides or owners[eid] not in scope:
+                raise ReferenceError("Layer scope must contain distinct existing slides including its source slide.")
+
+
+def set_superimposed(document, operation):
+    from .utils.spt_helpers import require_id
+    if set(operation) - {"op", "element_id", "mode", "slide_ids", "position"} or "mode" not in operation:
+        raise ValidationError("Invalid superimposed layer operation.")
+    eid = require_id(operation.get("element_id"), "layer element")
+    item = document["elements"].get(eid)
+    if item is None:
+        raise ReferenceError("Layer object does not exist.")
+    if item["locked"]:
+        raise ConflictError("Unlock the object before changing its layer policy.")
+    records = list(superimposed(document))
+    old = next((i for i, r in enumerate(records) if r["element_id"] == eid), len(records))
+    records = [r for r in records if r["element_id"] != eid]
+    mode = operation["mode"]
+    position = operation.get("position")
+    if position not in (None, "front", "back"):
+        raise ValidationError("Layer position must be front or back.")
+    if mode is not None:
+        record = {"element_id": eid, "mode": mode, "slide_ids": operation.get("slide_ids")}
+        records.insert(0 if position == "back" else len(records) if position == "front" else old, record)
+    if records:
+        document["extensions"]["superimposed_layers"] = records
+    else:
+        document["extensions"].pop("superimposed_layers", None)
+    validate_superimposed(document)
+
+
+def prune_superimposed(document, before):
+    """Only prune references removed by this transaction; do not repair malformed input."""
+    removed_elements = set(before["elements"]) - set(document["elements"])
+    removed_slides = set(before["slide_order"]) - set(document["slide_order"])
+    if not removed_elements and not removed_slides:
+        return
+    records = []
+    for r in superimposed(document):
+        if r["element_id"] in removed_elements:
+            continue
+        scope = r["slide_ids"]
+        records.append({**r, "slide_ids": [s for s in scope if s not in removed_slides]} if scope is not None else r)
+    if records:
+        document["extensions"]["superimposed_layers"] = records
+    else:
+        document["extensions"].pop("superimposed_layers", None)

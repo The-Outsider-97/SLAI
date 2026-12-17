@@ -107,6 +107,8 @@ def _validate(document, *, mode, limits, max_issues):
     if isinstance(document["extensions"], dict) and "datasets" in document["extensions"]:
         from .spt_datasets import validate_store
         run("datasets", lambda: validate_store(document["extensions"]["datasets"]), "/extensions/datasets")
+    from .spt_layers import validate_superimposed
+    run("superimposed layers", lambda: validate_superimposed(document), "/extensions/superimposed_layers")
     from .spt_interactions import validate_document as validate_interactions
     before_interactions = len(issues)
     run("interactions", lambda: validate_interactions(document), "/extensions/session_variables")

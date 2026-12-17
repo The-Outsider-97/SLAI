@@ -194,7 +194,7 @@ class SlideShow:
         elif action == "activate":
             commands = self._scene(self._elapsed())["commands"]
             hit = next((c for c in commands if c["id"] == target and "action" in c), None)
-            if self.blank or hit is None or hit["style"].get("opacity", 1) == 0:
+            if self.blank or hit is None or hit["style"].get("opacity", 1) == 0 or hit.get("superimposed", {}).get("mode") == "click_through":
                 raise ValidationError("This object has no visible slide link.")
             if interactions.is_sequence(hit["action"]):
                 if hit["action"]["trigger"] != "activate":
@@ -274,7 +274,9 @@ class SlideShow:
                     a, b, u = self._outgoing, result["scene"], transition["progress"]
                     if self._reverse:
                         a, b, u = b, a, 1-u
+                    layers = [c for c in result["scene"]["commands"] if c.get("superimposed")]
                     result["scene"] = morph_scene(a, b, spec.get("morph", {}), u)
+                    result["scene"]["commands"] = [c for c in result["scene"]["commands"] if not c.get("superimposed")] + layers
                 else:
                     result.update(transition=transition, outgoing=self._outgoing)
         if presenter:

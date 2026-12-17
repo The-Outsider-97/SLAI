@@ -57,7 +57,7 @@ def _score(a, b, d):
 
 def correspond(source, dest, spec):
     excluded = set(spec.get("exclude", []))
-    a, b = [{c["id"]: c for c in scene["commands"] if c["id"] not in excluded} for scene in (source, dest)]
+    a, b = [{c["id"]: c for c in scene["commands"] if c["id"] not in excluded and not c.get("superimposed")} for scene in (source, dest)]
     pairs, uncertain = [], []
 
     def accept(x, y, why, options=None):
@@ -123,13 +123,14 @@ def _unmatched(c, u, enter, spec, width):
 
 
 def morph_scene(source, dest, spec, progress, matches=None):
+    layers = [c for c in dest["commands"] if c.get("superimposed")]
     if progress <= 0:
-        return source
+        return {**source, "commands": [c for c in source["commands"] if not c.get("superimposed")] + layers}
     if progress >= 1:
         return dest
     u = _ease(progress, spec.get("easing", "linear"))
     matches = matches or correspond(source, dest, spec)
-    a, b = [{c["id"]: c for c in scene["commands"]} for scene in (source, dest)]
+    a, b = [{c["id"]: c for c in scene["commands"] if not c.get("superimposed")} for scene in (source, dest)]
     common = {k: v for k, v in spec.items() if k in COMMON}
     commands = []
     for pair in matches["pairs"]:
@@ -143,7 +144,7 @@ def morph_scene(source, dest, spec, progress, matches=None):
     colors = [_color(scene["background"].get("fill"), "#ffffff") for scene in (source, dest)]
     return {
         **dest,
-        "commands": commands,
+        "commands": commands + layers,
         "background": {"fill": mix_color(*colors, u, spec.get("space", "oklab"))},
         "morph_route": matches,
     }

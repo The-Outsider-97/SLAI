@@ -323,6 +323,12 @@ class SPTDocument:
         with self._lock:
             return deepcopy(self._data["extensions"].get("guides", []))
 
+    @property
+    def superimposed_layers(self):
+        with self._lock:
+            from .spt_layers import superimposed
+            return deepcopy(superimposed(self._data))
+
     def duplicate(self, title=None):
         """Independent identity for a presentation copy. Never inherit a write destination."""
         with self._lock:

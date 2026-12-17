@@ -69,7 +69,7 @@ def _draw_data(command, element, style, theme=None):
         command["data_table"] = spt_charts.table(element["payload"])
 
 
-def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), reduced_motion=False, authored=False, only_track=None, prompts=False, motion=True):
+def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), reduced_motion=False, authored=False, only_track=None, prompts=False, motion=True, _only_objects=None):
     """`motion=False` leaves out the motion layer (shift, zoom, spin and motion paths): the position the property keys set."""
     slides = {s["id"]: s for s in document["slides"]}
     slide = slides.get(slide_id)
@@ -130,8 +130,12 @@ def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), red
             parent_id = parent["parent_id"]
         return item
     from .spt_templates import is_empty_placeholder, master_commands
-    commands = master_commands(document, slide, 1 + document["slide_order"].index(slide_id), len(document["slides"]))
+    from .spt_layers import superimposed
+    overlays = superimposed(document) if _only_objects is None else []
+    promoted = {r["element_id"] for r in overlays}
+    commands = [] if _only_objects is not None else master_commands(document, slide, 1 + document["slide_order"].index(slide_id), len(document["slides"]))
     for object_id in slide["object_ids"]:
+        if object_id in promoted or (_only_objects is not None and object_id not in _only_objects): continue
         if is_empty_placeholder(elements[object_id]) and not prompts: continue   # an unfilled placeholder never shows in a show or export
         element = world(elements[object_id])
         state = animated.get(object_id, {})
@@ -187,10 +191,31 @@ def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), red
         if "typing" in state:
             commands[-1]["typing"] = {"unit": state.get("typing_unit", "letter"), "progress": state["typing"],
                                       "cursor": state.get("typing_cursor", True)}
-    if not authored and any(t.get("property") == "morph" for t in timeline["tracks"]):
+    if _only_objects is None and not authored and any(t.get("property") == "morph" for t in timeline["tracks"]):
         from .spt_morph import apply_morphs
         commands = apply_morphs(commands, timeline, animated)
     commands.sort(key=lambda c: c["z_index"])
+    order = [eid for eid in slide["reading_order"] if eid not in promoted]
+    if overlays:
+        active = [r for r in overlays if r["slide_ids"] is None or slide_id in r["slide_ids"]]
+        wanted = {r["element_id"] for r in active}
+        indexed = {}
+        for source in document["slides"]:
+            ids = wanted.intersection(source["object_ids"])
+            if not ids:
+                continue
+            compiled = compile_slide(document, source["id"], authored=True,
+                                     prompts=prompts and source["id"] == slide_id, _only_objects=ids)
+            for c in compiled["commands"]:
+                indexed[c["id"]] = (c, source["id"])
+        for r in active:
+            eid = r["element_id"]
+            if eid not in indexed:
+                continue
+            c, owner = indexed[eid]
+            c["superimposed"] = {"mode": r["mode"], "source_slide_id": owner}
+            commands.append(c)
+            order.append(eid)
     return {"slide_id": slide_id, "revision": document["revision"], "canvas": deepcopy(document["canvas"]),
             "background": resolve_background(document, slide), "commands": commands,
-            "reading_order": list(slide["reading_order"])}
+            "reading_order": order}

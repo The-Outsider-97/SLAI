@@ -589,6 +589,8 @@ def to_pptx(data, assets):
             return rels[-1][0]
 
         for command in scene["commands"]:
+            if command.get("superimposed"):
+                note(command["id"], "superimposed-layer", "static", "Layer rendered as a slide-local object; persistent identity and input policy are not transferred.")
             number += 1
             if scale != 1:
                 for key in ("x", "y", "width", "height"):
