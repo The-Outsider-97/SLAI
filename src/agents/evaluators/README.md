@@ -90,24 +90,6 @@ flowchart LR
 
 ---
 
-## Independent re-check of other agents' results
-
-`comparative_evaluator.py` recomputes a candidate-versus-baseline result from raw per-case records
-(`block`, `reference`, `candidate`, `baseline`, optional `interval` and `checked` bounds). It imports no
-metric code from the component being checked. Figures that component reports can be passed as `claims`;
-a disagreement gives `claim_mismatch`. Gates live in `comparative_evaluator` in
-`configs/evaluator_config.yaml` (profiles `forecast` and `control`) and a request cannot relax them.
-Missing or malformed evidence raises; too few cases or blocks, or partial intervals, give
-`insufficient_evidence`.
-
-```python
-evaluation_agent.evaluate_independently(records, profile="forecast", claims={"candidate_error": 1.21})
-```
-
-It is run by `python -m benchmarks.prediction.evaluate` and `python -m benchmarks.control.recheck`. It
-checks the records it is given; it cannot tell whether those records were produced honestly or represent
-a real workload.
-
 ## End-to-End Flow
 
 ```mermaid

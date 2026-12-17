@@ -71,9 +71,6 @@ import tempfile
 import time
 import importlib
 import re
-import hashlib
-import json
-import math
 
 from threading import RLock
 from datetime import datetime, timezone
@@ -82,15 +79,12 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 
 from .base_agent import BaseAgent
 from .governance.delegation_guard import check_delegable
-from .governance.agent_gate import governed_execution, gate_after
 from .base.utils.main_config_loader import get_config_section
 from .factory.utils.factory_errors import FactoryError
 from .factory.utils.factory_helpers import *
 from .factory.agent_meta_data import AgentMetaData
 from .factory.factory_cache import FactoryCache
 from .factory.operations import validate_specialist_spec
-from .runtime_contracts import is_retry_safe
-from src.communication.communication_integration import observe_execution
 from src.utils.configuration import bind_config # type: ignore
 from logs.logger import get_logger, PrettyPrinter  # pyright: ignore[reportMissingImports]
 
@@ -471,32 +465,19 @@ class OrchestratorAgent(BaseAgent):
     def _execute_micro_task(self, task_type: str, task_data: Mapping[str, Any]) -> Dict[str, Any]:
         """Route inline micro-tasks to their dedicated handlers.
 
-        Normalization is cheaper than input serialization and is computed directly.
-        Sanitization caches only flat builtin values with lossless keys and
-        detached results. Arbitrary objects retain the uncached handler contract.
+        Micro-tasks are pure transformations; their results are cached by
+        input fingerprint to avoid recomputation on identical requests.
+        Caching is safe because each handler is deterministic.
         """
         try:
             if task_type == "normalize_payload":
                 payload = task_data.get("payload")
-                return self._micro_normalize_payload(payload)
+                cache_key = f"micro:normalize:{hash(repr(payload))}"
+                return self.cache.get_or_set(cache_key, lambda: self._micro_normalize_payload(payload))
             if task_type == "sanitize_payload":
                 payload = task_data.get("payload")
-                if (type(payload) is dict and all(type(k) is str and
-                        type(v) in (str, int, float, bool, type(None)) and
-                        (type(v) is not float or math.isfinite(v))
-                        for k, v in payload.items())):
-                    # Preserve input order: stripping keys can cause collisions,
-                    # and the last input field wins in the sanitizer contract.
-                    encoded = json.dumps(payload, ensure_ascii=True, allow_nan=False,
-                                         separators=(",", ":")).encode("utf-8")
-                    cache_key = "micro:sanitize:" + hashlib.sha256(encoded).hexdigest()
-                    cached = self.cache.get_or_set(cache_key,
-                        lambda: self._micro_sanitize_payload(payload))
-                    # Flat builtin scalar values are immutable; detach only the
-                    # three mutable containers rather than recursively copying.
-                    return {**cached, "sanitized_data": dict(cached["sanitized_data"]),
-                            "dropped_fields": list(cached["dropped_fields"])}
-                return self._micro_sanitize_payload(payload)
+                cache_key = f"micro:sanitize:{hash(repr(payload))}"
+                return self.cache.get_or_set(cache_key, lambda: self._micro_sanitize_payload(payload))
             if task_type == "validate_schema":
                 return self._micro_validate_schema(task_data.get("schema"), task_data.get("data"))
         except Exception as exc:
@@ -615,8 +596,6 @@ class OrchestratorAgent(BaseAgent):
         #    surfaced as structured results because delegation cannot
         #    succeed without a target.
         try:
-            if not action.isidentifier() or action.startswith("_"):
-                raise ValueError("Delegation requires a public action name")
             self._inspect_and_register_sub_agent(specialty, module_path, class_name, specialist_spec=task_data.get("specialist_spec"))
         except FactoryError as fe:
             fe.log()
@@ -635,77 +614,77 @@ class OrchestratorAgent(BaseAgent):
         result = self._delegate_with_retry(specialty, action, params)
 
         # 4. Broadcast outcome.
-        try:
-            self._broadcast_delegation_result(specialty, action, result)
-        except Exception as exc:
-            self._mark_runtime_degraded("telemetry", "broadcast.delegation_result", exc, retryable=False)
-            logger.warning("Delegation completed but result publication failed: %s", exc)
+        self._broadcast_delegation_result(specialty, action, result)
         return result
 
 
     def _delegate_once(self, specialty: str, action: str, params: Any) -> Any:
-        """Acquire once, retry only a capability that guarantees replay safety."""
-        if not isinstance(action, str) or not action.isidentifier() or action.startswith("_"):
-            raise ValueError("Delegation requires a public action name")
+        """Acquire, invoke, and conditionally release one specialist."""
         if self.agent_factory is None:
             raise RuntimeError("AgentFactory is required for delegation")
+
         if not isinstance(params, Mapping):
             raise TypeError("Delegation params must be a mapping")
 
         normalized = self.agent_factory.normalize_agent_type(specialty)
         core_types = set(getattr(self.agent_factory, "DEFAULT_AGENT_SPECS", {}))
+
+        # Core agents remain factory-owned and reusable.
+        # Generated specialists may be explicitly ephemeral.
         ephemeral = self.ttl_recycling and normalized not in core_types
         agent = self.agent_factory.create(normalized, self.shared_memory, _ephemeral=ephemeral)
+
         try:
             # Governed delegation (audit 4.6): only public, class-defined, authorised actions.
             method = check_delegable(
                 agent, target_name=normalized, action=action, caller=getattr(self, "name", "orchestrator")
             )
-            # BaseAgent.execute already owns retries and returned failure handling.
-            owns_retries = isinstance(agent, BaseAgent) and action == "execute"
-            retries = self.max_delegation_retries if is_retry_safe(method, params) and not owns_retries else 0
-            for attempt in range(retries + 1):
-                if attempt:
-                    # Permission may change during backoff. A retry is a new
-                    # invocation and must pass the same authoritative guard.
-                    method = check_delegable(
-                        agent, target_name=normalized, action=action,
-                        caller=getattr(self, "name", "orchestrator"),
-                    )
-                try:
-                    if owns_retries:
-                        return method(**dict(params))
-                    governed_input = params["task_data"] if len(params) == 1 and "task_data" in params else dict(params)
-                    # Direct delegation bypasses BaseAgent.execute, so Communication records it here.
-                    with observe_execution(getattr(agent, "name", None) or normalized, governed_input,
-                                           caller=getattr(self, "name", "orchestrator")):
-                        with governed_execution(normalized, governed_input) as decision:
-                            return gate_after(normalized, governed_input, method(**dict(params)), decision)
-                except PermissionError:
-                    # Authorization and output-release denials are terminal.
-                    raise
-                except Exception as exc:
-                    error = FactoryError.from_exception(exc, operation=action, component=self.name,
-                        context={"specialty": specialty, "attempt": attempt + 1})
-                    if not error.retryable or attempt >= retries:
-                        raise error from exc
-                    delay = self.retry_backoff_seconds * (attempt + 1)
-                    if delay > 0:
-                        time.sleep(delay)
+            return method(**dict(params))
+
         finally:
             if ephemeral:
                 self._release_specialty(normalized, agent)
 
     def _delegate_with_retry(self, specialty: str, action: str, params: Any) -> Any:
-        """Preserve structured errors; the acquired capability owns safe retries."""
-        try:
-            return self._delegate_once(specialty, action, params)
-        except Exception as exc:
-            error = FactoryError.from_exception(exc, operation=action, component=self.name,
-                context={"specialty": specialty})
-            error.log()
-            printer.status("ERROR", f"Delegation to '{specialty}' failed: {error.message}", "error")
-            return error.to_result(agent=self.name, action=action)
+        """Invoke ``call_external`` with bounded retry and structured errors.
+
+        Retries are only attempted for :class:`FactoryError` instances
+        that explicitly declare themselves retryable, or for
+        non-``FactoryError`` exceptions that are wrapped and then
+        re-checked. Backoff uses a linear ramp scaled by the configured
+        ``retry_backoff_seconds``.
+        """
+        last_error: Optional[FactoryError] = None
+        for attempt in range(self.max_delegation_retries + 1):
+            try:
+                return self._delegate_once(specialty, action, params)
+            except FactoryError as fe:
+                last_error = fe
+                if not fe.retryable or attempt >= self.max_delegation_retries:
+                    break
+            except Exception as exc:
+                last_error = FactoryError.from_exception(
+                    exc,
+                    operation=action,
+                    component=self.name,
+                    context={"specialty": specialty, "attempt": attempt + 1},
+                )
+                if attempt >= self.max_delegation_retries:
+                    break
+
+            # Linear backoff between attempts.
+            delay = self.retry_backoff_seconds * (attempt + 1)
+            if delay > 0:
+                time.sleep(delay)
+
+        assert last_error is not None  # guaranteed by loop construction
+        last_error.log()
+        printer.status(
+            "ERROR",
+            f"Delegation to '{specialty}' failed: {last_error.message}",
+            "error",
+        )
+        return last_error.to_result(agent=self.name, action=action)
 
 
     def _release_specialty(self, specialty: str, instance: Any) -> None:
@@ -1003,7 +982,9 @@ class OrchestratorAgent(BaseAgent):
 
     def _broadcast_delegation_result(self, specialty: str, action: str, result: Any) -> None:
         """Publish the outcome of a delegation attempt."""
-        status = "failed" if self._is_failure_result(result) else "success"
+        status = "success"
+        if isinstance(result, Mapping):
+            status = str(result.get("status", "success"))
 
         self.broadcast(
             f"{self._coordination_key}:result",

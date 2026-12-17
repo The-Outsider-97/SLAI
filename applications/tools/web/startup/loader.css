@@ -1,24 +1,17 @@
 dialog.slai-startup[open] {
   position: fixed;
   inset: 0;
-  /* The loader is the whole window, never a panel inside it: a width cap here boxed in the window-sized logo and gave it a scrollbar. */
-  box-sizing: border-box;
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  max-height: none;
-  margin: 0;
-  overflow: auto;
+  margin: auto;
   border: 0;
   padding: 24px;
   display: grid;
   justify-items: center;
-  align-content: safe center;
   gap: 20px;
   background: #121318;
   color: #e0e1e6;
   font: 500 12px/1.5 monospace;
   text-align: center;
+  max-width: min(90vw, 38em);
 }
 .slai-startup::backdrop { background: #121318; }
 .slai-startup p { margin: 0; }
@@ -43,7 +36,7 @@ dialog.slai-startup[open] {
 }
 .slai-startup progress { width: min(16em, 70vw); height: 4px; accent-color: #ebcd48; }
 /* The branded layout of applications that report real start-up stages (data-variant="branded"): logo orb, status line, progress bar, name, tagline. */
-dialog.slai-startup-live[open] { transition: opacity .2s ease; }
+dialog.slai-startup-live[open] { width: min(90vw, 32em); max-width: none; transition: opacity .2s ease; }
 .slai-startup-live::backdrop { transition: opacity .2s ease; }
 .slai-startup-live .spadra-startup-content { display: grid; justify-items: center; gap: 18px; }
 .slai-startup-live .spadra-startup-content h1 { margin: 0; font: 600 22px/1.2 system-ui, sans-serif; letter-spacing: .02em; }

@@ -17,8 +17,6 @@ kafka-python  # provides kafka
 librosa
 lz4
 matplotlib  # provides mpl_toolkits
-fonttools>=4.40  # SPT OpenType outlines
-uharfbuzz>=0.39  # SPT OpenType shaping and cluster positioning
 Metaphone  # provides metaphone
 networkx
 numpy

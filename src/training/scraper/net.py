@@ -25,11 +25,6 @@ class Blocked(FetchError):
     """Refused for policy reasons (robots.txt, host not allowed, scheme, size)."""
 
 
-class HostUnavailable(FetchError):
-    """The host could not be checked just now (robots.txt unreadable). Nothing is wrong with the
-    item itself: try it again later."""
-
-
 @dataclass
 class Response:
     url: str
@@ -40,11 +35,10 @@ class Response:
 
 
 class _Redirects(urllib.request.HTTPRedirectHandler):
-    def __init__(self, check, secure):
-        self.check, self.secure = check, secure
+    def __init__(self, check):
+        self.check = check
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        newurl = self.secure(newurl)
         self.check(newurl)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -53,7 +47,7 @@ class HttpClient:
     def __init__(self, *, allowed_hosts: Iterable[str], user_agent: str = USER_AGENT, min_interval: float = 1.0,
                  timeout: float = 30.0, max_bytes: int = 50_000_000, max_attempts: int = 4,
                  respect_robots: bool = True, allow_http_hosts: Iterable[str] = (), sleep=time.sleep,
-                 clock=time.monotonic, robots_retry_s: float = 600.0):
+                 clock=time.monotonic):
         self.allowed = {h.lower() for h in allowed_hosts}
         self.ua, self.min_interval, self.timeout = user_agent, float(min_interval), timeout
         self.max_bytes, self.max_attempts = int(max_bytes), int(max_attempts)
@@ -64,21 +58,11 @@ class HttpClient:
         self._robots: dict[str, Optional[urllib.robotparser.RobotFileParser]] = {}
         self._crawl_delay: dict[str, float] = {}
         self._lock = threading.Lock()
-        self.robots_retry_s = float(robots_retry_s)
-        self._robots_failed: dict[str, float] = {}
-        self._opener = urllib.request.build_opener(_Redirects(self._check_url, self._secure))
+        self._opener = urllib.request.build_opener(_Redirects(self._check_url))
         self.requests = 0
         self.robots_note: dict[str, str] = {}
 
     # -- policy ---------------------------------------------------------------------------
-    def _secure(self, url: str) -> str:
-        """Follow a redirect to plain http over https instead (never the other way round)."""
-        parts = urllib.parse.urlsplit(url)
-        if parts.scheme != "http" or (parts.hostname or "").lower() in self.http_ok:
-            return url
-        netloc = parts.netloc[:-3] if parts.netloc.endswith(":80") else parts.netloc
-        return urllib.parse.urlunsplit(("https", netloc, parts.path, parts.query, parts.fragment))
-
     def _check_url(self, url: str) -> urllib.parse.SplitResult:
         parts = urllib.parse.urlsplit(url)
         host = (parts.hostname or "").lower()
@@ -96,27 +80,20 @@ class HttpClient:
         parts = urllib.parse.urlsplit(url)
         origin = f"{parts.scheme}://{parts.netloc}"
         if origin not in self._robots:
-            if self._clock() < self._robots_failed.get(origin, float("-inf")):
-                return False
             rp = urllib.robotparser.RobotFileParser()
             try:
                 resp = self._get(origin + "/robots.txt", cap=512_000, attempts=2)
-            except FetchError as exc:
-                # 404/410 = no robots file = allowed. Any other failure keeps us out (fail closed),
-                # but only for a while: one bad moment must not shut a host out for the whole run.
-                if exc.status not in (404, 410):
-                    self._robots_failed[origin] = self._clock() + self.robots_retry_s
-                    self.robots_note[origin] = f"robots.txt could not be read (HTTP {exc.status or 'network error'}: {exc}); failing closed"
-                    return False
-                self._robots[origin] = None
-            else:
                 rp.parse(resp.body.decode("utf-8", "replace").splitlines())
                 self._robots[origin] = rp
                 delay = rp.crawl_delay(self.ua)
                 if delay:
                     self._crawl_delay[parts.netloc] = float(delay)
-            self._robots_failed.pop(origin, None)
-            self.robots_note.pop(origin, None)
+            except FetchError as exc:
+                # 404/410 = no robots file = allowed; any other failure = stay out (fail closed).
+                self._robots[origin] = None if exc.status in (404, 410) else rp
+                if exc.status not in (404, 410):
+                    rp.disallow_all = True
+                    self.robots_note[origin] = f"robots.txt could not be read (HTTP {exc.status or 'network error'}: {exc}); failing closed"
         rp = self._robots[origin]
         return True if rp is None else rp.can_fetch(self.ua, url)
 
@@ -180,7 +157,5 @@ class HttpClient:
         if not self.robots_allows(url):
             parts = urllib.parse.urlsplit(url)
             note = self.robots_note.get(f"{parts.scheme}://{parts.netloc}")
-            if note:  # unreadable, not refused
-                raise HostUnavailable(note, retryable=True)
-            raise Blocked(f"robots.txt disallows {url}")
+            raise Blocked(note or f"robots.txt disallows {url}")
         return self._get(url, cap=cap, headers=headers)

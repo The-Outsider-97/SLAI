@@ -1,9 +1,11 @@
+import importlib.util
+import sys
 from pathlib import Path
 import tempfile
+import types
 import unittest
-from src.agents.execution import command_gateway as gw
-from src.agents.execution import execution_guard as guard
-from src.agents.execution import execution_boundary as boundary
+
+from src.agents.execution import command_gateway as gw, execution_guard as guard, execution_boundary as boundary
 
 class Auth:
     def __init__(self): self.allowed = True

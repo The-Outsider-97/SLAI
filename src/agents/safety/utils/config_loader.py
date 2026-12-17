@@ -1,4 +1,3 @@
-from copy import deepcopy
 import threading
 import time
 import yaml # type: ignore
@@ -155,7 +154,7 @@ def load_global_config(config_path: Optional[Union[str, Path]] = None, *, force_
             logger.debug(f"Using cached configuration from {abs_path_str}")
 
         # Return a copy to avoid accidental mutation of the cache
-        return deepcopy(_config_cache["data"] or {})
+        return dict(_config_cache["data"] or {})
 
 
 def reload_config(config_path: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
@@ -210,11 +209,11 @@ def get_config_section(section_name: str, config: Optional[Dict[str, Any]] = Non
         config = load_global_config(config_path)
     section = config.get(section_name)
     if section is None:
-        return deepcopy(default or {})
+        return dict(default or {})
     if not isinstance(section, dict):
         logger.warning(f"Config section '{section_name}' is not a dictionary, returning default")
-        return deepcopy(default or {})
-    return deepcopy(section)
+        return dict(default or {})
+    return dict(section)
 
 
 __all__ = [

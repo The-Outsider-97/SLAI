@@ -126,8 +126,6 @@ agent_factory:
       optimization_agent: optimization
       negotiation_agent: negotiation
       experimentation_agent: experimentation
-      control_agent: control
-      prediction_agent: prediction
       reasoning_agent: reasoning
       evaluation_agent: evaluation
       simulation_agent: simulation
@@ -178,12 +176,6 @@ agent_factory:
       experimentation:
         torch_required: false
         notes: "ExperimentationAgent is a torch-free façade; design, statistics, validity and evidence logic are owned by the Experimentation subsystem."
-      control:
-        torch_required: false
-        notes: "ControlAgent is a torch-free façade; control laws, estimation, constraints and sessions are owned by the Control subsystem."
-      prediction:
-        torch_required: false
-        notes: "PredictionAgent is a torch-free façade; models, uncertainty, backtesting and reconciliation are owned by the Prediction subsystem."
       network:
         torch_required: false
         notes: "Network transport/routing/reliability stack is torch-free."
@@ -281,14 +273,6 @@ agent_factory:
         module_path: src.agents.experimentation_agent
         class_name: ExperimentationAgent
         capabilities: [experimentation, experimental_design, power_analysis, randomization, hypothesis_testing, replication, evidence_synthesis]
-      control:
-        module_path: src.agents.control_agent
-        class_name: ControlAgent
-        capabilities: [feedback_control, state_estimation, predictive_control, system_identification, trajectory_tracking]
-      prediction:
-        module_path: src.agents.prediction_agent
-        class_name: PredictionAgent
-        capabilities: [forecasting, trajectory_estimation, time_to_event, uncertainty_quantification, outcome_reconciliation]
       optimization:
         module_path: src.agents.optimization_agent
         class_name: OptimizationAgent
@@ -463,13 +447,6 @@ adaptive_agent:
   learning_guidance_prefix: "learning:guidance"
   consume_learning_guidance: true
   learning_guidance_min_evidence: 3
-  # Prediction advisories (needs prediction_agent.publish_advisory). A degraded advisory only stops
-  # learned guidance from overriding the policy; it never selects a skill.
-  consume_prediction_advisory: false
-  prediction_advisory_prefix: "prediction:advisory"
-  prediction_advisory_tenant: "default"
-  prediction_advisory_targets: {}       # task_type: target_id (default: the task type itself)
-  prediction_advisory_max_age_seconds: 86400
 
 
 alignment_agent:
@@ -1892,85 +1869,6 @@ negotiation_agent:
   max_lifetime_seconds: null
   max_message_bytes: null
   timeout_seconds: 30
-  metrics_enabled: true
-
-control_agent:
-  enabled: true
-  strict_validation: true
-  # Advisory and simulation operations only. Dispatch operations (request_dispatch_authorization,
-  # dispatch_proposal, reconcile_dispatch) are deliberately absent; live control also needs
-  # live.enabled in src/agents/control/configs/control_config.yaml and trusted runtime bindings.
-  allowed_operations:
-    - register_system
-    - initialize_controller
-    - get_status
-    - estimate_state
-    - compute_input
-    - track_trajectory
-    - confirm_applied
-    - analyze_stability
-    - identify_system
-    - evaluate_constraints
-    - evaluate_controller
-    - pause_session
-    - reset_session
-    - close_session
-  default_tenant_id: "default"
-
-  # Only ids, status, revision and mode are published; never measurements, states, inputs or models.
-  shared_memory_enabled: true
-  publish_shared_summaries: true
-  shared_summary_key_prefix: "control_agent.session"
-  shared_latest_key: "control_agent.latest"
-  shared_event_topic: "control.events"
-  shared_memory_ttl_seconds: 86400
-
-  # Agent-level runtime caps. They can only narrow, never widen, the subsystem's own limits.
-  max_sessions: null
-  max_horizon: null
-  max_rollout_steps: null
-  max_payload_items: null
-  timeout_seconds: null
-  metrics_enabled: true
-
-prediction_agent:
-  enabled: true
-  strict_validation: true
-  # Forecasts are advisory: no operation executes anything.  delete_prediction is deliberately
-  # absent; add it only for a host that handles retention requests through this agent.
-  allowed_operations:
-    - predict
-    - backtest
-    - evaluate_predictions
-    - submit_outcome
-    - get_prediction
-    - get_model_status
-    - get_predictive_health
-    - calibrate
-  default_tenant_id: "default"
-
-  # Only ids, status and configuration revision are published; never inputs, forecasts or outcomes.
-  shared_memory_enabled: true
-  publish_shared_summaries: true
-  shared_summary_key_prefix: "prediction_agent.forecast"
-  shared_latest_key: "prediction_agent.latest"
-  shared_event_topic: "prediction.events"
-  shared_memory_ttl_seconds: 86400
-
-  # Connections to other agents. Off by default because they publish more than ids.
-  publish_advisory: false               # per-target freshness/reliability that Adaptive may read
-  advisory_include_distribution: false  # also include the first forecast step
-  advisory_key_prefix: "prediction:advisory"
-  publish_learning_evidence: false      # aggregate forecast error to Learning; never a reward
-  learning_inbox_key: "learning:signals:inbox"
-
-  # Agent-level runtime caps. They can only narrow, never widen, the subsystem's own limits.
-  max_history: null
-  max_horizon: null
-  max_concurrency: null
-  max_payload_items: null
-  max_forecasts_indexed: null
-  timeout_seconds: null
   metrics_enabled: true
 
 experimentation_agent:
