@@ -204,7 +204,7 @@ def test_browser_author_link_retime_sequence_and_present_from_current(browser):
         expect(page.locator("#slideList .thumb .slide-text").first).to_be_attached()
         page.locator("#layers [data-row]", has_text="Explore the entrance").first.locator(".layer-name").click()
         expect(page.locator("#objectText")).to_have_value("Explore the entrance →")
-        page.locator("#linkTarget").select_option(index=3)
+        page.locator("#linkTarget").select_option(label="3 · Review decision")  # by name: the list also holds non-slide actions
         page.locator("#animations summary").click()
         page.locator("#effect").select_option("fade-out")
         page.locator("#addEffect").click()

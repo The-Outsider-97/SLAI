@@ -164,7 +164,10 @@ def test_offline_web_page_carries_every_client_module_it_imports():
         pytest.skip("Run npm run build in applications/spt first")
     page = share._web_page(SPTDocument.new(), client)
     assert b"spt:textmodel" in (page if isinstance(page, bytes) else page.encode())
+    # Every module the page carries may import only modules the page also carries, at any depth.
+    carried = {(client / "js" / path).resolve() for _, path in share._MODULES}
+    carried.add((client / "js" / "spt/src/client/kit.js").resolve())  # the page maps kit.js to the shared DOM helpers
     for _, path in share._MODULES:
-        if path.startswith("spt/"):
-            source = (client / "js" / path).read_text(encoding="utf-8")
-            assert not re.findall(r'from "\./(?!kit|scene|paint|textmodel|transitions)[^"]+"', source), path
+        module = client / "js" / path
+        for target in re.findall(r'from "(\.{1,2}/[^"]+)"', module.read_text(encoding="utf-8")):
+            assert (module.parent / target).resolve() in carried, f"{path} imports {target}, which the web page does not carry"
