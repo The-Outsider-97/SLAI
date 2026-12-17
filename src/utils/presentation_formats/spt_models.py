@@ -88,7 +88,7 @@ def render_data(raw):
             warnings = set()
             if result.skipped:
                 warnings.add("Non-surface geometry is not drawn in the 3D view.")
-            if doc.animation:
+            if doc.animation():
                 warnings.add("Internal SGEO animation is retained but not evaluated by this 3D view.")
             for eid, mesh in result.meshes.items():
                 item = items[eid]
@@ -118,3 +118,11 @@ def camera_change(config, old, target):
     return {"yaw": ((old["yaw"]+yaw+180) % 360)-180,
             "pitch": max(-85, min(85, old["pitch"]+pitch)),
             "zoom": max(.25, min(4, old["zoom"]*zoom))}
+
+
+def validate_new_assets(before, after, assets):
+    """New immutable view assets are checked before a native transaction publishes."""
+    old = {e["payload"]["asset_id"] for e in before["elements"].values() if model_view(e) is not None}
+    new = {e["payload"]["asset_id"] for e in after["elements"].values() if model_view(e) is not None}
+    for key in new - old:
+        render_data(assets[key])

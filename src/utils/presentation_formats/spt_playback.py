@@ -71,6 +71,8 @@ class SlideShow:
     def _enter(self, slide_id, elapsed=0.0, clicks=()):
         if slide_id not in self._slides:
             raise ReferenceError("slide does not exist")
+        if self.ended:
+            self._reset_dynamic_clock()
         self.slide_id = slide_id
         self._visits += 1
         self._slide = self.document.slide_details(slide_id, include_elements=False)

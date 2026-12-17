@@ -151,6 +151,8 @@ class SPTDocument:
                                             operation_id=operation_id)
             self._guard_motion(work)
             validate_document(work).raise_for_errors()
+            from .spt_models import validate_new_assets
+            validate_new_assets(self._data, work, self._assets)
             if amend:
                 if not self._undo or self._redo or expected_revision != self.revision:
                     raise ConflictError("No current edit to amend.")
@@ -278,6 +280,8 @@ class SPTDocument:
             ops = operations(ids) if callable(operations) else operations
             work, result = apply_operations(work, ops, expected_revision=expected_revision)
             validate_document(work).raise_for_errors()
+            from .spt_models import validate_new_assets
+            validate_new_assets(self._data, work, staged_assets)
             self._undo.append((self._data, self._assets))
             self._undo = self._undo[-self._history_limit:]
             self._data, self._assets = work, staged_assets
@@ -411,6 +415,8 @@ class SPTDocument:
                 work["assets"].setdefault(asset_id, deepcopy(record)); staged_assets.setdefault(asset_id, raw)
             work, result = apply_operations(work, [*also, operation], expected_revision=expected_revision)
             validate_document(work).raise_for_errors()
+            from .spt_models import validate_new_assets
+            validate_new_assets(self._data, work, staged_assets)
             self._undo.append((deepcopy(self._data), deepcopy(self._assets))); self._undo = self._undo[-self._history_limit:]
             self._data, self._assets = work, staged_assets; self._redo.clear()
             return result

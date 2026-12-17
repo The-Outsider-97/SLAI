@@ -87,6 +87,10 @@ def _validate(document, *, mode, limits, max_issues):
                 or not isinstance(record.get("sha256"), str) or asset_id != "sha256-" + record.get("sha256", "")
                 or type(record.get("length")) is not int or record["length"] < 0):
             issues.append(Issue("error", ValidationError.code, "invalid content-addressed asset record", f"/assets/{asset_id}"))
+    from .spt_models import model_view, MIME
+    models = [e for e in document["elements"].values() if model_view(e) is not None]
+    if len(models) > 16 or len({e["payload"].get("asset_id") for e in models}) > 8:
+        issues.append(Issue("error", "spt.resource_limit", "At most 16 dynamic model objects and 8 distinct 3D assets are supported.", "/elements"))
     for eid, element in document["elements"].items():
         run("element", lambda e=element, i=eid: validate_element(e, asset_ids=asset_ids) if e.get("id") == i else (_ for _ in ()).throw(ValidationError("element key/id mismatch")), f"/elements/{eid}")
         if element.get("kind") in {"image", "sdrw"} and element.get("payload",{}).get("visual"):
@@ -95,7 +99,6 @@ def _validate(document, *, mode, limits, max_issues):
             mime = document["assets"].get(key,{}).get("media_type")
             if mime not in MIMES.values() or (mime == SDRW) != (element["kind"] == "sdrw"):
                 issues.append(Issue("error",ValidationError.code,"Visual asset and object type disagree.",f"/elements/{eid}"))
-        from .spt_models import model_view, MIME
         if model_view(element) is not None and document["assets"].get(element["payload"].get("asset_id"), {}).get("media_type") != MIME:
             issues.append(Issue("error", ValidationError.code, "3D model requires a native SGEO asset.", f"/elements/{eid}"))
         action = element.get("action")
