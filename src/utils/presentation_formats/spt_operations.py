@@ -3,15 +3,20 @@ from __future__ import annotations
 
 from copy import deepcopy
 
+from . import spt_data_ops
 from .spt_morph_spec import remap_transition
 
 from .spt_animations import validate_track
 from .spt_clipboard import paste_elements, paste_slide, paste_slides
 from .spt_effects import effect_tracks
 from .spt_elements import edit_text, new_element, shape_payload, text_payload, validate_element
+from . import spt_shapes
+from .spt_keys import apply_preset, edit_keys, paint_animation, paste_keys, update_tracks
 from .spt_groups import dissolve_leftover, group, is_plain, ungroup
+from .spt_layers import place, reparent
 from .spt_margins import fit_guides, fit_margins, set_guides, validate_margins
-from .spt_paths import OPTIONS as PATH_OPTIONS, set_path, set_paths
+from .spt_paths import OPTIONS as PATH_OPTIONS, convert_keys_to_path, convert_path_to_keys, set_path, set_paths
+from .spt_richtext import format_paragraphs, format_range, normalise, replace as replace_text
 from .spt_slides import new_slide
 from .spt_templates import _drop_unused, add_placeholder, apply_template, new_slide_with, restore_placeholder, set_slide_layout, use_placeholder
 from .spt_sound import sound_refs, validate_sound
@@ -95,6 +100,15 @@ def _arrange(work, operation):
     return ids
 
 
+def _text_target(work, operation):
+    element = work["elements"].get(operation.get("element_id"))
+    if element is None or element["kind"] not in {"shape", "text"}: raise ValidationError("select text or a shape")
+    if element["locked"]: raise ConflictError("element is locked")
+    if "paragraphs" not in element["payload"]:
+        element["payload"].update(text_payload())
+    return element
+
+
 def apply_operations(document, operations, *, expected_revision=None, operation_id=None):
     if expected_revision is not None and document["revision"] != expected_revision:
         raise ConflictError("stale presentation revision", context={"expected": expected_revision,
@@ -126,6 +140,11 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
                 copied = deepcopy(work["elements"][eid]); copied["id"] = new_id(); mapping[eid] = copied["id"]
                 copied.setdefault("lineage", eid)
                 work["elements"][copied["id"]] = copied; changed.add(copied["id"])
+            for copied_id in mapping.values():
+                copied = work["elements"][copied_id]
+                if copied["kind"] == "connector":
+                    from .spt_connectors import rebind
+                    copied["payload"] = rebind(copied["payload"], mapping, copied["bounds"])
             for copied_id in mapping.values():
                 parent = work["elements"][copied_id]["parent_id"]
                 if parent in mapping: work["elements"][copied_id]["parent_id"] = mapping[parent]
@@ -183,6 +202,52 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
             slide["object_ids"].append(element["id"])
             slide["reading_order"].append(element["id"])
             changed.add(element["id"])
+        elif op == "insert_shape":
+            slide = _slide(work, operation["slide_id"])
+            kind = operation.get("kind", "rectangle")
+            frame = operation["bounds"]
+            if "outline" in operation:       # a shape the person saved for reuse: its outline, not a preset
+                outline = operation["outline"]
+                payload = {"shape": "custom", "geometry": outline["geometry"], **({"contours": outline["contours"]} if outline.get("contours") else {})}
+                label, note, style = operation.get("name") or "Shape", "Custom shape", operation.get("style")
+            else:
+                if kind not in spt_shapes.CATALOG: raise ValidationError(f"Unknown shape “{kind}”.")
+                payload = spt_shapes.shape_payload(kind, operation.get("params"), frame["width"], frame["height"])
+                label, note = operation.get("name") or spt_shapes.CATALOG[kind]["label"], spt_shapes.CATALOG[kind]["description"]
+                style = spt_shapes.style_for(kind, operation.get("style"))
+            text = operation.get("text") or None
+            if text:
+                payload.update(edit_text(text_payload(), text.replace("\r\n", "\n").replace("\r", "\n")))
+            element = new_element("shape", frame, element_id=operation.get("element_id"), name=label, payload=payload, style=style,
+                                  role="paragraph" if text else "image", alt_text=None if text else note)
+            element = validate_element(element, asset_ids=set(work["assets"]))
+            if element["id"] in work["elements"]: raise ConflictError("element id already exists")
+            work["elements"][element["id"]] = element
+            slide["object_ids"].append(element["id"]); slide["reading_order"].append(element["id"])
+            changed.add(element["id"])
+        elif op in {"set_shape_params", "convert_shape_to_outline"}:
+            ids = operation.get("element_ids") or [operation["element_id"]]
+            if not ids or len(set(ids)) != len(ids) or len(ids) > 500: raise ValidationError("Choose the shapes to change.")
+            for eid in ids:
+                item = work["elements"].get(eid)
+                if item is None: raise ReferenceError("element does not exist")
+                if item["locked"]: raise ConflictError("element is locked")
+                if item["kind"] != "shape": raise ValidationError("Only shapes have an outline.")
+                if op == "convert_shape_to_outline":
+                    spt_shapes.convert_to_outline(item)
+                else:
+                    kind = operation.get("shape") or item["payload"].get("shape")
+                    if kind not in spt_shapes.CATALOG or item["payload"].get("shape") == "custom" and not operation.get("shape"):
+                        raise ValidationError("This outline has no parameters. Choose a shape from the gallery to replace it.")
+                    specs = spt_shapes.CATALOG[kind]["params"]
+                    # a new shape keeps the settings it shares with the old one (a shaft, a slant) while they fit its range
+                    kept = {k: v for k, v in item["payload"].get("params", {}).items() if k in specs and specs[k]["min"] <= v <= specs[k]["max"]}
+                    wanted = {**kept, **(operation.get("params") or {})}
+                    item["payload"] = spt_shapes.shape_payload(kind, wanted, item["bounds"]["width"], item["bounds"]["height"], item["payload"])
+                    if operation.get("shape"):
+                        item["name"] = spt_shapes.CATALOG[kind]["label"] if item["name"] in {c["label"] for c in spt_shapes.CATALOG.values()} else item["name"]
+                    validate_element(item, asset_ids=set(work["assets"]))
+                changed.add(eid)
         elif op == "update_element":
             eid = operation["element_id"]
             if eid not in work["elements"]: raise ReferenceError("element does not exist")
@@ -199,7 +264,12 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
                     for part in [paragraph, *paragraph["runs"]]:
                         if "font_size" in part.get("style", {}):
                             part["style"]["font_size"] = max(1, min(1000, part["style"]["font_size"]*factor))
-            work["elements"][eid].update(updates); validate_element(work["elements"][eid], asset_ids=set(work["assets"])); changed.add(eid)
+            before = deepcopy(item)
+            work["elements"][eid].update(updates)
+            spt_shapes.reconcile(before, work["elements"][eid])
+            checked = validate_element(work["elements"][eid], asset_ids=set(work["assets"]))
+            work["elements"][eid]["style"] = checked["style"]          # gradient stops get their stable ids here
+            changed.add(eid)
         elif op == "remove_element":
             eid = operation["element_id"]
             if eid not in work["elements"]: raise ReferenceError("element does not exist")
@@ -218,6 +288,8 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
                         removing.add(child)
                         pending.append(child)
             parent = work["elements"][eid]["parent_id"]
+            from .spt_connectors import detach
+            detach(work, removing)
             for slide in work["slides"]:
                 slide["object_ids"] = [i for i in slide["object_ids"] if i not in removing]
                 slide["reading_order"] = [i for i in slide["reading_order"] if i not in removing]
@@ -240,6 +312,45 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
             if element["kind"] == "shape" and element["accessibility"]["role"] in {"paragraph", "decorative"}:
                 element["accessibility"]["role"] = "paragraph" if operation["text"] else "decorative"
             changed.add(element["id"])
+        elif op == "set_rich_text":
+            element = _text_target(work, operation)
+            paragraphs = operation.get("paragraphs")
+            if not isinstance(paragraphs, list) or not paragraphs or len(paragraphs) > 10000:
+                raise ValidationError("give the paragraphs of the text")
+            for paragraph in paragraphs:
+                if not isinstance(paragraph, dict) or not isinstance(paragraph.get("runs"), list) or set(paragraph) - {"runs", "style"}:
+                    raise ValidationError("a paragraph has runs and a style")
+                if any(not isinstance(run, dict) or not isinstance(run.get("text"), str) or set(run) - {"text", "style"} for run in paragraph["runs"]):
+                    raise ValidationError("a run has text and a style")
+            element["payload"] = {**element["payload"], "paragraphs": normalise(json_safe(paragraphs))}
+            if element["kind"] == "shape" and element["accessibility"]["role"] in {"paragraph", "decorative"}:
+                element["accessibility"]["role"] = "paragraph" if any(r["text"] for p in paragraphs for r in p["runs"]) else "decorative"
+            changed.add(element["id"])
+        elif op in {"format_text", "format_paragraphs"}:
+            element = _text_target(work, operation)
+            style = operation.get("style")
+            if not isinstance(style, dict) or not style: raise ValidationError("give the style to apply")
+            paragraphs = element["payload"]["paragraphs"]
+            element["payload"] = {**element["payload"], "paragraphs": (format_range(paragraphs, operation.get("start"), operation.get("end"), style)
+                                  if op == "format_text" else format_paragraphs(paragraphs, operation.get("paragraphs"), style))}
+            changed.add(element["id"])
+        elif op == "find_replace":
+            scope = operation.get("scope", "slide")
+            if scope not in {"slide", "deck"}: raise ValidationError("scope is slide or deck")
+            slides = [_slide(work, operation["slide_id"])] if scope == "slide" else work["slides"]
+            total, skipped = 0, 0
+            for slide in slides:
+                for eid in slide["object_ids"]:
+                    element = work["elements"][eid]
+                    if element["kind"] not in {"text", "shape"} or "paragraphs" not in element["payload"]: continue
+                    done, count = replace_text(element["payload"]["paragraphs"], operation.get("find"), operation.get("replace", ""),
+                                               case_sensitive=bool(operation.get("case_sensitive")), whole_word=bool(operation.get("whole_word")))
+                    if not count: continue
+                    if element["locked"]:
+                        skipped += count; continue
+                    element["payload"] = {**element["payload"], "paragraphs": done}; changed.add(eid); total += count
+            if not total: raise ValidationError("Nothing matched" + (f"; {skipped} in locked objects were left alone" if skipped else ""))
+            if skipped: warnings.append(f"{skipped} match(es) in locked objects were left alone.")
         elif op == "set_slide_link":
             element = work["elements"].get(operation["element_id"])
             if element is None: raise ReferenceError("element does not exist")
@@ -356,6 +467,18 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
             else:
                 set_paths(slide, targets, operation["points"], work["canvas"], **options)
             changed.add(slide["id"])
+        elif op in {"convert_path_to_keyframes", "convert_keyframes_to_path"}:
+            slide = _slide(work, operation["slide_id"])
+            target = operation["element_id"]
+            if target not in slide["object_ids"]: raise ReferenceError("element is not on this slide")
+            if work["elements"][target]["locked"]: raise ConflictError("element is locked")
+            (convert_path_to_keys if op == "convert_path_to_keyframes" else convert_keys_to_path)(slide, target, work["canvas"])
+            changed.add(slide["id"])
+        elif op in {"edit_keys", "paste_keys", "paint_animation", "apply_motion_preset", "update_tracks"}:
+            slide = _slide(work, operation["slide_id"])
+            handler = {"edit_keys": edit_keys, "paste_keys": paste_keys, "paint_animation": paint_animation,
+                       "apply_motion_preset": apply_preset, "update_tracks": update_tracks}[op]
+            changed.update(handler(slide, work, operation))
         elif op == "set_effect_sound":
             slide = _slide(work, operation["slide_id"])
             track = next((t for t in slide["timeline"]["tracks"] if t["id"] == operation["track_id"]), None)
@@ -378,6 +501,13 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
             else:
                 changed.update(ungroup(work, slide, operation["element_ids"]))
             changed.add(slide["id"])
+        elif op in {"place_elements", "set_parent"}:
+            slide = _slide(work, operation["slide_id"])
+            if op == "place_elements":
+                changed.update(place(work, slide, operation["element_ids"], operation.get("target_id"), operation.get("position")))
+            else:
+                changed.update(reparent(work, slide, operation["element_ids"], operation.get("parent_id")))
+            changed.add(slide["id"])
         elif op == "rotate_elements":
             slide = _slide(work, operation["slide_id"])
             changed.update(turn(work, slide, operation["element_ids"], operation["delta"], operation.get("pivot")))
@@ -391,9 +521,13 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
             else:
                 work["extensions"].pop("margins", None)
             changed.add(work["document_id"])
+        elif op in spt_data_ops.OPS:
+            spt_data_ops.apply(work, operation, changed)
         elif op == "set_theme":
             work["theme"] = json_safe(operation["theme"]); changed.add(work["document_id"])
         else: raise ValidationError(f"unsupported presentation operation: {op}")
+    from .spt_connectors import refresh as refresh_connectors
+    refresh_connectors(work)
     def visuals(data):
         art = [o for owner in (*data["masters"], *data["layouts"]) for o in owner.get("objects", [])]
         return {e["payload"].get("asset_id") for e in (*data["elements"].values(), *art) if e["kind"] in {"image", "sdrw"}}

@@ -20,7 +20,8 @@ const api=createClient({slug:"spt",base});
 setAssetSource(id=>base+"/images/"+id);
 const link=document.querySelector<HTMLAnchorElement>('a[target="spt-audience"]')!;
 if(sid){link.href="/present.html?audience=1&sid="+encodeURIComponent(sid);link.target="spt-audience-"+sid;}
-const exit=()=>{if(queryParams.has("window"))window.close();else location.replace("/");};
+const exit=()=>{if(queryParams.has("window"))window.close();else location.replace("/?resume=1");};   // back to the project that was open, not to Home
+
 const audience = new URLSearchParams(location.search).has("audience");
 document.body.classList.toggle("audience", audience);
 $("console").hidden = audience;

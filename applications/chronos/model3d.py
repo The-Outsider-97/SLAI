@@ -188,7 +188,7 @@ def board_pack(style: str, size: int, directory: Path | None = None) -> dict[str
 
 
 def pieces_pack(style: str, directory: Path | None = None) -> dict[str, Any]:
-    """All six pieces of ``style``: ``pieces["strategos:1"]`` is Player 2's Strategos, standing on its origin and facing +Y."""
+    """All eight pieces of ``style``: ``pieces["strategos:1"]`` is Player 2's Strategos, standing on its origin and facing +Y."""
     if style not in M.STYLES:
         raise ModelError("unknown board style")
     directory = directory or M.default_dir()

@@ -114,9 +114,21 @@ def _blank_layout():
     return _layout("blank")
 
 
+# Series colours for charts and diagrams, per template: apart from each other for colour-blind readers and in the template's own spirit.
+CHART_COLOURS = {
+    "Executive Red": ["#C8102E", "#2F3A4A", "#D9A400", "#6B8EAD", "#8E0B21", "#9AA0A6", "#4F7F5F", "#E85D75"],
+    "Creative Studio": ["#E0A000", "#1E1E1E", "#FF6A3D", "#4A8FA8", "#8A6BBE", "#6E6A5E", "#5B9A5B", "#C94F7C"],
+    "Organic Earth": ["#B5651D", "#7A8450", "#4A3022", "#D9B382", "#6C8EA4", "#A04B4B", "#8A7260", "#C9A227"],
+    "Architectural Minimal": ["#1A1A1A", "#7E8F9E", "#C8793B", "#5B8F7B", "#8C8C86", "#9A6B9E", "#B5A642", "#4F6D8F"],
+}
+
+
 def _theme(name, colors, heading, body, size=20):
-    return {"name": name, "colors": colors, "fonts": {"heading": [heading, "Arial", "sans-serif"], "body": [body, "Arial", "sans-serif"]},
+    theme = {"name": name, "colors": colors, "fonts": {"heading": [heading, "Arial", "sans-serif"], "body": [body, "Arial", "sans-serif"]},
             "object": {"opacity": 1.0}, "text": {"font_size": size, "color": "@text", "font_family": body}}
+    if name in CHART_COLOURS:
+        theme["chart"] = CHART_COLOURS[name]
+    return theme
 
 
 def _finish(spec):
@@ -258,7 +270,7 @@ def organic_earth():
               "muted": "#8A7260", "surface": "#EADBBE", "dark": "#4A3022"}
     soft = lambda: [blob("leaf-a", 900, 40, 120, 90, "@accent3", 1, opacity=.55), blob("leaf-b", 860, 20, 70, 50, "@accent2", 4, opacity=.8), number("num", "@muted", font=b)]
     layouts = [
-        _layout("title", [blob("hill-a", 190, 470, 420, 190, "@accent2", 2, opacity=.85), blob("hill-b", 740, 520, 380, 170, "@accent1", 5, opacity=.9), blob("sun", 800, 120, 110, 100, "@accent3", 3),
+        _layout("title", [blob("hill-a", 190, 565, 420, 190, "@accent2", 2, opacity=.85), blob("hill-b", 740, 585, 380, 170, "@accent1", 5, opacity=.9), blob("sun", 800, 120, 110, 100, "@accent3", 3),
                           blob("pebble", 120, 90, 56, 44, "@accent3", 7, opacity=.8)],
                 [t("title", 120, 130, 720, 140, 48, "@dark", 700, "center", "bottom", spacing=1.05, prompt="Presentation title"), slot("subtitle", 180, 288, 600, 50, 20, "@muted", 400, "center", font=b),
                  slot("author", 180, 350, 600, 26, 15, "@accent1", 700, "center", font=b), slot("date", 180, 378, 600, 24, 13, "@muted", 400, "center", font=b)]),

@@ -25,15 +25,16 @@ from pathlib import Path
 
 from ..tools.database import Database, Migration
 from .heur import STYLES
-from .rules import RULES_VERSION, ACTION_SCHEMA, ARMY_SCOUTS, CLASSIC_SCOUTS, FORMATION_NAMES, FORMATION_PATTERNS, MATCH_MOVE_LIMITS
+from .rules import RULES_VERSION, ACTION_SCHEMA, ARMY_SCOUTS, CAVALRY_MAX, CLASSIC_PIECES, CLASSIC_SCOUTS, FORMATION_NAMES, FORMATION_PATTERNS, MATCH_MOVE_LIMITS, MAX_PIECES, SIZES
 
-LEARNING_SCHEMA = "chronos.learning.v4"
+LEARNING_SCHEMA = "chronos.learning.v5"
 MODES = ("off", "evaluate", "train")
 HEAD = "style"
 FEATURES = ("turn", "own_pieces", "foe_pieces", "own_material", "foe_material", "own_points", "foe_points", "own_core_pieces", "foe_core_pieces", "centre", "own_exposure",
             "foe_exposure", "own_progress", "foe_progress", "opp_aggression", "opp_core_pref", "opp_defence", "opp_strategos", "opp_confidence", "opp_predictability",
             "few_pieces", "no_strategoi", "sudden_death", "own_scoring_potential", "foe_scoring_potential", "first_lead_wins", "bias",
             "movement_slots", "delays_enabled", "max_delays", "opponent_delay_rate", "own_warden_share", "foe_warden_share", "opp_change_pressure", "opp_calibration",
+            "own_cavalry_share", "foe_cavalry_share", "army_capacity", "cavalry_enabled",
             *(f"{side}_formation_{formation}" for side in ("own", "foe") for formation in FORMATION_NAMES))
 LEDGER_KEEP = 4096
 LEDGER_COMPACT_BYTES = 4 * 1024 * 1024        # above this the active ledger is rotated at start-up: the whole old file is kept as an archive segment
@@ -44,8 +45,8 @@ DEFAULT_HYPER = {"learning_rate": 0.05, "gamma": 0.999, "baseline_momentum": 0.9
 
 def schema_fingerprint() -> str:
     blob = json.dumps({"schema": LEARNING_SCHEMA, "rules": RULES_VERSION, "actionSchema": ACTION_SCHEMA, "head": HEAD,
-                       "features": list(FEATURES), "actions": list(STYLES), "formations": list(zip(FORMATION_NAMES, (*FORMATION_PATTERNS, None))), "armies": list(ARMY_SCOUTS),
-                       "movementLimits": MATCH_MOVE_LIMITS, "deploymentZone": "centred_nine_tile_home_rank.v1"}, sort_keys=True)
+                       "features": list(FEATURES), "actions": list(STYLES), "formations": list(zip(FORMATION_NAMES, (*FORMATION_PATTERNS, None))), "armies": list(ARMY_SCOUTS), "cavalryMax": CAVALRY_MAX,
+                       "movementLimits": MATCH_MOVE_LIMITS, "sizes": list(SIZES), "maxPieces": MAX_PIECES, "deploymentZone": "full_width_home_ranks.v2", "scoring": "cavalry-zero"}, sort_keys=True)
     return hashlib.sha256(blob.encode()).hexdigest()
 
 
@@ -57,7 +58,9 @@ def feature_vector(sit: dict[str, Any], model: dict[str, float]) -> list[float]:
     """The learner's view of the position, every value in [-1, 1]."""
     side = sit["side"]
     holder = sit["holder"]
-    v = [clip01(sit["turn"] / max(1, sit["max_turns"])), sit["own_n"] / 9.0, sit["foe_n"] / 9.0, clip01(sit["own_material"] / 13.0), clip01(sit["foe_material"] / 13.0),
+    cap = sit.get("capacity", CLASSIC_PIECES)
+    scale = 13.0 * cap / 9.0                                       # the material of a full nine-piece army, scaled to the army size
+    v = [clip01(sit["turn"] / max(1, sit["max_turns"])), sit["own_n"] / float(cap), sit["foe_n"] / float(cap), clip01(sit["own_material"] / scale), clip01(sit["foe_material"] / scale),
          clip01(sit["own_points"] / (2.0 * sit["win"])), clip01(sit["foe_points"] / (2.0 * sit["win"])), min(1.0, sit["own_core"] / 5.0), min(1.0, sit["foe_core"] / 5.0),
          0.0 if holder is None else (1.0 if holder == side else -1.0), min(1.0, sit["own_exposure"] / 3.0), min(1.0, sit["foe_exposure"] / 3.0),
          clip01(1.0 - sit["own_progress"] / max(1.0, float(sit["size"]))), clip01(1.0 - sit["foe_progress"] / max(1.0, float(sit["size"]))),
@@ -66,8 +69,10 @@ def feature_vector(sit: dict[str, Any], model: dict[str, float]) -> list[float]:
          clip01(sit["own_potential"] / (2.0 * sit["win"])), clip01(sit["foe_potential"] / (2.0 * sit["win"])),
          1.0 if sit["alternative_victory"] else 0.0, 1.0]
     v += [sit.get("movement_slots", 5) / 9.0, float(sit.get("tactical_delays", False)), float(sit.get("max_delays", 1)), model.get("delay_rate", 0.0),
-          # Armies: the share of Wardens among the eight non-Strategos pieces (Classic 2/8); and how the opponent model is doing (change pressure, calibration).
-          (8 - sit.get("own_scouts", CLASSIC_SCOUTS)) / 8.0, (8 - sit.get("foe_scouts", CLASSIC_SCOUTS)) / 8.0, model.get("change_pressure", 0.0), model.get("calibration", 0.0)]
+          # Armies: the share of Wardens among the non-Strategos pieces (Classic 2/8 on 9x9); and how the opponent model is doing (change pressure, calibration).
+          (cap - 1 - sit.get("own_scouts", CLASSIC_SCOUTS) - sit.get("own_cavalry", 0)) / (cap - 1.0), (cap - 1 - sit.get("foe_scouts", CLASSIC_SCOUTS) - sit.get("foe_cavalry", 0)) / (cap - 1.0),
+          model.get("change_pressure", 0.0), model.get("calibration", 0.0),
+          sit.get("own_cavalry", 0) / float(CAVALRY_MAX), sit.get("foe_cavalry", 0) / float(CAVALRY_MAX), cap / float(MAX_PIECES), float(sit.get("cavalry_enabled", False))]
     v += [float(sit.get(f"{side}_formation", "classic") == formation) for side in ("own", "foe") for formation in FORMATION_NAMES]
     assert len(v) == len(FEATURES)
     return [float(x) for x in v]
@@ -75,7 +80,8 @@ def feature_vector(sit: dict[str, Any], model: dict[str, float]) -> list[float]:
 
 def potential(sit: dict[str, Any]) -> float:
     """Φ(s) in [0, 1] from the side's own legitimate view. Potential-based shaping (r = γΦ(s') − Φ(s)) leaves the optimal policy of the result reward unchanged."""
-    p = 0.35 * clip01(sit["own_points"] / sit["win"]) + 0.25 * clip01(sit["own_material"] / 13.0) + 0.25 * clip01(1.0 - sit["foe_material"] / 13.0)
+    scale = 13.0 * sit.get("capacity", CLASSIC_PIECES) / 9.0
+    p = 0.35 * clip01(sit["own_points"] / sit["win"]) + 0.25 * clip01(sit["own_material"] / scale) + 0.25 * clip01(1.0 - sit["foe_material"] / scale)
     p += 0.15 * (1.0 - min(1.0, sit["own_exposure"] / 2.0)) * (1.0 if sit["own_strategos"] or sit["gone"] else 0.0)
     return clip01(p)
 

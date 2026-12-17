@@ -10,7 +10,7 @@ export interface Motion {
   points: { x: number; y: number; duration: number; easing: string; wait: number; turn?: number; handles?:number[]; curve?:number[]; sharp?:boolean }[];
   constant?:boolean; reverse?:boolean; shape: string; orient: string; face: number; back: boolean; repeat: number;
 }
-export interface Key { offset: number; value: any; easing?: string; curve?: number[] }
+export interface Key { id?: string; offset: number; value: any; easing?: string; curve?: number[] }
 export interface MorphOptions {
   mode?: string; geometry?: string; text?: string; direction?: string; space?: string;
   signature?:string[]; fidelity?: number; path?: number[]; pivot?: number[]; anchors?: number[][]; poses?: number[][];
@@ -20,12 +20,15 @@ export interface MorphRoute extends MorphOptions {
   links?:MorphLink[]; automatic?:boolean; exclude?:string[]; enter?:string; exit?:string; unmatched?:string; easing?:string;
 }
 export interface Track {
+  muted?: boolean; sync?: string;
   morph?: MorphOptions & {to:string; show_before?:boolean; keep_after?:boolean};
   pivot?: number[]; relative?: boolean; crossfade?: boolean; space?: string; direction?: string; curve?: number[]; sound?: Sound; motion?: Motion; repeat?: number; easing?: string; id: string; target_id: string; property: string; effect?: string; order?: number; trigger?: string; duration?: number; delay?: number; keyframes?: Key[] }
 export interface Item {
   id: string; kind: string; name: string; locked: boolean; parent_id?: string | null; payload: any; style: any;
   /** The editor's own note of the group an object belongs to, for groups whose members keep slide coordinates. */
-  group?: string; groupName?: string; visible?: boolean; transform?: { rotation: number; skew_x: number; skew_y: number; scale_x: number; scale_y: number };
+  group?: string; groupName?: string; visible?: boolean; z_index?: number;
+  /** Hidden only while editing (the Layers panel's pencil); shows and exports still draw it. */
+  edit_hidden?: boolean; transform?: { rotation: number; skew_x: number; skew_y: number; scale_x: number; scale_y: number };
   bounds: { x: number; y: number; width: number; height: number };
   accessibility: { alt_text?: string | null }; action?: { slide_id?: string } | null;
   /** Set on an object that fills one of its layout's placeholders. */
@@ -49,10 +52,14 @@ export interface State {
   layouts: LayoutRef[]; templates: TemplateUse[]; templateEdit: TemplateEdit | null;
   slide: Slide; scene: Scene; clipboard?: { kind: "slide" | "slides" | "elements"; label: string } | null;
   selected_object?: string; selected_objects?: string[];
+  /** Handles of the parametric shapes on this slide: where to grab and what a drag sets. */
+  shapeHandles?: Record<string, import("./shapes.js").Handle[]>;
 }
 export type Op = Record<string, unknown>;
 
 export interface Editor {
+  /** The draft journal: work in progress is kept on disk until it is committed. */
+  draft: import("./draftlog.js").DraftLog;
   readonly model: State;
   readonly snapping: Snapping;
   asset(path:string):string;

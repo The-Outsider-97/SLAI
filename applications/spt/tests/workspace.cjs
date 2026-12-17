@@ -100,6 +100,7 @@ async function engine(page){
   try{
     await page.goto(url);
     await el(".deck-item.active").waitFor();
+    if(await el("#home").isVisible())await el("#homeBtn").click();     // Home is the start page; these stages are about editing
     if(stage==="restart"){
       assert.equal(await el(".deck-item").count(),4);
       assert.equal((await state()).title,"Layout lab");

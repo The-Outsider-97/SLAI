@@ -6,6 +6,14 @@ Open, edit and present native `.spt` decks in a local browser. The app runs from
 
 Template examples: [Corporate Azure](examples/template-corporate-azure.spt) · [Creative Studio](examples/template-creative-studio.spt) · [Executive Red](examples/template-executive-red.spt) · [Organic Earth](examples/template-organic-earth.spt) · [Architectural Minimal](examples/template-architectural-minimal.spt) · [Made by a user: Harbour Studio](examples/template-user-made-harbour-studio.spt) (its template, as an editable file: [harbour-studio.template.spt](examples/harbour-studio.template.spt))
 
+### Home, unfinished-work recovery and one motion model
+
+- **Home** opens first: recovered work (preview, compare, recover), favorites (pin, sort) and the latest presentations, with New blank, Templates, multi-file Open and search. It never closes a deck or interrupts autosave.
+- **Drafts**: text being typed, panel fields, an unfinished drag and a typed key value are kept on disk and come back as one undoable edit.
+- **One animation model**: the Path row in the Keyframe Timeline and Motion Path edit the same tracks, with a fixed order (object, keys, then path), exact **Path → keys** and a checked **Keys → path**.
+
+Details, the loss window and verification are in [docs/AUTHORING.md](docs/AUTHORING.md) and [docs/VERIFICATION.md](docs/VERIFICATION.md). 
+
 ### Guides, snapping and multiple presentations
 
 Use the [paired setup instructions](docs/AUTHORING.md#run-the-paired-application) with [SLAI #129](https://github.com/The-Outsider-97/SLAI/pull/129). The separate SPT editor needs that native guide and clipboard support.
@@ -29,6 +37,15 @@ The left panel has two tabs, **Slides** and **Templates**. Templates holds **Bla
 The ribbon is one compact row per group on every tab and at every window width. When a window is too narrow, labels collapse to icons first, then trailing groups move into **More ▾**. In **View**, **Guides ▾** holds add horizontal, add vertical, manage, delete selected and clear; **Snap to guides** stays with snapping. Agents see a slide's template, role and placeholders: the outline agent uses the template's content layout and fills its placeholders, and the review agent flags unfilled ones.
 
 Limits: no gradients; PowerPoint export draws template art as shapes on each slide rather than as PowerPoint masters; groups are not kept inside a template; template art cannot be animated or selected on an ordinary slide (edit it in the template). Format details: [Templates](../../src/utils/presentation_formats/README.md#templates).
+
+### Text, keys, shapes and Data
+
+- **Text**: bold, italic, underline, colour, size, super and subscript, lists, alignment, spacing, links and Find/Replace, on the slide itself.
+- **Keys**: select several, move, copy, reverse, per-segment curves, loop, presets.
+- **Shapes**: a gallery of parametric shapes with settings and handles.
+- **Data tab**: charts (column, bar, line, area, pie, donut, scatter, radar, heatmap), tables with merged cells, diagrams (hierarchy, process, timeline, cycle, pyramid, matrix, relationship) and connectors that follow the objects they join. Import CSV, TSV, JSON, YAML or Excel. Each has a text description, and a chart can be read as a table.
+
+Try the [Stage 2 tour](examples/stage2-demo.spt) or the 20-slide [Shakespeare talk](examples/shakespeare.spt). Data from a file is a snapshot: choose the file again to refresh it. Details, limits and measurements: [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
 ### Morph objects, editable text and slides
 
@@ -63,6 +80,13 @@ Editing and presenting do not require a live agent. Use the same Python environm
 | `--build` | Rebuilds the web client from `src/client` first. Needs Node.js and TypeScript. |
 | `--port` | SPT uses 8772, or a free port if that one is busy. |
 | `--data-dir`, `--no-browser` | The same as in other SLAI applications. |
+
+### Styling and layers (SPT_02 stage 2)
+
+- **Style panel** in the inspector: gradients (linear, radial), patterns, per-stop colour and opacity, fill and stroke opacity, dash, join and ends, shadow (outer or inner), glow, reflection, blur, blend, and for pictures brightness, contrast, colour, grayscale and a shape mask. Pictures are never altered; the look is stored as style.
+- **Objects & Layers** replaces the Objects list: reorder by dragging (or Alt+Arrow), move into or out of a group, show or hide, hide while editing, lock, rename, search, Isolate, and see template artwork apart. Groups are one level deep by design.
+- Everything is drawn from one model, so the editor, thumbnails, live show, web page and SVG agree. PowerPoint export keeps gradients, patterns, dash, shadows, glow, reflection and blur; blend modes and picture saturation are reported as not exported. See `docs/VERIFICATION.md` for the full matrix and what is not done.
+- Try `examples/styling-and-layers.spt`.
 
 ## The screen
 
@@ -204,6 +228,20 @@ Checked after templates, layouts and the one-row ribbon (14 Dec 2026).
 | New: `tests/presentation_formats/test_spt_templates.py` (32 test functions) and `test_spt_templates_browser.py` (11 test functions, 14 cases) | Library of 6 templates by 10 layouts, validation, title awareness, placeholders, non-destructive apply with undo, upgrades, My templates, import and export, clipboard, exports, agents and several open decks; Templates tab, apply dialog, save, editing mode, typing in a placeholder, picture frames, one-row ribbon at 1440, 1100, 820 and 560 px, the Guides menu and dark mode. |
 | Timing in that workspace | The six built-in templates build in about 40 ms; a new deck from a template about 100 ms; applying a template to a 100-slide deck about 30 ms and its undo about 4 ms; sixty layout thumbnail scenes about 115 ms (the editor draws and caches them as the list scrolls into view). |
 
+Checked after the core authoring stage: unified motion, drafts and Home (15 Dec 2026).
+
+| Where and command | Result |
+|---|---|
+| Separate Linux workspace, Python 3.13, headless Chromium: `python -m pytest -q tests/presentation_formats applications/spt/tests applications/tools/tests/test_server.py`, with `tsc -p tsconfig.json` | 423 passed, 1 failed: the byte-for-byte legacy fixture (zlib on that machine; passes on the author's PC). |
+| Same workspace: `benchmark_workspace.py`, `browser.py` and `benchmark_drafts.py` | Passed. A draft write is acknowledged from disk in a median 0.56 ms. |
+| New tests: `test_spt_motion_unified.py` (19), `test_spt_motion_unified_browser.py` (4), `test_spt_recovery_home.py` (15), `test_spt_recovery_home_browser.py` (6) | See [docs/VERIFICATION.md](docs/VERIFICATION.md) for what each covers and for the known limits. |
+
+Not run: the editor in a Windows browser and the PC's Python 3.10 VM with browser tests.
+
 Screenshots: [examples/screenshots](examples/screenshots). Not run: the editor in a Windows browser, browser zoom other than 100%, and Windows display scaling.
 
-Also not run: the older Node suites `applications/spt/tests/browser.py` and `browser.cjs`.
+The older Node suites `applications/spt/tests/browser.py` and `browser.cjs` ran in the latest check and passed.
+
+## Release check
+
+`python -m applications.spt.release_check` (add `--quick` to leave out the browser suites, `--json report.json` to keep the report) runs the type check, confirms `dist/` is a fresh compile of the sources, runs the Python suites with their skips listed, and runs the Node suite. It prints the platform, Python, zlib, Node and TypeScript versions it ran on, because a result from one machine is not a result for another. It exits 1 if any gate failed. The package contract is canonical content; the exact compressed bytes of the original release file are checked wherever the runtime's zlib reproduces them.

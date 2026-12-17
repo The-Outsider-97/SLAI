@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { PlanDraft, applySlot, coreModifier, describeMove, pieceId, pieceIndex, planProblem, reachOf, replay, tileName, tileOf, viewFlip } from "../src/client/logic.js";
 import type { TurnRecord } from "../src/client/types.js";
 
-const names = (size: number, kind: "scout" | "warden" | "strategos", row: number, col: number): string[] => reachOf(size, kind, row * size + col).map((r) => tileName(size, r.to)).sort();
+const names = (size: number, kind: "scout" | "warden" | "strategos" | "cavalry", row: number, col: number): string[] => reachOf(size, kind, row * size + col).map((r) => tileName(size, r.to)).sort();
 
 describe("reach", () => {
   it("a Strategos moves 1 adjacent tile; Scouts and Wardens keep their geometry", () => {
@@ -16,15 +16,15 @@ describe("reach", () => {
     assert.deepEqual(names(9, "scout", 0, 0), ["A2", "A3", "B1", "B2", "C1"]);
   });
   it("matches the authoritative Python geometry for every tile and piece on every board", () => {
-    const data = JSON.parse(readFileSync(new URL("./fixtures/reach.json", import.meta.url), "utf8")) as Array<[number, number, number, Array<[number, number]>]>;
-    const kinds = ["scout", "warden", "strategos"] as const;
+    const data = JSON.parse(readFileSync(new URL("./fixtures/reach.json", import.meta.url), "utf8")) as Array<[number, number, number, Array<[number, number[]]>]>;
+    const kinds = ["scout", "warden", "strategos", "cavalry"] as const;
     for (const [size, kind, from, expected] of data) {
-      const actual = reachOf(size, kinds[kind]!, from).map((r) => [r.to, r.across ?? -1]).sort((a, b) => a[0]! - b[0]!);
+      const actual = reachOf(size, kinds[kind]!, from).map((r): [number, number[]] => [r.to, r.crossed]).sort((a, b) => a[0] - b[0]);
       assert.deepEqual(actual, expected, `${size}: ${kind} from ${from}`);
     }
   });
   it("a two-tile move crosses the tile between", () => {
-    const two = reachOf(9, "scout", 4 * 9 + 4).filter((r) => r.across !== null);
+    const two = reachOf(9, "scout", 4 * 9 + 4).filter((r) => r.crossed.length > 0);
     assert.equal(two.length, 4);
     for (const r of two) assert.equal(Math.abs(tileOf(9, r.to).row - 4) + Math.abs(tileOf(9, r.to).col - 4), 2);
   });
@@ -32,7 +32,7 @@ describe("reach", () => {
 
 describe("the core", () => {
   it("is the 3x3 middle, doubled at the centre, on every board size", () => {
-    for (const size of [9, 11, 13]) {
+    for (const size of [9, 11, 13, 15]) {
       const mid = Math.floor(size / 2);
       assert.equal(coreModifier(size, mid * size + mid), 2);
       assert.equal(coreModifier(size, (mid - 1) * size + mid + 1), 1);

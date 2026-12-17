@@ -16,6 +16,8 @@ RANGES = {"morph": (0, 1), "opacity": (0, 1), "stroke_width": (0, 1000), "font_s
           "paragraph_spacing": (0, 1000), "scale_x": (.0001, 1000), "scale_y": (.0001, 1000),
           "width": (.0001, 1e7), "height": (.0001, 1e7), "corner_radius": (0, 10000),
           "pivot_x": (-10, 10), "pivot_y": (-10, 10)}
+from .spt_paint import RANGES as _PAINT_RANGES      # noqa: E402  fill and stroke opacity, gradient and effect numbers
+RANGES.update(_PAINT_RANGES)
 
 
 def checked_curve(values):
@@ -168,6 +170,9 @@ def interpolate(track, left, right, u):
     a,b = left["value"],right["value"]
     bounded = min(1., max(0., u))
     if prop in COLORS: return mix_color(a,b,bounded,track.get("space","rgb"))
+    if prop == "paint":
+        from .spt_paint import mix
+        return mix(a, b, bounded)
     if prop == "geometry":
         result = morph(a,b,bounded)
         return result if simple(result) else a

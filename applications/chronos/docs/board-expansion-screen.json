@@ -1,0 +1,950 @@
+{
+  "schema": "chronos.board.screen.v1",
+  "rules": "chronos.rules.v5",
+  "config": {
+    "trials": 24,
+    "seed": 20261301,
+    "sizes": [
+      9,
+      11,
+      13,
+      15
+    ],
+    "maxTurns": 40,
+    "formations": [
+      "classic",
+      "central_concentration"
+    ],
+    "cavalryDenyBonus": true,
+    "policy": "scripted core rush versus core rush/hunt/guard/contest, both seats, same formation for both sides"
+  },
+  "strata": {
+    "9x9": {
+      "size": 9,
+      "capacity": 9,
+      "cavalry": false,
+      "games": 192,
+      "summary": {
+        "games": 192,
+        "score": 0.6640625,
+        "score95": {
+          "clusters": 24,
+          "mean": 0.6640625,
+          "sd": 0.2726259307142776,
+          "se": 0.0556495350751117,
+          "interval": [
+            0.5489236119295939,
+            0.7792013880704061
+          ]
+        },
+        "drawRate": 0.026041666666666668,
+        "meanTurns": 5.171875,
+        "firstCoreTurn": 2.125,
+        "strategosSurvival": 0.8333333333333334,
+        "delayTurns": 0,
+        "positiveDelayCounterfactuals": 0,
+        "decisionMs": 0.2712260941098306,
+        "cancelledOrderRate": 0.026062382248272974,
+        "reasons": {
+          "core": 155,
+          "tiebreak_fewest": 2,
+          "wipeout": 5,
+          "strategos": 24,
+          "tiebreak_centre": 5,
+          "insufficient_scoring_potential": 1
+        }
+      },
+      "byArmyPair": {
+        "classic mirror": {
+          "own": "6/0",
+          "foe": "6/0",
+          "games": 96,
+          "score": 0.7864583333333334,
+          "score95": {
+            "clusters": 24,
+            "mean": 0.7864583333333334,
+            "sd": 0.25129871003780874,
+            "se": 0.05129613438435472,
+            "interval": [
+              0.6803266312921035,
+              0.8925900353745633
+            ]
+          },
+          "drawRate": 0.052083333333333336,
+          "meanTurns": 5.8125,
+          "firstCoreTurn": 2.0,
+          "strategosSurvival": 0.8333333333333334,
+          "delayTurns": 0,
+          "positiveDelayCounterfactuals": 0,
+          "decisionMs": 0.29431988491138983,
+          "cancelledOrderRate": 0.02956989247311828,
+          "reasons": {
+            "core": 76,
+            "tiebreak_fewest": 2,
+            "wipeout": 5,
+            "strategos": 8,
+            "tiebreak_centre": 4,
+            "insufficient_scoring_potential": 1
+          }
+        },
+        "few scouts against classic": {
+          "own": "3/0",
+          "foe": "6/0",
+          "games": 96,
+          "score": 0.5416666666666666,
+          "score95": {
+            "clusters": 24,
+            "mean": 0.5416666666666666,
+            "sd": 0.3661392781640516,
+            "se": 0.07473786719107345,
+            "interval": [
+              0.3870340194483357,
+              0.6962993138849976
+            ]
+          },
+          "drawRate": 0.0,
+          "meanTurns": 4.53125,
+          "firstCoreTurn": 2.25,
+          "strategosSurvival": 0.8333333333333334,
+          "delayTurns": 0,
+          "positiveDelayCounterfactuals": 0,
+          "decisionMs": 0.2481323033082715,
+          "cancelledOrderRate": 0.021859180855959504,
+          "reasons": {
+            "strategos": 16,
+            "core": 79,
+            "tiebreak_centre": 1
+          }
+        }
+      },
+      "decisionMsPercentiles": {
+        "p50": 0.26077098057915765,
+        "p95": 0.35799224860966206,
+        "max": 0.4077345074620098
+      },
+      "gamesPerSecond": 149.30088658442952,
+      "peakPythonBytes": 1085148
+    },
+    "11x11": {
+      "size": 11,
+      "capacity": 11,
+      "cavalry": false,
+      "games": 192,
+      "summary": {
+        "games": 192,
+        "score": 0.5364583333333334,
+        "score95": {
+          "clusters": 24,
+          "mean": 0.5364583333333334,
+          "sd": 0.3467221640708465,
+          "se": 0.07077436537392706,
+          "interval": [
+            0.3900261713746783,
+            0.6828904952919884
+          ]
+        },
+        "drawRate": 0.0,
+        "meanTurns": 7.723958333333333,
+        "firstCoreTurn": 3.234375,
+        "strategosSurvival": 0.859375,
+        "delayTurns": 0,
+        "positiveDelayCounterfactuals": 0,
+        "decisionMs": 0.29003363727403086,
+        "cancelledOrderRate": 0.016115981119352665,
+        "reasons": {
+          "core": 161,
+          "strategos": 27,
+          "tiebreak_centre": 3,
+          "sudden_death": 1
+        }
+      },
+      "byArmyPair": {
+        "classic mirror": {
+          "own": "6/0",
+          "foe": "6/0",
+          "games": 96,
+          "score": 0.6875,
+          "score95": {
+            "clusters": 24,
+            "mean": 0.6875,
+            "sd": 0.34774115810970413,
+            "se": 0.07098236666110531,
+            "interval": [
+              0.5406374833781731,
+              0.8343625166218269
+            ]
+          },
+          "drawRate": 0.0,
+          "meanTurns": 7.791666666666667,
+          "firstCoreTurn": 3.0833333333333335,
+          "strategosSurvival": 0.9270833333333334,
+          "delayTurns": 0,
+          "positiveDelayCounterfactuals": 0,
+          "decisionMs": 0.3124489662253134,
+          "cancelledOrderRate": 0.016577540106951873,
+          "reasons": {
+            "core": 86,
+            "strategos": 7,
+            "tiebreak_centre": 2,
+            "sudden_death": 1
+          }
+        },
+        "few scouts against classic": {
+          "own": "3/0",
+          "foe": "6/0",
+          "games": 96,
+          "score": 0.3854166666666667,
+          "score95": {
+            "clusters": 24,
+            "mean": 0.3854166666666667,
+            "sd": 0.4036461985739348,
+            "se": 0.08239393526002294,
+            "interval": [
+              0.21494361461367922,
+              0.5558897187196541
+            ]
+          },
+          "drawRate": 0.0,
+          "meanTurns": 7.65625,
+          "firstCoreTurn": 3.3854166666666665,
+          "strategosSurvival": 0.7916666666666666,
+          "delayTurns": 0,
+          "positiveDelayCounterfactuals": 0,
+          "decisionMs": 0.26761830832274836,
+          "cancelledOrderRate": 0.015646258503401362,
+          "reasons": {
+            "core": 75,
+            "strategos": 20,
+            "tiebreak_centre": 1
+          }
+        }
+      },
+      "decisionMsPercentiles": {
+        "p50": 0.2821714401112071,
+        "p95": 0.3753872006200254,
+        "max": 0.4618380102328956
+      },
+      "gamesPerSecond": 95.83532563124548,
+      "peakPythonBytes": 1463085
+    },
+    "13x13": {
+      "size": 13,
+      "capacity": 13,
+      "cavalry": false,
+      "games": 192,
+      "summary": {
+        "games": 192,
+        "score": 0.5026041666666666,
+        "score95": {
+          "clusters": 24,
+          "mean": 0.5026041666666666,
+          "sd": 0.33605728610923086,
+          "se": 0.06859740627600941,
+          "interval": [
+            0.3606761330816032,
+            0.6445322002517301
+          ]
+        },
+        "drawRate": 0.005208333333333333,
+        "meanTurns": 10.838541666666666,
+        "firstCoreTurn": 4.3125,
+        "strategosSurvival": 0.890625,
+        "delayTurns": 0,
+        "positiveDelayCounterfactuals": 0,
+        "decisionMs": 0.3130180767022069,
+        "cancelledOrderRate": 0.009754925516578567,
+        "reasons": {
+          "core": 167,
+          "strategos": 21,
+          "sudden_death": 1,
+          "tiebreak_centre": 3
+        }
+      },
+      "byArmyPair": {
+        "classic mirror": {
+          "own": "6/0",
+          "foe": "6/0",
+          "games": 96,
+          "score": 0.6927083333333334,
+          "score95": {
+            "clusters": 24,
+            "mean": 0.6927083333333334,
+            "sd": 0.2948359129748446,
+            "se": 0.06018312871966631,
+            "interval": [
+              0.5681894400123437,
+              0.817227226654323
+            ]
+          },
+          "drawRate": 0.010416666666666666,
+          "meanTurns": 10.75,
+          "firstCoreTurn": 4.135416666666667,
+          "strategosSurvival": 0.9583333333333334,
+          "delayTurns": 0,
+          "positiveDelayCounterfactuals": 0,
+          "decisionMs": 0.3329349986698141,
+          "cancelledOrderRate": 0.011143410852713179,
+          "reasons": {
+            "core": 88,
+            "strategos": 4,
+            "sudden_death": 1,
+            "tiebreak_centre": 3
+          }
+        },
+        "few scouts against classic": {
+          "own": "3/0",
+          "foe": "6/0",
+          "games": 96,
+          "score": 0.3125,
+          "score95": {
+            "clusters": 24,
+            "mean": 0.3125,
+            "sd": 0.4314409627606378,
+            "se": 0.0880675177415568,
+            "interval": [
+              0.130288305792719,
+              0.494711694207281
+            ]
+          },
+          "drawRate": 0.0,
+          "meanTurns": 10.927083333333334,
+          "firstCoreTurn": 4.489583333333333,
+          "strategosSurvival": 0.8229166666666666,
+          "delayTurns": 0,
+          "positiveDelayCounterfactuals": 0,
+          "decisionMs": 0.2931011547345997,
+          "cancelledOrderRate": 0.008388941849380362,
+          "reasons": {
+            "core": 79,
+            "strategos": 17
+          }
+        }
+      },
+      "decisionMsPercentiles": {
+        "p50": 0.29985408279268694,
+        "p95": 0.4136500065214932,
+        "max": 0.4284525805685137
+      },
+      "gamesPerSecond": 65.0431674804868,
+      "peakPythonBytes": 1913919
+    },
+    "13x13 +cavalry": {
+      "size": 13,
+      "capacity": 13,
+      "cavalry": true,
+      "games": 576,
+      "summary": {
+        "games": 576,
+        "score": 0.6223958333333334,
+        "score95": {
+          "clusters": 24,
+          "mean": 0.6223958333333334,
+          "sd": 0.258703604734563,
+          "se": 0.05280765218486214,
+          "interval": [
+            0.5131368009628536,
+            0.7316548657038131
+          ]
+        },
+        "drawRate": 0.005208333333333333,
+        "meanTurns": 10.883680555555555,
+        "firstCoreTurn": 4.473958333333333,
+        "strategosSurvival": 0.9114583333333334,
+        "delayTurns": 0,
+        "positiveDelayCounterfactuals": 0,
+        "decisionMs": 0.3521555661469627,
+        "cancelledOrderRate": 0.015887701387781145,
+        "reasons": {
+          "core": 510,
+          "strategos": 51,
+          "sudden_death": 3,
+          "tiebreak_centre": 12
+        }
+      },
+      "byArmyPair": {
+        "classic mirror": {
+          "own": "6/0",
+          "foe": "6/0",
+          "games": 96,
+          "score": 0.6927083333333334,
+          "score95": {
+            "clusters": 24,
+            "mean": 0.6927083333333334,
+            "sd": 0.2948359129748446,
+            "se": 0.06018312871966631,
+            "interval": [
+              0.5681894400123437,
+              0.817227226654323
+            ]
+          },
+          "drawRate": 0.010416666666666666,
+          "meanTurns": 10.75,
+          "firstCoreTurn": 4.135416666666667,
+          "strategosSurvival": 0.9583333333333334,
+          "delayTurns": 0,
+          "positiveDelayCounterfactuals": 0,
+          "decisionMs": 0.3522636239401462,
+          "cancelledOrderRate": 0.011143410852713179,
+          "reasons": {
+            "core": 88,
+            "strategos": 4,
+            "sudden_death": 1,
+            "tiebreak_centre": 3
+          }
+        },
+        "few scouts against classic": {
+          "own": "3/0",
+          "foe": "6/0",
+          "games": 96,
+          "score": 0.3125,
+          "score95": {
+            "clusters": 24,
+            "mean": 0.3125,
+            "sd": 0.4314409627606378,
+            "se": 0.0880675177415568,
+            "interval": [
+              0.130288305792719,
+              0.494711694207281
+            ]
+          },
+          "drawRate": 0.0,
+          "meanTurns": 10.927083333333334,
+          "firstCoreTurn": 4.489583333333333,
+          "strategosSurvival": 0.8229166666666666,
+          "delayTurns": 0,
+          "positiveDelayCounterfactuals": 0,
+          "decisionMs": 0.3064537783439953,
+          "cancelledOrderRate": 0.008388941849380362,
+          "reasons": {
+            "core": 79,
+            "strategos": 17
+          }
+        },
+        "no-cavalry mirror (same scouts)": {
+          "own": "4/0",
+          "foe": "4/0",
+          "games": 96,
+          "score": 0.6614583333333334,
+          "score95": {
+            "clusters": 24,
+            "mean": 0.6614583333333334,
+            "sd": 0.33475974241973533,
+            "se": 0.06833254627949004,
+            "interval": [
+              0.5200782950810685,
+              0.8028383715855982
+            ]
+          },
+          "drawRate": 0.010416666666666666,
+          "meanTurns": 10.53125,
+          "firstCoreTurn": 4.635416666666667,
+          "strategosSurvival": 0.9479166666666666,
+          "delayTurns": 0,
+          "positiveDelayCounterfactuals": 0,
+          "decisionMs": 0.30939595544347165,
+          "cancelledOrderRate": 0.013946587537091989,
+          "reasons": {
+            "tiebreak_centre": 3,
+            "core": 89,
+            "sudden_death": 1,
+            "strategos": 3
+          }
+        },
+        "cavalry mirror": {
+          "own": "4/2",
+          "foe": "4/2",
+          "games": 96,
+          "score": 0.7135416666666666,
+          "score95": {
+            "clusters": 24,
+            "mean": 0.7135416666666666,
+            "sd": 0.2695587342897352,
+            "se": 0.05502344622669355,
+            "interval": [
+              0.5996981564236377,
+              0.8273851769096956
+            ]
+          },
+          "drawRate": 0.010416666666666666,
+          "meanTurns": 11.666666666666666,
+          "firstCoreTurn": 4.572916666666667,
+          "strategosSurvival": 0.9166666666666666,
+          "delayTurns": 0,
+          "positiveDelayCounterfactuals": 0,
+          "decisionMs": 0.397222612129481,
+          "cancelledOrderRate": 0.018839285714285715,
+          "reasons": {
+            "tiebreak_centre": 5,
+            "core": 83,
+            "sudden_death": 1,
+            "strategos": 7
+          }
+        },
+        "two cavalry against none (same scouts)": {
+          "own": "4/2",
+          "foe": "4/0",
+          "games": 96,
+          "score": 0.9791666666666666,
+          "score95": {
+            "clusters": 24,
+            "mean": 0.9791666666666666,
+            "sd": 0.07058246282165999,
+            "se": 0.01440758489183593,
+            "interval": [
+              0.9493573735254581,
+              1.0089759598078751
+            ]
+          },
+          "drawRate": 0.0,
+          "meanTurns": 11.59375,
+          "firstCoreTurn": 4.541666666666667,
+          "strategosSurvival": 0.9895833333333334,
+          "delayTurns": 0,
+          "positiveDelayCounterfactuals": 0,
+          "decisionMs": 0.43437171253751194,
+          "cancelledOrderRate": 0.02389937106918239,
+          "reasons": {
+            "core": 92,
+            "strategos": 4
+          }
+        },
+        "none against two cavalry (same scouts)": {
+          "own": "4/0",
+          "foe": "4/2",
+          "games": 96,
+          "score": 0.375,
+          "score95": {
+            "clusters": 24,
+            "mean": 0.375,
+            "sd": 0.41702882811414954,
+            "se": 0.08512565307587487,
+            "interval": [
+              0.1988750237860149,
+              0.5511249762139852
+            ]
+          },
+          "drawRate": 0.0,
+          "meanTurns": 9.833333333333334,
+          "firstCoreTurn": 4.46875,
+          "strategosSurvival": 0.8333333333333334,
+          "delayTurns": 0,
+          "positiveDelayCounterfactuals": 0,
+          "decisionMs": 0.3132257144871701,
+          "cancelledOrderRate": 0.018538135593220338,
+          "reasons": {
+            "core": 79,
+            "strategos": 16,
+            "tiebreak_centre": 1
+          }
+        }
+      },
+      "cavalryEffect": {
+        "asAttacker": {
+          "clusters": 24,
+          "mean": 0.3177083333333333,
+          "sd": 0.3234057189629939,
+          "se": 0.0660149159464394,
+          "interval": [
+            0.18112347224015019,
+            0.45429319442651644
+          ]
+        },
+        "asDefenderScoreChange": {
+          "clusters": 24,
+          "mean": 0.2864583333333333,
+          "sd": 0.3027930817609921,
+          "se": 0.06180737899660487,
+          "interval": [
+            0.15857886618935785,
+            0.4143378004773088
+          ]
+        },
+        "note": "difference of mean scores against the plain 4/0 mirror, clustered by seed; 0 means no effect for these scripts"
+      },
+      "decisionMsPercentiles": {
+        "p50": 0.3391687142928796,
+        "p95": 0.5193087812845728,
+        "max": 0.6382532777603377
+      },
+      "gamesPerSecond": 60.70691018425322,
+      "peakPythonBytes": 1484537
+    },
+    "15x15": {
+      "size": 15,
+      "capacity": 30,
+      "cavalry": false,
+      "games": 192,
+      "summary": {
+        "games": 192,
+        "score": 0.53125,
+        "score95": {
+          "clusters": 24,
+          "mean": 0.53125,
+          "sd": 0.31547496972301803,
+          "se": 0.06439605853678053,
+          "interval": [
+            0.3980145548874011,
+            0.6644854451125989
+          ]
+        },
+        "drawRate": 0.0,
+        "meanTurns": 18.208333333333332,
+        "firstCoreTurn": 5.760416666666667,
+        "strategosSurvival": 0.9375,
+        "delayTurns": 0,
+        "positiveDelayCounterfactuals": 0,
+        "decisionMs": 0.5854773805176076,
+        "cancelledOrderRate": 0.014130434782608696,
+        "reasons": {
+          "core": 178,
+          "strategos": 12,
+          "tiebreak_centre": 2
+        }
+      },
+      "byArmyPair": {
+        "classic mirror": {
+          "own": "6/0",
+          "foe": "6/0",
+          "games": 96,
+          "score": 0.7395833333333334,
+          "score95": {
+            "clusters": 24,
+            "mean": 0.7395833333333334,
+            "sd": 0.2604257244801567,
+            "se": 0.053159178405918495,
+            "interval": [
+              0.629596993211488,
+              0.8495696734551788
+            ]
+          },
+          "drawRate": 0.0,
+          "meanTurns": 18.020833333333332,
+          "firstCoreTurn": 5.6875,
+          "strategosSurvival": 0.96875,
+          "delayTurns": 0,
+          "positiveDelayCounterfactuals": 0,
+          "decisionMs": 0.5998632861056569,
+          "cancelledOrderRate": 0.015549132947976878,
+          "reasons": {
+            "core": 91,
+            "strategos": 3,
+            "tiebreak_centre": 2
+          }
+        },
+        "few scouts against classic": {
+          "own": "3/0",
+          "foe": "6/0",
+          "games": 96,
+          "score": 0.3229166666666667,
+          "score95": {
+            "clusters": 24,
+            "mean": 0.3229166666666667,
+            "sd": 0.42655831108258013,
+            "se": 0.08707085064130801,
+            "interval": [
+              0.1427670766898004,
+              0.503066256643533
+            ]
+          },
+          "drawRate": 0.0,
+          "meanTurns": 18.395833333333332,
+          "firstCoreTurn": 5.833333333333333,
+          "strategosSurvival": 0.90625,
+          "delayTurns": 0,
+          "positiveDelayCounterfactuals": 0,
+          "decisionMs": 0.5710914749295584,
+          "cancelledOrderRate": 0.01274065685164213,
+          "reasons": {
+            "core": 87,
+            "strategos": 9
+          }
+        }
+      },
+      "decisionMsPercentiles": {
+        "p50": 0.5614224970082028,
+        "p95": 0.7115172920748591,
+        "max": 0.773060746723786
+      },
+      "gamesPerSecond": 25.14779263418302,
+      "peakPythonBytes": 3171673
+    },
+    "15x15 +cavalry": {
+      "size": 15,
+      "capacity": 30,
+      "cavalry": true,
+      "games": 576,
+      "summary": {
+        "games": 576,
+        "score": 0.65625,
+        "score95": {
+          "clusters": 24,
+          "mean": 0.65625,
+          "sd": 0.2491683025490383,
+          "se": 0.050861266776713744,
+          "interval": [
+            0.5510180390389793,
+            0.7614819609610207
+          ]
+        },
+        "drawRate": 0.0,
+        "meanTurns": 17.68576388888889,
+        "firstCoreTurn": 5.835069444444445,
+        "strategosSurvival": 0.9618055555555556,
+        "delayTurns": 0,
+        "positiveDelayCounterfactuals": 0,
+        "decisionMs": 0.6217408273947588,
+        "cancelledOrderRate": 0.015431432217532149,
+        "reasons": {
+          "core": 548,
+          "strategos": 22,
+          "tiebreak_centre": 4,
+          "turn_limit": 2
+        }
+      },
+      "byArmyPair": {
+        "classic mirror": {
+          "own": "6/0",
+          "foe": "6/0",
+          "games": 96,
+          "score": 0.7395833333333334,
+          "score95": {
+            "clusters": 24,
+            "mean": 0.7395833333333334,
+            "sd": 0.2604257244801567,
+            "se": 0.053159178405918495,
+            "interval": [
+              0.629596993211488,
+              0.8495696734551788
+            ]
+          },
+          "drawRate": 0.0,
+          "meanTurns": 18.020833333333332,
+          "firstCoreTurn": 5.6875,
+          "strategosSurvival": 0.96875,
+          "delayTurns": 0,
+          "positiveDelayCounterfactuals": 0,
+          "decisionMs": 0.5933166885231204,
+          "cancelledOrderRate": 0.015549132947976878,
+          "reasons": {
+            "core": 91,
+            "strategos": 3,
+            "tiebreak_centre": 2
+          }
+        },
+        "few scouts against classic": {
+          "own": "3/0",
+          "foe": "6/0",
+          "games": 96,
+          "score": 0.3229166666666667,
+          "score95": {
+            "clusters": 24,
+            "mean": 0.3229166666666667,
+            "sd": 0.42655831108258013,
+            "se": 0.08707085064130801,
+            "interval": [
+              0.1427670766898004,
+              0.503066256643533
+            ]
+          },
+          "drawRate": 0.0,
+          "meanTurns": 18.395833333333332,
+          "firstCoreTurn": 5.833333333333333,
+          "strategosSurvival": 0.90625,
+          "delayTurns": 0,
+          "positiveDelayCounterfactuals": 0,
+          "decisionMs": 0.5825503566637021,
+          "cancelledOrderRate": 0.01274065685164213,
+          "reasons": {
+            "core": 87,
+            "strategos": 9
+          }
+        },
+        "no-cavalry mirror (same scouts)": {
+          "own": "4/0",
+          "foe": "4/0",
+          "games": 96,
+          "score": 0.71875,
+          "score95": {
+            "clusters": 24,
+            "mean": 0.71875,
+            "sd": 0.2884789571106568,
+            "se": 0.058885520537611855,
+            "interval": [
+              0.5969158580076811,
+              0.8405841419923189
+            ]
+          },
+          "drawRate": 0.0,
+          "meanTurns": 16.947916666666668,
+          "firstCoreTurn": 6.0,
+          "strategosSurvival": 0.9791666666666666,
+          "delayTurns": 0,
+          "positiveDelayCounterfactuals": 0,
+          "decisionMs": 0.6064537411747101,
+          "cancelledOrderRate": 0.014382298709280886,
+          "reasons": {
+            "core": 93,
+            "tiebreak_centre": 1,
+            "strategos": 2
+          }
+        },
+        "cavalry mirror": {
+          "own": "4/2",
+          "foe": "4/2",
+          "games": 96,
+          "score": 0.75,
+          "score95": {
+            "clusters": 24,
+            "mean": 0.75,
+            "sd": 0.29488391230979427,
+            "se": 0.060192926542884606,
+            "interval": [
+              0.6254608349827717,
+              0.8745391650172283
+            ]
+          },
+          "drawRate": 0.0,
+          "meanTurns": 19.166666666666668,
+          "firstCoreTurn": 5.770833333333333,
+          "strategosSurvival": 0.9791666666666666,
+          "delayTurns": 0,
+          "positiveDelayCounterfactuals": 0,
+          "decisionMs": 0.6501724879360099,
+          "cancelledOrderRate": 0.017771739130434783,
+          "reasons": {
+            "core": 92,
+            "strategos": 2,
+            "turn_limit": 1,
+            "tiebreak_centre": 1
+          }
+        },
+        "two cavalry against none (same scouts)": {
+          "own": "4/2",
+          "foe": "4/0",
+          "games": 96,
+          "score": 1.0,
+          "score95": {
+            "clusters": 24,
+            "mean": 1.0,
+            "sd": 0.0,
+            "se": 0.0,
+            "interval": [
+              1.0,
+              1.0
+            ]
+          },
+          "drawRate": 0.0,
+          "meanTurns": 17.447916666666668,
+          "firstCoreTurn": 5.802083333333333,
+          "strategosSurvival": 1.0,
+          "delayTurns": 0,
+          "positiveDelayCounterfactuals": 0,
+          "decisionMs": 0.7089755659827706,
+          "cancelledOrderRate": 0.01856716417910448,
+          "reasons": {
+            "core": 95,
+            "turn_limit": 1
+          }
+        },
+        "none against two cavalry (same scouts)": {
+          "own": "4/0",
+          "foe": "4/2",
+          "games": 96,
+          "score": 0.40625,
+          "score95": {
+            "clusters": 24,
+            "mean": 0.40625,
+            "sd": 0.46515834143729556,
+            "se": 0.09495004884339091,
+            "interval": [
+              0.2097983489430242,
+              0.6027016510569758
+            ]
+          },
+          "drawRate": 0.0,
+          "meanTurns": 16.135416666666668,
+          "firstCoreTurn": 5.916666666666667,
+          "strategosSurvival": 0.9375,
+          "delayTurns": 0,
+          "positiveDelayCounterfactuals": 0,
+          "decisionMs": 0.5889761240882397,
+          "cancelledOrderRate": 0.01329890251775339,
+          "reasons": {
+            "core": 90,
+            "strategos": 6
+          }
+        }
+      },
+      "cavalryEffect": {
+        "asAttacker": {
+          "clusters": 24,
+          "mean": 0.28125,
+          "sd": 0.2884789571106568,
+          "se": 0.058885520537611855,
+          "interval": [
+            0.15941585800768107,
+            0.4030841419923189
+          ]
+        },
+        "asDefenderScoreChange": {
+          "clusters": 24,
+          "mean": 0.3125,
+          "sd": 0.34774115810970413,
+          "se": 0.07098236666110531,
+          "interval": [
+            0.1656374833781731,
+            0.4593625166218269
+          ]
+        },
+        "note": "difference of mean scores against the plain 4/0 mirror, clustered by seed; 0 means no effect for these scripts"
+      },
+      "decisionMsPercentiles": {
+        "p50": 0.6025652718645605,
+        "p95": 0.8064140634172979,
+        "max": 0.9582733327988535
+      },
+      "gamesPerSecond": 24.776862057995135,
+      "peakPythonBytes": 2537717
+    }
+  },
+  "summary": {
+    "games": 1920,
+    "score": 0.60703125,
+    "score95": {
+      "clusters": 24,
+      "mean": 0.60703125,
+      "sd": 0.2646862407572325,
+      "se": 0.05402885264922332,
+      "interval": [
+        0.49524555386875696,
+        0.718816946131243
+      ]
+    },
+    "drawRate": 0.0046875,
+    "meanTurns": 12.765104166666667,
+    "firstCoreTurn": 4.6359375,
+    "strategosSurvival": 0.9140625,
+    "delayTurns": 0,
+    "positiveDelayCounterfactuals": 0,
+    "decisionMs": 0.438144436922884,
+    "cancelledOrderRate": 0.015336270094886275,
+    "reasons": {
+      "core": 1719,
+      "tiebreak_fewest": 2,
+      "wipeout": 5,
+      "strategos": 157,
+      "tiebreak_centre": 29,
+      "insufficient_scoring_potential": 1,
+      "sudden_death": 5,
+      "turn_limit": 2
+    }
+  },
+  "wallSeconds": 46.62272944196593,
+  "recordHash": "fe987b8f28042e99175aa0cd596393f01617168b422e84920b31cd74b0da4e7e",
+  "limits": [
+    "Scripted policies only: not optimal play, not human play, and not SLAI search (that is measured by the search probe).",
+    "Intervals cluster by seed (games of one seed share their random draws); a score of 0.5 is neutral between the two armies of a pair.",
+    "The scripted heuristics were written for the nine-piece game: a Cavalry-light or Cavalry-heavy score says how these players use the piece, not how strong it is.",
+    "No rule was changed to compensate for any result here."
+  ]
+}

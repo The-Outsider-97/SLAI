@@ -15,7 +15,7 @@ from . import rules as R
 from .match import Match
 from .rules import MIGRATABLE_VERSIONS, RULES_VERSION
 
-FORMATION_SCHEMA = "chronos.formation.v2"            # v1 (Classic army only) is still read
+FORMATION_SCHEMA = "chronos.formation.v3"            # v3 states capacity and Cavalry; v2 (Scouts, nine pieces) and v1 (Classic only) are still read
 
 MIGRATIONS = (
     Migration(1, "games and opponent models", (
@@ -153,18 +153,18 @@ class Store:
     def reset_models(self) -> None:
         self.db.execute("DELETE FROM opponents")
 
-    def save_formation(self, name: str, rules: R.Rules, side: int, tiles: list[int], *, scouts: int = R.CLASSIC_SCOUTS, previous: str | None = None) -> None:
-        """A saved formation is an army and where its nine pieces stand, in a form that does not depend on the board size or the side."""
+    def save_formation(self, name: str, rules: R.Rules, side: int, tiles: list[int], *, army: Any = R.CLASSIC_ARMY, previous: str | None = None) -> None:
+        """A saved formation is an army and where its pieces stand, in a form that does not depend on the side. It belongs to armies of that size (``capacity``)."""
         if not isinstance(name, str) or not name.strip() or len(name.strip()) > 80:
             raise R.RuleError("formation_name", "Name the formation using 1 to 80 characters.")
         if previous is not None and (not isinstance(previous, str) or not previous.strip() or len(previous) > 80):
             raise R.RuleError("formation_name", "The previous formation name must be valid text.")
         clean = R.validate_formation(rules, side, tiles)
-        scouts = R.validate_scouts(scouts)
+        scouts, cavalry = R.validate_army(rules, army)
         zone = R.deployment_zone(rules, side)
-        # Normalize orientation and board offset; one portable representation for all board sizes.
-        slots = [zone.index(t) if side == 0 else 8 - zone.index(t) for t in clean]
-        doc = {"schema": FORMATION_SCHEMA, "scouts": scouts, "slots": slots}
+        # Normalize orientation and board offset: one portable representation for every board that fields armies of this size.
+        slots = [zone.index(t) if side == 0 else len(zone) - 1 - zone.index(t) for t in clean]
+        doc = {"schema": FORMATION_SCHEMA, "capacity": rules.capacity, "scouts": scouts, "cavalry": cavalry, "slots": slots}
         with self.db.transaction():
             if previous is not None and previous != name.strip():
                 if self.db.row("SELECT name FROM formations WHERE name = ?", (name.strip(),)):
@@ -181,11 +181,21 @@ class Store:
             try:
                 doc = json.loads(row["doc"])
                 slots = doc["slots"]
-                scouts = doc.get("scouts", R.CLASSIC_SCOUTS) if doc.get("schema") == FORMATION_SCHEMA else R.CLASSIC_SCOUTS      # v1 predates armies: it is a Classic arrangement
-                if doc.get("schema") not in (FORMATION_SCHEMA, "chronos.formation.v1") or len(slots) != 9 or any(type(c) is not int for c in slots) or set(slots) != set(range(9)):
+                schema = doc.get("schema")
+                if schema not in (FORMATION_SCHEMA, "chronos.formation.v2", "chronos.formation.v1"):
+                    raise ValueError("unknown formation schema")
+                # v1 predates armies (a Classic arrangement); v2 knows Scouts only; both are nine-piece formations. v3 states its capacity and Cavalry.
+                capacity = doc.get("capacity") if schema == FORMATION_SCHEMA else R.CLASSIC_PIECES
+                scouts = doc.get("scouts", R.CLASSIC_SCOUTS) if schema != "chronos.formation.v1" else R.CLASSIC_SCOUTS
+                cavalry = doc.get("cavalry", 0) if schema == FORMATION_SCHEMA else 0
+                if type(capacity) is not int or len(slots) != capacity or any(type(c) is not int for c in slots) or set(slots) != set(range(capacity)):
                     raise ValueError("invalid portable positions")
-                tiles = [zone[c if side == 0 else 8 - c] for c in slots]
-                out.append({"name": row["name"], "scouts": R.validate_scouts(scouts), "pieces": R.formation_view(rules, side, tiles)})
+                army = R.validate_scouts(scouts), cavalry
+                if capacity != rules.capacity or (cavalry and not rules.cavalry) or not isinstance(cavalry, int) or isinstance(cavalry, bool):
+                    continue                                          # a formation for armies of another size (or with Cavalry this match does not allow) simply does not apply here
+                R.validate_army(rules, army)
+                tiles = [zone[c if side == 0 else capacity - 1 - c] for c in slots]
+                out.append({"name": row["name"], "scouts": army[0], "cavalry": army[1], "pieces": R.formation_view(rules, side, tiles)})
             except (ValueError, KeyError, TypeError, R.RuleError) as exc:
                 raise R.RuleError("formation_store", f"Saved formation {row['name']!r} is corrupt: {exc}") from exc
         return out

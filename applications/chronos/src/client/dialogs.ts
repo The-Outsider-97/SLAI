@@ -28,6 +28,18 @@ export function newGameDialog(app: App): void {
   const levelSelect = h("select", { class: "input" }, app.boot.npcLevels.map((l) => h("option", { value: l.key, text: l.label, selected: l.key === level })));
   const slots = h("select", { class: "input", attrs: { "aria-label": "Movement slots per turn" } }, (app.boot.rules.movementLimits ?? [3, 4, 5, 6]).map((n) => h("option", { value: String(n), text: `${n} slots`, selected: n === app.boot.rules.movesPerTurn })));
   const delays = h("input", { type: "checkbox", checked: app.boot.rules.tacticalDelays ?? false, attrs: { "aria-label": "Enable tactical delays" } });
+  const cavalry = h("input", { type: "checkbox", checked: false, attrs: { "aria-label": "Enable Cavalry" } });          // off unless chosen, for every game
+  const cavalryField = h("div");
+  const onBoard = (): void => {
+    const size = Number(sizeSelect.value);
+    const board = app.boot.boards.find((b) => b.size === size);
+    const allowed = board?.cavalry === true;
+    cavalry.disabled = !allowed;
+    if (!allowed) cavalry.checked = false;                                            // a board without Cavalry cannot keep the option
+    cavalryField.replaceChildren(labelled("Cavalry", cavalry, { hint: allowed ? "Optional extra piece: up to 2 per side, worth 2 as material, 0 on the core, reaching 3 tiles straight or 2 diagonally across friends but never across enemies." : "Cavalry is available on 13 × 13 and 15 × 15 boards only." }));
+  };
+  sizeSelect.addEventListener("change", onBoard);
+  onBoard();
   levelSelect.addEventListener("change", () => { level = levelSelect.value; });
   const help = h("p", { class: "muted", text: MODE_HELP[mode] });
   const sideField = h("div");
@@ -44,12 +56,13 @@ export function newGameDialog(app: App): void {
   openDialog<boolean>({
     title: "New game", eyebrow: "Chronos", size: "narrow",
     body: h("div", { css: { display: "grid", gap: "1rem" } }, modes, help, sideField, levelField,
-      labelled("Board", sizeSelect, { hint: "Nine pieces per side on every board size. You choose your army (2 to 7 Scouts, the rest Wardens, one Strategos) when you deploy." }),
+      labelled("Board", sizeSelect, { hint: "9 × 9: 9 pieces per side; 11 × 11: 11; 13 × 13: 13; 15 × 15: 30 on two home rows. You choose your army (2 to 7 Scouts, the rest Wardens, one Strategos) when you deploy." }),
+      cavalryField,
       labelled("Maximum execution slots", slots, { hint: "Shared by both players and fixed for the match. Each piece moves at most once per turn." }),
       labelled("Tactical delays", delays, { hint: "Optional: one empty execution slot before a later movement. A delay uses a slot and never replaces mandatory movements." })),
     actions: [{
       label: "Start", kind: "primary", run: async () => {
-        await app.newGame({ mode, side, npcLevel: level, size: Number(sizeSelect.value), movesPerTurn: Number(slots.value), tacticalDelays: delays.checked });
+        await app.newGame({ mode, side, npcLevel: level, size: Number(sizeSelect.value), movesPerTurn: Number(slots.value), tacticalDelays: delays.checked, cavalry: cavalry.checked });
         return true;
       },
     }],

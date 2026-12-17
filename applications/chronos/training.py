@@ -65,7 +65,8 @@ class BatchConfig:
     max_delays: int = 1
     formations: tuple[str, ...] = ("classic",)
     custom_slots: tuple[int, ...] | None = None
-    armies: tuple[int | str, ...] = (R.CLASSIC_SCOUTS,)       # Scouts per seat (2..7), or 'adaptive': SLAI picks army and formation together from its own results
+    armies: tuple[int | str, ...] = (R.CLASSIC_SCOUTS,)       # per seat: Scouts (2..7), 'scouts/cavalry' (e.g. '6/2'), or 'adaptive': SLAI picks army and formation together from its own results
+    cavalry: bool = False                                     # the match lets a side field Cavalry (13x13 and 15x15 only)
 
     def adaptation(self) -> str:
         return self.opponent_adaptation or ('persist' if self.mode == 'train' else 'frozen')
@@ -77,18 +78,29 @@ class BatchConfig:
         if self.games < 1 or self.mode not in ('off', 'evaluate', 'train'):
             raise ValueError('games must be positive; mode is off, evaluate or train')
         if not self.sizes or any(s not in R.SIZES for s in self.sizes):
-            raise ValueError('board sizes must be 9, 11 or 13')
+            raise ValueError('board sizes must be 9, 11, 13 or 15')
         if not self.opponents or any(o not in ('rookie', 'regular', 'veteran', 'self') for o in self.opponents):
             raise ValueError('opponents are rookie, regular, veteran or self')
         if self.samples < 1 or self.per_style < 1 or self.think_ms < 1:
             raise ValueError('search budgets must be positive')
         R.Rules(max_turns=self.max_turns, moves_per_turn=self.moves_per_turn, tactical_delays=self.tactical_delays, max_delays=self.max_delays).validate_new_match()
+        if self.cavalry and any(s not in R.CAVALRY_SIZES for s in self.sizes):
+            raise ValueError('Cavalry is available on 13x13 and 15x15 only: remove the other board sizes or the Cavalry option')
         if not self.formations or any(f not in (*R.FORMATION_NAMES, 'adaptive') for f in self.formations):
             raise ValueError('formations must name predefined, custom or adaptive deployments')
-        if not self.armies or any(a != 'adaptive' and (type(a) is not int or a not in R.ARMY_SCOUTS) for a in self.armies):
-            raise ValueError(f'armies are a number of Scouts from {R.ARMY_SCOUTS[0]} to {R.ARMY_SCOUTS[-1]} or adaptive')
-        if 'custom' in self.formations and (self.custom_slots is None or len(self.custom_slots) != 9 or any(type(c) is not int for c in self.custom_slots) or set(self.custom_slots) != set(range(9))):
-            raise ValueError('custom formations require a permutation of the nine home-rank slots')
+        if not self.armies:
+            raise ValueError('name at least one army')
+        try:
+            for a in self.armies:
+                if a != 'adaptive':
+                    for size in self.sizes:
+                        R.validate_army(R.Rules(size=size, cavalry=self.cavalry), parse_army(a))
+        except R.RuleError as exc:
+            raise ValueError(f'armies are Scouts (2-7), scouts/cavalry (0-2 Cavalry, only when Cavalry is enabled) or adaptive: {exc.message}') from exc
+        capacities = {R.army_capacity(s) for s in self.sizes}
+        if 'custom' in self.formations and (self.custom_slots is None or len(capacities) != 1 or len(self.custom_slots) != next(iter(capacities))
+                                            or any(type(c) is not int for c in self.custom_slots) or set(self.custom_slots) != set(range(len(self.custom_slots)))):
+            raise ValueError('custom formations require a permutation of the home-rank slots, and every board size of the run must have that many (9, 11, 13 or 30)')
         if self.adaptation() not in ('frozen', 'session', 'persist') or (self.mode != 'train' and self.adaptation() == 'persist'):
             raise ValueError('opponent_adaptation is frozen or session; persist is for training only (an evaluation never writes opponent models)')
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', self.namespace) or '..' in self.namespace:
@@ -98,7 +110,15 @@ class BatchConfig:
             raise ValueError('resume_run_id must be the full 64-character batch run ID')
 
 
-BATCH_SCHEMA = 'chronos.batch.v3'
+BATCH_SCHEMA = 'chronos.batch.v4'
+
+
+def parse_army(value: Any) -> R.Army:
+    """An army from the command line or a config: a number of Scouts, or 'scouts/cavalry'."""
+    if isinstance(value, str) and '/' in value:
+        scouts, cavalry = value.split('/', 1)
+        return (int(scouts), int(cavalry))
+    return R.as_army(int(value) if isinstance(value, str) else value)
 
 
 def _digest(value: Any) -> str:
@@ -364,22 +384,24 @@ def run_batch(config: BatchConfig, directory: Path, *, brain: SlaiBrain | None =
                 seats[1-side] = {'kind': 'npc', 'level': opponent}
             match = old or Match(match_id, 'slai-slai' if opponent == 'self' else 'npc-slai',
                                  R.Rules(size=size, max_turns=config.max_turns, moves_per_turn=config.moves_per_turn,
-                                         tactical_delays=config.tactical_delays, max_delays=config.max_delays), seats, seed=config.seed+pair)
+                                         tactical_delays=config.tactical_delays, max_delays=config.max_delays, cavalry=config.cavalry), seats, seed=config.seed+pair)
             if old is None:
                 match.begin_deployment()
                 for seat in (0, 1):
                     formation = config.formations[(pair + int(seat != side)) % len(config.formations)]
-                    scouts = config.armies[(pair + int(seat != side)) % len(config.armies)]
-                    if 'adaptive' in (formation, scouts):
+                    army = config.armies[(pair + int(seat != side)) % len(config.armies)]
+                    if 'adaptive' in (formation, army):
                         picked = brain.select_deployment(match.rules, seat, 'slai' if opponent == 'self' or seat != side else f'npc:{opponent}', config.seed+pair)
-                        scouts = picked[0] if scouts == 'adaptive' else scouts
+                        army = picked[0] if army == 'adaptive' else parse_army(army)
                         formation = picked[1] if formation == 'adaptive' else formation
+                    else:
+                        army = parse_army(army)
                     if formation == 'custom':
                         zone = R.deployment_zone(match.rules, seat)
-                        tiles = [zone[c if seat == 0 else 8-c] for c in config.custom_slots]
+                        tiles = [zone[c if seat == 0 else len(zone)-1-c] for c in config.custom_slots]
                     else:
-                        tiles = R.formation_tiles(match.rules, seat, formation, scouts)
-                    match.submit_formation(seat, tiles, scouts)
+                        tiles = R.formation_tiles(match.rules, seat, formation, army)
+                    match.submit_formation(seat, tiles, army)
             start = next((d['batchStart'] for d in match.decisions if 'batchStart' in d), None)
             if start is None:
                 if old is not None:
@@ -511,8 +533,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--tactical-delays', action='store_true')
     parser.add_argument('--max-delays', type=int, choices=(0, 1), default=1)
     parser.add_argument('--formations', nargs='+', choices=(*R.FORMATION_NAMES, 'adaptive'), default=['classic'])
-    parser.add_argument('--armies', nargs='+', default=[str(R.CLASSIC_SCOUTS)], help='Scouts per seat (2-7; the other eight pieces are Wardens and one Strategos), or adaptive')
-    parser.add_argument('--custom-slots', type=int, nargs=9, help='piece-index order mapped to portable home-rank slots 0..8')
+    parser.add_argument('--armies', nargs='+', default=[str(R.CLASSIC_SCOUTS)], help="per seat: Scouts (2-7), 'scouts/cavalry' such as 6/2 (Cavalry needs --cavalry), or adaptive; Wardens fill the rest")
+    parser.add_argument('--cavalry', action='store_true', help='let a side field up to two Cavalry (13x13 and 15x15 only)')
+    parser.add_argument('--custom-slots', type=int, nargs='+', help='piece-index order mapped to portable home-rank slots (as many as an army has pieces)')
     parser.add_argument('--curriculum', action='store_true')
     parser.add_argument('--memory-policy', action='store_true', help='explicitly disable durable checkpoints for a mechanics experiment')
     parser.add_argument('--opponent-adaptation', dest='opponent_adaptation', choices=('frozen', 'session', 'persist'),
@@ -526,7 +549,7 @@ def main(argv: list[str] | None = None) -> int:
     reference = args.pop('reference_report')
     args['sizes'], args['opponents'] = tuple(args['sizes']), tuple(args['opponents'])
     args['formations'] = tuple(args['formations'])
-    args['armies'] = tuple(a if a == 'adaptive' else int(a) for a in args['armies'])
+    args['armies'] = tuple(args['armies'])
     if args['custom_slots'] is not None:
         args['custom_slots'] = tuple(args['custom_slots'])
     try:

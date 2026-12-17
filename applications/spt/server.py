@@ -1,5 +1,6 @@
 """Single-user editor adapter. Native validation, history and playback live in SPT."""
 
+import json
 import os
 import re
 from hashlib import sha256
@@ -11,7 +12,7 @@ from threading import RLock
 from uuid import uuid4
 from zipfile import BadZipFile
 
-from applications.tools.errors import BadRequest, Conflict
+from applications.tools.errors import BadRequest, Conflict, NotFound
 from applications.tools.server import (
     Identity,
     LocalServer,
@@ -22,8 +23,12 @@ from applications.tools.server import (
 )
 from applications.tools.slai import find_slai_root, shared_assets_dir
 from applications.tools.storage import Pref, Prefs
+from src.utils.presentation_formats import spt_shapes as shapes
+from src.utils.presentation_formats import spt_charts, spt_diagrams, spt_draw, spt_import, spt_tables
+from src.utils.presentation_formats.utils.spt_errors import ValidationError as DataError
 from src.utils.presentation_formats.spt_embeds import audio_type
 from src.utils.presentation_formats.spt_effects import catalog
+from src.utils.presentation_formats.spt_paths import path_status
 from src.utils.presentation_formats.spt_timeline import preview_plan
 from src.utils.presentation_formats.spt_types import DEFAULT_LIMITS
 from math import ceil, isfinite
@@ -34,7 +39,7 @@ from .workspace import AutoSave, DEFAULTS, Sessions, Workspace, label
 from src.utils.presentation_formats.spt_visual import LIMIT, MIMES
 from .assistant import Assistant
 from .review import Scope, corrections, deck_texts, slide_checks
-from .templates import CATEGORIES, Library, card
+from .templates import CATEGORIES, Library, card, identity
 
 ROOT = Path(__file__).parent
 TOOLS_WEB = ROOT.parent / "tools" / "web"
@@ -47,6 +52,7 @@ APPEARANCE = {
 }
 UPLOAD_LIMIT = 64 * 1024 * 1024
 MOTION_FRAMES = 1800  # longer previews use fewer samples per second
+MOTION_LAYER = frozenset({"shift_x", "shift_y", "zoom", "spin", "path_x", "path_y", "path_turn"})
 ROUTES = Router()
 
 
@@ -61,6 +67,7 @@ class Studio(Sessions):
         self.clip = None
         explicit = bool(document.path or document.revision != 1 or document.title != "Untitled")
         launched = self.restore(document if explicit else None, write_file)
+        self.launched = explicit          # a file was named at launch: open it at once, not Home
         if not self.sessions or (explicit and not launched):
             self.create(document, write_file=write_file)
         self.persist()
@@ -148,6 +155,7 @@ class Deck:
             "guides": doc.guides,
             "tab": self.summary(),
             "sounds": doc.sounds(),
+            "shapeHandles": shape_handles(doc, selected),
         }
 
     def clipboard(self):
@@ -212,7 +220,7 @@ def route(method, path, *, locked=True):
         def guarded(app, req):
             sid = getattr(req, "params", {}).get("sid")
             if isinstance(app, Studio):
-                if sid is None and len(app.sessions) > 1 and path not in {"document", "config", "uploads", "recovery", "templates"}:
+                if sid is None and len(app.sessions) > 1 and path.partition("/")[0] not in {"document", "config", "uploads", "recovery", "templates", "home", "find"}:
                     raise Conflict("Choose a presentation session.")
                 app = app.resolve(sid)
             with app.lock if locked else nullcontext(), _refusals():
@@ -272,9 +280,11 @@ def motion(app, req):
     only = req.query.get("track")
     reduced = req.query.get("reduce")=="true"
     if only:
-        tracks = [t for t in timeline["tracks"] if t["id"]==only]
-        if not tracks: raise BadRequest("Select an existing animation track.")
-        timeline = {"tracks":[{**tracks[0],"trigger":"absolute","delay":0}],"events":[]}
+        # One track, or the comma-separated tracks of one motion path: they are previewed together, each from time zero.
+        wanted = only.split(",")
+        tracks = [t for t in timeline["tracks"] if t["id"] in wanted]
+        if not tracks or len(tracks) != len(set(wanted)): raise BadRequest("Select an existing animation track.")
+        timeline = {"tracks":[{**t,"trigger":"absolute","delay":0} for t in tracks],"events":[]}
     starts, clicks, length = preview_plan(timeline,reduced)
     def frame(t):
         scene = app.document.compile_slide(slide_id, time_seconds=t, event_history=clicks,
@@ -283,7 +293,15 @@ def motion(app, req):
     if "at" in req.query:
         at = float(req.query["at"])
         if not isfinite(at) or not 0 <= at <= 1e9: raise BadRequest("Invalid playhead.")
-        return {"starts": starts, "duration": length, "frame":frame(at)}
+        real = app.document.slide_details(slide_id, include_elements=False)["timeline"]["tracks"]
+        canvas = app.document.compile_slide(slide_id, authored=True)["canvas"]
+        result = {"starts": starts, "duration": length, "frame": frame(at),
+                  "paths": {t["target_id"]: path_status(real, t["target_id"], canvas) for t in real if t.get("effect") == "path"}}
+        if any(t.get("property") in MOTION_LAYER for t in timeline["tracks"]):
+            # What the property keys alone give: a key is recorded in this space, so a path or effect is never counted twice.
+            result["core"] = share.frame_parts(app.document.compile_slide(slide_id, time_seconds=at, event_history=clicks,
+                                                                          reduced_motion=reduced, only_track=only, motion=False))
+        return result
     # Cap both command count and sample count. Long effects retain their full duration.
     objects = len(app.document.slide_details(slide_id, include_elements=False)["object_ids"])
     count = max(1,min(ceil(length*60),MOTION_FRAMES-1,60000//max(objects,1)))
@@ -559,9 +577,235 @@ def recovery(app, req):
     doc = app.autosave.store.recover(session, data["action"] == "manual", data.get("snapshot"))
     doc.compile_slide(doc.query_slides(limit=1)[0]["id"], authored=True)
     if "sid" in req.params:
-        return app.desk.create(doc, recovered=True).state()
+        deck = app.desk.create(doc, recovered=True)
+        app.autosave.store.draft_transfer(session, deck.generation)
+        return deck.state()
     app.replace(doc)
     return app.state()
+
+
+def _draft_body(data):
+    """What the editor may keep as a draft: the operations that would finish the work, what the document held when it began,
+    and words for the person. Operations are checked again, like any other edit, when a draft is restored."""
+    body = data.get("body")
+    if not isinstance(body, dict) or set(body) - {"slide", "ops", "expect", "summary", "preview", "targets"}:
+        raise BadRequest("Invalid draft.")
+    if not isinstance(body.get("slide"), str) or not isinstance(body.get("ops"), list) or len(body["ops"]) > 200 \
+            or not all(isinstance(op, dict) for op in body["ops"]):
+        raise BadRequest("Invalid draft.")
+    if not isinstance(body.get("summary", ""), str) or len(body.get("summary", "")) > 400:
+        raise BadRequest("Invalid draft.")
+    return body
+
+
+@route("POST", "drafts")
+def draft_put(app, req):
+    """Keep the work in progress. The answer is sent after the write is on disk, so the editor knows what is safe."""
+    data = req.json()
+    if not app.autosave.settings["enabled"]:
+        return {"accepted": False, "reason": "disabled"}
+    base = data.get("base")
+    return app.autosave.store.draft_put(app.generation, app.document.document_id, base, data.get("kind"), data.get("key"),
+                                        data.get("seq"), _draft_body(data))
+
+
+@route("POST", "drafts/close")
+def draft_close(app, req):
+    data = req.json()
+    app.autosave.store.draft_close(app.generation, data.get("key"), data.get("state"), data.get("seq"))
+    return {"ok": True}
+
+
+@route("POST", "drafts/discard")
+def draft_discard(app, req):
+    data = req.json()
+    session = data.get("session") or app.generation
+    if not isinstance(session, str): raise BadRequest("Choose a draft.")
+    app.autosave.store.draft_discard(session, data.get("key"))
+    return {"ok": True}
+
+
+def _draft_row(app, row):
+    deck = app.desk.sessions.get(row["session"])
+    item = {k: row[k] for k in ("session", "key", "seq", "document", "base", "kind", "state", "saved")}
+    if row.get("damaged"):
+        return {**item, "damaged": True}
+    body = row["body"]
+    item.update(summary=body.get("summary", ""), preview=body.get("preview"), slide=body["slide"], expect=body.get("expect"), ops=len(body["ops"]))
+    if deck:
+        item.update(open=True, title=deck.document.title, current=deck.document.revision, changed=row["base"] < deck.document.revision)
+    else:
+        item.update(open=False)
+    return item
+
+
+@route("GET", "drafts")
+def drafts_list(app, req):
+    """Unfinished edits of this presentation, as the editor offers them when it opens."""
+    return [_draft_row(app, r) for r in app.autosave.store.drafts(app.generation)]
+
+
+@route("POST", "drafts/restore")
+def draft_restore(app, req):
+    """Finish a draft: its operations are applied as one edit, so one Undo takes it back. Safe to repeat: a draft that is already
+    closed does nothing. The editor decides about conflicts before it calls this (see drafts.ts)."""
+    data = req.json()
+    app.check(data)
+    rows = [r for r in app.autosave.store.drafts(app.generation) if r["key"] == data.get("key")]
+    if not rows:
+        return {"applied": False, "reason": "closed"}
+    row = rows[0]
+    if row.get("damaged"):
+        raise BadRequest("This draft was damaged and cannot be restored.")
+    body = row["body"]
+    if row["base"] != app.document.revision and data.get("force") is not True:
+        # The presentation is not the one this edit began on. Never apply it over newer work without being told to.
+        raise Conflict("The presentation changed after this edit began. Review it before restoring.")
+    app.document.apply(body["ops"], expected_revision=app.document.revision)
+    app.autosave.store.draft_close(app.generation, row["key"], "committed")
+    return {"applied": True, "state": app.state(body["slide"])}
+
+
+@route("GET", "home")
+def home(app, req):
+    """Everything Home lists: unfinished work, latest and favourite presentations, with what can be done with each."""
+    desk, store = app.desk, app.autosave.store
+    open_by_document = {}
+    for sid, deck in desk.sessions.items():
+        open_by_document.setdefault(deck.document.document_id, sid)
+    groups = {}
+    for row in store.history():
+        if row["session"] not in desk.sessions:
+            groups.setdefault(row["session"], []).append(row)
+    recovered = []
+    for session, rows in groups.items():
+        latest = next((r for r in rows if not r["manual"]), None)
+        manual = next((r for r in rows if r["manual"]), None)
+        if latest and (not manual or manual["revision"] < latest["revision"]):
+            recovered.append({"kind": "snapshot", "session": session, "title": latest["title"], "saved": latest["saved"],
+                              "revision": latest["revision"], "size": latest["size"], "document": latest["document"],
+                              "manual": bool(manual)})
+    for row in store.drafts():
+        if row["session"] in desk.sessions and row["session"] == app.generation and req.query.get("live") == "1":
+            continue
+        item = _draft_row(app, row)
+        item["kind_of"] = row["kind"]
+        item["kind"] = "draft"
+        item["title"] = item.get("title") or next((r["title"] for r in groups.get(row["session"], [])), "Unsaved presentation")
+        recovered.append(item)
+
+    def availability(document):
+        if document in open_by_document:
+            return {"availability": "open", "session": open_by_document[document]}
+        found = store.snapshot_for(document)
+        if found:
+            return {"availability": "recovery", "session": found[0], "revision": found[1]}
+        return {"availability": "missing"}
+
+    latest = [{**r, **availability(r["document"])} for r in store.recents()]
+    favorites = [{**r, **availability(r["document"])} for r in store.favorites(req.query.get("sort", "manual"))]
+    pinned = {f["document"] for f in favorites}
+    for item in latest:
+        item["favorite"] = item["document"] in pinned
+    return {"recovered": recovered, "latest": latest, "favorites": favorites, "open": list(desk.sessions),
+            "settings": {"home": desk.settings["home"], "enabled": desk.settings["enabled"], "restore": desk.settings["restore"]}}
+
+
+@route("POST", "home/favorite")
+def home_favorite(app, req):
+    data = req.json()
+    desk, store = app.desk, app.autosave.store
+    document = data.get("document")
+    deck = next((d for d in desk.sessions.values() if d.document.document_id == document), None)
+    entry = next((r for r in store.recents() if r["document"] == document), None)
+    if deck:
+        title, name = deck.document.title, deck.filename
+    elif entry:
+        title, name = entry["title"], entry["name"]
+    elif data.get("pin") is False:
+        title = name = ""
+    else:
+        raise BadRequest("Open this presentation before pinning it.")
+    store.favorite(document, title, name, data.get("pin") is True, data.get("position"))
+    return {"ok": True}
+
+
+@route("POST", "home/clear")
+def home_clear(app, req):
+    app.autosave.store.clear_recents()
+    return {"ok": True}
+
+
+@route("POST", "home/open")
+def home_open(app, req):
+    """Open a Latest or Favourite entry again: its tab if it is open, else its newest recovery copy."""
+    data = req.json()
+    desk, store = app.desk, app.autosave.store
+    document = data.get("document")
+    for sid, deck in desk.sessions.items():
+        if deck.document.document_id == document:
+            return {"select": sid}
+    found = store.snapshot_for(document)
+    if not found:
+        raise NotFound("No copy of this presentation is kept here any more. Open its file again.")
+    session, revision, manual = found
+    doc = store.recover(session, manual, revision)
+    entry = next((r for r in store.recents() if r["document"] == document), None)
+    deck = desk.create(doc, name=entry["name"] if entry else None, recovered=not manual)
+    return {"state": deck.state()}
+
+
+@route("GET", "find")
+def find_text(app, req):
+    """Preview for Find and Replace: every place the words occur, in this slide or the whole deck. Nothing is changed."""
+    q = req.query
+    return app.document.find_text(req.str_query("find", max_len=500), scope=q.get("scope", "slide"), slide_id=q.get("slide"),
+                                  case_sensitive=q.get("case") == "1", whole_word=q.get("whole") == "1")
+
+
+@route("GET", "recovery/preview")
+def recovery_preview(app, req):
+    """The first slide of a recovery copy, drawn without opening it."""
+    store = app.autosave.store
+    doc = store.recover(req.str_query("session", max_len=100), req.query.get("manual") == "1",
+                        int(req.query["revision"]) if req.query.get("revision") else None)
+    first = doc.query_slides(limit=1)[0]["id"]
+    svg, _ = doc.to_svg(first)
+    return {"title": doc.title, "slides": len(doc.query_slides(limit=None)), "revision": doc.revision, "svg": svg.decode("utf-8")}
+
+
+def _digests(doc):
+    out = {}
+    for slide in doc.query_slides(limit=None):
+        out[slide["id"]] = (slide["title"], sha256(json.dumps(doc.slide_details(slide["id"]), sort_keys=True, default=str).encode()).hexdigest())
+    return out
+
+
+@route("GET", "recovery/compare")
+def recovery_compare(app, req):
+    """A recovery copy against the same presentation as it is open now, or against its last manual save."""
+    desk, store = app.desk, app.autosave.store
+    session = req.str_query("session", max_len=100)
+    revision = int(req.query["revision"]) if req.query.get("revision") else None
+    copy = store.recover(session, False, revision)
+    other, against = None, None
+    for deck in desk.sessions.values():
+        if deck.document.document_id == copy.document_id:
+            other, against = deck.document, "the open presentation"
+            break
+    if other is None:
+        try:
+            other, against = store.recover(session, True), "the last file save"
+        except BadRequest:
+            pass
+    result = {"title": copy.title, "revision": copy.revision, "slides": len(copy.query_slides(limit=None)), "against": against}
+    if other is None:
+        return {**result, "changes": None}
+    a, b = _digests(copy), _digests(other)
+    result.update(other_slides=len(b), changes={
+        "added": [a[k][0] for k in a if k not in b], "removed": [b[k][0] for k in b if k not in a],
+        "changed": [a[k][0] for k in a if k in b and a[k][1] != b[k][1]]})
+    return result
 
 
 @route("GET", "sounds/{name}")
@@ -645,12 +889,104 @@ def make_copy(app, req):
     return file_response(raw, name, mime)
 
 
+# ---------------------------------------------------------------- shapes
+
+def shape_handles(doc, slide_id):
+    """Where the on-canvas handles of each parametric shape on this slide go. Derived, never stored."""
+    out = {}
+    for element in doc.slide_details(slide_id)["elements"]:
+        if element["kind"] == "shape" and "params" in element["payload"]:
+            found = shapes.handles(element)
+            if found:
+                out[element["id"]] = found
+    return out
+
+
+@route("POST", "data/import", locked=False)
+def data_import(app, req):
+    """Read a CSV, TSV, JSON, YAML or spreadsheet file the person chose into a grid. Nothing is stored: the editor sends the grid back with
+    the edit. When `slide` and `element` name a chart, what a refresh would change is counted so the person can confirm it."""
+    name = req.str_query("name", max_len=255) or "data"
+    try:
+        out = spt_import.read(name, req.bytes(8 * 1024 * 1024))
+        element = req.query.get("element")
+        if element and req.query.get("slide"):
+            item = next((e for e in app.document.slide_details(req.query["slide"])["elements"] if e["id"] == element), None)
+            if item is not None and item["kind"] == "chart":
+                out["compare"] = spt_import.compare(spt_import.chart_to_grid(item["payload"]), out["rows"])
+                out["same"] = (item["payload"].get("data_source") or {}).get("digest") == out["source"]["digest"]
+    except DataError as exc:
+        raise BadRequest(str(exc)) from exc
+    return out
+
+
+@route("POST", "data/preview", locked=False)
+def data_preview(app, req):
+    """The drawing a chart or diagram would have, for the live preview in its dialog. The same layout the slide, a show and the exports use."""
+    body = req.json()
+    width, height = float(body.get("width") or 480), float(body.get("height") or 300)
+    kind, payload = body.get("kind"), body.get("payload")
+    try:
+        with spt_draw.using(app.document.theme):           # the deck's own series colours, as on the slide
+            if kind == "chart":
+                if body.get("grid") is not None:
+                    payload = {**payload, **spt_import.grid_to_chart(body["grid"], payload.get("chart_type", "column"))}
+                return spt_charts.layout(payload, width, height)
+            if kind == "diagram":
+                nodes, edges = spt_diagrams.from_outline(body.get("outline", ""), body.get("links", ""), payload.get("layout", "hierarchy"), payload)
+                return spt_diagrams.layout({**payload, "nodes": nodes, "edges": edges}, width, height)
+    except DataError as exc:
+        raise BadRequest(str(exc)) from exc
+    raise BadRequest("Preview a chart or a diagram.")
+
+
+@route("GET", "data/tables", locked=False)
+def data_describe(app, req):
+    """What the Data tab offers: chart families, table styles, diagram arrangements and connector routes, so the screen never hard-codes them."""
+    from src.utils.presentation_formats import spt_connectors
+    return {"charts": list(spt_charts.TYPES), "table_styles": list(spt_tables.STYLES), "diagrams": list(spt_diagrams.LAYOUTS),
+            "routes": list(spt_connectors.ROUTES), "anchors": list(spt_connectors.ANCHORS)}
+
+
+@route("GET", "shapes", locked=False)
+def shape_gallery(app, req):
+    """The gallery: built-in presets with their parameters and a thumbnail outline, then the person's own saved shapes."""
+    return {**shapes.listing(), "mine": app.desk.store.shapes()}
+
+
+@route("POST", "shapes/save")
+def shape_keep(app, req):
+    """Keep one shape's outline (not its text) to insert again in any presentation."""
+    body = req.json()
+    item = next((e for e in app.document.slide_details(body.get("slide"))["elements"] if e["id"] == body.get("element_id")), None) \
+        if body.get("slide") else None
+    if item is None or item["kind"] != "shape" or "geometry" not in item["payload"]:
+        raise BadRequest("Choose one shape that has an outline.")
+    name = str(body.get("name") or item["name"]).strip()[:60] or "My shape"
+    b = item["bounds"]
+    keep = {"id": str(uuid4()), "name": name, "aspect": round(b["width"] / b["height"], 4) if b["height"] else 1,
+            "geometry": item["payload"]["geometry"], "contours": item["payload"].get("contours", []),
+            "style": {k: v for k, v in item["style"].items() if k in {"fill", "stroke", "stroke_width"}}}
+    app.desk.store.keep_shape(keep)
+    return {**shapes.listing(), "mine": app.desk.store.shapes(), "saved": keep["id"]}
+
+
+@route("POST", "shapes/delete", locked=False)
+def shape_drop(app, req):
+    app.desk.store.drop_shape(str(req.json().get("id", "")))
+    return {**shapes.listing(), "mine": app.desk.store.shapes()}
+
+
 # ---------------------------------------------------------------- templates
 
 @route("GET", "templates", locked=False)
 def template_list(app, req):
     lib = app.desk.library
-    return {"templates": lib.cards(req.query.get("q", ""), req.query.get("category", "")), "categories": list(CATEGORIES)}
+    limit, offset = req.query.get("limit"), req.query.get("offset", "0")
+    if (limit and not str(limit).isdigit()) or not str(offset).isdigit():
+        raise BadRequest("limit and offset are whole numbers.")
+    return {"templates": lib.cards(req.query.get("q", ""), req.query.get("category", ""), int(limit) if limit else None, int(offset)),
+            "categories": list(CATEGORIES)}
 
 
 @route("GET", "templates/{template_id}/layouts/{layout}", locked=False)
@@ -700,7 +1036,10 @@ def template_save(app, req):
     name = str(data.get("name", "")).strip()[:120]
     if doc.template_edit:
         template, warnings = doc.to_template(name=name or None, description=data.get("description"), category=data.get("category"))
-        saved = lib.save(template, as_new=data.get("as_new") is True, name=name or None)
+        # The version this deck was opened from is what the save must still find; another window's save or delete is a conflict.
+        opened = (doc.template_edit or {}).get("version")
+        saved = lib.save(template, as_new=data.get("as_new") is True, name=name or None,
+                         expected_version=opened if isinstance(opened, int) else None)
         # Saving a new version replaces the layouts the deck shows, so it keeps editing the saved one.
         doc.set_template_identity(saved)
     else:
@@ -730,9 +1069,15 @@ def template_apply(app, req):
         shown = [s["id"] for s in changed if s["id"] in before][:6]
         if slide in before and slide not in shown:
             shown = [slide] + shown[:5]
-        return {"warnings": list(result.warnings), "slides": len(changed),
+        return {"template": identity(template), "revision": doc.revision,
+                "warnings": list(result.warnings), "slides": len(changed),
                 "scenes": [{"id": i, "scene": trial.compile_slide(i, authored=True)} for i in shown],
                 "kept": sum(1 for w in result.warnings if "kept" in w)}
+    # A preview was made from one version of the template; apply only what was shown.
+    seen = data.get("template_digest")
+    if seen is not None and seen != identity(template)["digest"]:
+        raise Conflict("The template changed after the preview. Look at the preview again before applying.",
+                       details={"template": identity(template)})
     order = [s["id"] for s in doc.query_slides(limit=None)]
     result = doc.apply_template(template, expected_revision=doc.revision, **kwargs)
     app.show = None

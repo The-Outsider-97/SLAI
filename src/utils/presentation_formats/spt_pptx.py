@@ -11,6 +11,7 @@ import zipfile
 from math import cos, radians, sin
 from xml.sax.saxutils import escape
 
+from . import spt_paint
 from .spt_rendering import compile_slide
 from .spt_visual import preview_bytes, SVG, SDRW
 from .spt_types import ConversionFinding, ConversionReport
@@ -38,6 +39,109 @@ def _clean(text):
 
 def _emu(value):
     return int(round(value * EMU))
+
+
+# ------------------------------------------------------------------ native paint and effects (see spt_paint.py)
+_PATTERN = {"stripes": "wdUpDiag", "dots": "dotGrid", "grid": "smGrid", "checks": "smCheck"}
+_DASH = {"dash": "dash", "dot": "sysDot", "dashdot": "dashDot", "longdash": "lgDash"}
+
+
+def _rgb(value, alpha=1.0):
+    """`<a:srgbClr>` for a #RRGGBB(AA) colour with an extra alpha, or None."""
+    text = value if isinstance(value, str) else ""
+    digits = text[1:] if text.startswith("#") else ""
+    if len(digits) not in (6, 8) or any(c not in "0123456789abcdefABCDEF" for c in digits):
+        return None
+    alpha *= int(digits[6:], 16) / 255 if len(digits) == 8 else 1.0
+    inner = f'<a:alpha val="{int(max(0, min(1, alpha)) * 100000)}"/>' if alpha < 1 else ""
+    return f'<a:srgbClr val="{digits[:6].upper()}">{inner}</a:srgbClr>'
+
+
+def _fill_xml(style, fallback, opacity=1.0):
+    """The shape's fill: a gradient or pattern when the object has one, else its plain colour; fill opacity applies to both."""
+    opacity *= style.get("fill_opacity", 1) if isinstance(style.get("fill_opacity"), (int, float)) else 1
+    paint = style.get("fill_paint")
+    if isinstance(paint, dict):
+        if paint["type"] == "pattern":
+            fore, back = _rgb(paint["fore"], opacity), _rgb(paint["back"], opacity)
+            if fore and back:
+                return f'<a:pattFill prst="{_PATTERN[paint["pattern"]]}"><a:fgClr>{fore}</a:fgClr><a:bgClr>{back}</a:bgClr></a:pattFill>'
+        else:
+            stops = "".join(f'<a:gs pos="{int(s["offset"] * 100000)}">{_rgb(s["color"], s.get("opacity", 1) * opacity)}</a:gs>'
+                            for s in paint["stops"] if _rgb(s["color"]))
+            if stops.count("<a:gs ") >= 2:
+                if paint["type"] == "linear":
+                    return f'<a:gradFill rotWithShape="1"><a:gsLst>{stops}</a:gsLst><a:lin ang="{int(paint["angle"] % 360 * 60000)}" scaled="1"/></a:gradFill>'
+                l, t = int(paint["cx"] * 100000), int(paint["cy"] * 100000)
+                return (f'<a:gradFill rotWithShape="1"><a:gsLst>{stops}</a:gsLst><a:path path="circle">'
+                        f'<a:fillToRect l="{l}" t="{t}" r="{100000 - l}" b="{100000 - t}"/></a:path></a:gradFill>')
+    return _color(style.get("fill"), fallback, opacity)
+
+
+def _line_xml(style, opacity=1.0, default_width=1):
+    """The outline: colour with its own opacity, width, dash, join and cap."""
+    so = style.get("stroke_opacity", 1) if isinstance(style.get("stroke_opacity"), (int, float)) else 1
+    colour = _color(style.get("stroke"), None, opacity * so)
+    if not colour:
+        return "<a:ln><a:noFill/></a:ln>"
+    width = style.get("stroke_width", default_width)
+    width = width if isinstance(width, (int, float)) else default_width
+    cap = {"butt": "flat", "round": "rnd", "square": "sq"}.get(style.get("stroke_cap"))
+    dash = style.get("stroke_dash")
+    if isinstance(dash, list) and dash and width > 0:
+        steps = "".join(f'<a:ds d="{int(v / width * 100000)}" sp="{int(dash[i + 1] / width * 100000) if i + 1 < len(dash) else int(v / width * 100000)}"/>'
+                        for i, v in enumerate(dash) if i % 2 == 0)
+        dash_xml = f"<a:custDash>{steps}</a:custDash>"
+    else:
+        dash_xml = f'<a:prstDash val="{_DASH[dash]}"/>' if dash in _DASH else ""
+    join = {"round": "<a:round/>", "bevel": "<a:bevel/>", "miter": '<a:miter lim="800000"/>'}.get(style.get("stroke_join"), "")
+    return f'<a:ln w="{_emu(width)}"{f" cap={chr(34)}{cap}{chr(34)}" if cap else ""}>{colour}{dash_xml}{join}</a:ln>'
+
+
+def _effects_xml(style, note=None, item=None):
+    """`<a:effectLst>`: blur, glow, inner shadow, outer shadow and reflection, in the order the schema wants."""
+    from math import atan2, degrees, hypot
+    out = []          # (position in the schema's sequence, xml)
+    blur = style.get("blur")
+    if isinstance(blur, dict) and blur.get("radius"):
+        out.append((0, f'<a:blur rad="{_emu(blur["radius"])}" grow="1"/>'))
+    glow = style.get("glow")
+    if isinstance(glow, dict):
+        g = {**spt_paint.GLOW, **glow}
+        colour = _rgb(g["color"], g["opacity"])
+        if colour:
+            out.append((1, f'<a:glow rad="{_emu(g["radius"])}">{colour}</a:glow>'))
+    shadow = style.get("shadow")
+    if isinstance(shadow, dict):
+        s = {**spt_paint.SHADOW, **shadow}
+        colour = _rgb(s["color"], s["opacity"])
+        if colour:
+            dist, angle = hypot(s["x"], s["y"]), degrees(atan2(s["y"], s["x"])) % 360
+            tag = "innerShdw" if s["inset"] else "outerShdw"
+            extra = "" if s["inset"] else ' algn="ctr" rotWithShape="0"'
+            out.append((2 if s["inset"] else 3, f'<a:{tag} blurRad="{_emu(s["blur"])}" dist="{_emu(dist)}" dir="{int(angle * 60000)}"{extra}>{colour}</a:{tag}>'))
+    reflection = style.get("reflection")
+    if isinstance(reflection, dict):
+        r = {**spt_paint.REFLECTION, **reflection}
+        out.append((4, f'<a:reflection blurRad="0" stA="{int(r["opacity"] * 100000)}" endA="0" endPos="{int(r["size"] * 100000)}" dist="{_emu(r["gap"])}" '
+                       'dir="5400000" fadeDir="5400000" sy="-100000" algn="bl" rotWithShape="0"/>'))
+    if style.get("blend") in spt_paint.BLENDS[1:] and note:
+        note(item, "blend", "omitted", "PowerPoint has no blend modes for a shape; it is drawn normally.")
+    return f'<a:effectLst>{"".join(x for _, x in sorted(out))}</a:effectLst>' if out else ""
+
+
+def _picture_look(style):
+    """Brightness, contrast and grayscale on the picture itself; the mask as the picture's outline geometry."""
+    a = style.get("adjust") if isinstance(style.get("adjust"), dict) else {}
+    parts = []
+    bright, contrast = a.get("brightness", 0), a.get("contrast", 0)
+    if bright or contrast:
+        parts.append(f'<a:lum bright="{int(bright * 100000)}" contrast="{int(contrast * 100000)}"/>')
+    if a.get("grayscale", 0) >= 0.5:
+        parts.append("<a:grayscl/>")
+    shape = (style.get("mask") or {}).get("shape")
+    geometry = {"ellipse": "ellipse", "rounded": "roundRect", "diamond": "diamond", "triangle": "triangle", "hexagon": "hexagon"}.get(shape, "rect")
+    return "".join(parts), geometry
 
 
 def _color(value, fallback=None, opacity=1.0):
@@ -92,16 +196,41 @@ def _frame(command, box=None):
             f'<a:ext cx="{max(0, _emu(width))}" cy="{max(0, _emu(height))}"/></a:xfrm>')
 
 
-def _body(paragraphs, style):
+_NUMBER = {"decimal": "arabicPeriod", "lower-alpha": "alphaLcPeriod", "upper-alpha": "alphaUcPeriod",
+           "lower-roman": "romanLcPeriod", "upper-roman": "romanUcPeriod"}
+
+
+def _paragraph_props(own, style):
+    """`<a:pPr>`: alignment, direction, indents, spacing and a bullet or number, from the paragraph's own style."""
+    align = _ALIGN.get(own.get("align", style.get("align")))
+    listing = own.get("list") if isinstance(own.get("list"), dict) else None
+    level = listing.get("level", 0) if listing else 0
+    left = own.get("indent", (level + 1) * 28 if listing else 0)
+    first = own.get("first_line", -18 if listing else 0)
+    attr = (f' algn="{align}"' if align else "") + (' rtl="1"' if own.get("direction") == "rtl" else "")
+    if left or first or listing:
+        attr += f' marL="{_emu(left)}" indent="{_emu(first)}"'
+    if listing:
+        attr += f' lvl="{level}"'
+    line = int(100000 * own.get("line_spacing", style.get("line_spacing", 1.15)))
+    before = int(100 * own.get("space_before", 0))
+    after = int(100 * own.get("space_after", style.get("paragraph_spacing", 0)))
+    bullet = ""
+    if listing and listing["kind"] == "bullet":
+        bullet = f'<a:buFont typeface="Arial"/><a:buChar char="{_clean(listing.get("marker", "•"))}"/>'
+    elif listing:
+        bullet = f'<a:buFont typeface="+mj-lt"/><a:buAutoNum type="{_NUMBER[listing.get("format", "decimal")]}" startAt="{listing.get("start", 1)}"/>'
+    tabs = "".join(f'<a:tab pos="{_emu(stop)}" algn="l"/>' for stop in own.get("tab_stops", []))
+    return (f'<a:pPr{attr}><a:lnSpc><a:spcPct val="{line}"/></a:lnSpc><a:spcBef><a:spcPts val="{before}"/></a:spcBef>'
+            f'<a:spcAft><a:spcPts val="{after}"/></a:spcAft>{bullet}{f"<a:tabLst>{tabs}</a:tabLst>" if tabs else ""}</a:pPr>')
+
+
+def _body(paragraphs, style, note=None):
+    """The paragraphs as DrawingML. `note(feature, why)` is told about formatting PowerPoint cannot take."""
     out = []
     for paragraph in paragraphs:
         own = paragraph.get("style") or {}
-        align = _ALIGN.get(own.get("align", style.get("align")))
-        attr = f' algn="{align}"' if align else ""
-        line = int(100000*style.get("line_spacing",1.15))
-        gap = int(100*style.get("paragraph_spacing",0))
-        out.append(f'<a:p><a:pPr{attr}><a:lnSpc><a:spcPct val="{line}"/></a:lnSpc>'
-                   f'<a:spcAft><a:spcPts val="{gap}"/></a:spcAft></a:pPr>')
+        out.append(f'<a:p>{_paragraph_props(own, style)}')
         last = ""
         for run in paragraph.get("runs", []):
             merged = {**style, **own, **(run.get("style") or {})}
@@ -112,22 +241,28 @@ def _body(paragraphs, style):
             underline = "sng" if merged.get("underline") else "none"
             strike = "sngStrike" if merged.get("strike") else "noStrike"
             spacing = int(100*merged.get("letter_spacing",0))
+            baseline = {"super": 30000, "sub": -25000}.get(merged.get("script"), 0)
             props = (f' u="{underline}" strike="{strike}" spc="{spacing}"'
                      f' lang="en-US" sz="{int(min(4000, max(1, size)) * 100)}"'
-                     f' b="{int(bold)}" i="{int(merged.get("italic") is True)}" dirty="0"')
-            inner = _color(merged.get("color"), "#172c25", merged.get("opacity", 1)) + f'<a:latin typeface="{font}"/>'
+                     f' b="{int(bold)}" i="{int(merged.get("italic") is True)}"'
+                     f'{f" baseline=\"{baseline}\"" if baseline else ""} dirty="0"')
+            inner = _color(merged.get("color"), "#172c25", merged.get("opacity", 1))
+            if (run.get("style") or {}).get("highlight"):
+                inner += f'<a:highlight>{_color(run["style"]["highlight"], "#ffff00").replace("<a:solidFill>", "").replace("</a:solidFill>", "")}</a:highlight>'
+            inner += f'<a:latin typeface="{font}"/>'
             last = f"<a:endParaRPr{props}>{inner}</a:endParaRPr>"
-            if run.get("text"):
-                out.append(f"<a:r><a:rPr{props}>{inner}</a:rPr><a:t>{_clean(run['text'])}</a:t></a:r>")
+            if run.get("text") and note and (run.get("style") or {}).get("link"):
+                note("hyperlink", "The text is kept; its web link is not carried into PowerPoint")
+            for number, piece in enumerate(str(run.get("text") or "").split("\n")):       # a line break inside a run is a real break in PowerPoint
+                if number:
+                    out.append(f"<a:br><a:rPr{props}>{inner}</a:rPr></a:br>")
+                if piece:
+                    out.append(f"<a:r><a:rPr{props}>{inner}</a:rPr><a:t>{_clean(piece)}</a:t></a:r>")
         out.append(last + "</a:p>")
     return "".join(out) or "<a:p/>"
 
 
-def _drawing_geometry(geometry):
-    """Map a normalized outline into a resizable DrawingML path with its own coordinate system."""
-    if isinstance(geometry, str):
-        return f'<a:prstGeom prst="{geometry}"><a:avLst/></a:prstGeom>'
-    size = 100000
+def _contour_segments(geometry, size):
     segments = []
     for index, v in enumerate(geometry["vertices"]):
         kind = "moveTo" if not index else "cubicBezTo" if "dx" in v else "quadBezTo" if "cx" in v else "lnTo"
@@ -136,23 +271,39 @@ def _drawing_geometry(geometry):
         segments.append(f"<a:{kind}>{points}</a:{kind}>")
     if geometry["closed"]:
         segments.append("<a:close/>")
-    fill = "norm" if geometry["closed"] else "none"
+    return "".join(segments)
+
+
+def _drawing_geometry(geometry):
+    """Map a normalized outline into a resizable DrawingML path with its own coordinate system. A list holds an outline and
+    its further contours: closed ones share one path so the inner ones cut holes; open ones (strokes) are paths of their own."""
+    if isinstance(geometry, str):
+        return f'<a:prstGeom prst="{geometry}"><a:avLst/></a:prstGeom>'
+    size = 100000
+    contours = geometry if isinstance(geometry, list) else [geometry]
+    closed = "".join(_contour_segments(c, size) for c in contours if c["closed"])
+    paths = ([f'<a:path w="{size}" h="{size}" fill="norm">{closed}</a:path>'] if closed else []) + \
+            [f'<a:path w="{size}" h="{size}" fill="none">{_contour_segments(c, size)}</a:path>' for c in contours if not c["closed"]]
     return ('<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="l" t="t" r="r" b="b"/>'
-            f'<a:pathLst><a:path w="{size}" h="{size}" fill="{fill}">{"".join(segments)}</a:path></a:pathLst></a:custGeom>')
+            f'<a:pathLst>{"".join(paths)}</a:pathLst></a:custGeom>')
 
 
-def _text_shape(number, name, xfrm, geometry, fill, line, paragraphs, style, link="", alt=""):
+def _text_shape(number, name, xfrm, geometry, fill, line, paragraphs, style, link="", alt="", note=None, item=None, inside=None, effects=""):
     pad = _emu(style.get("padding",0))
+    # `inside`: the part of the box that holds a preset's words, as insets in points (left, top, right, bottom) on top of the padding.
+    left, top, right, bottom = (pad + _emu(v) for v in (inside or (0, 0, 0, 0)))
     anchor = {"top":"t","middle":"ctr","bottom":"b"}.get(style.get("vertical_align"),"t")
     fit = "normAutofit" if style.get("text_fit")=="auto" else "noAutofit"
     wrap = "none" if style.get("wrap") is False else "square"
+    columns = int(style.get("columns", 1))
+    cols = f' numCol="{columns}" spcCol="{_emu(style.get("column_gap", 18))}"' if columns > 1 else ""
     return (f'<p:sp><p:nvSpPr><p:cNvPr id="{number}" name="{_clean(name)}" descr="{_clean(alt)}">{link}</p:cNvPr>'
             f'<p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{xfrm}{_drawing_geometry(geometry)}'
-            f'{fill or "<a:noFill/>"}{line}</p:spPr><p:txBody><a:bodyPr wrap="{wrap}" lIns="{pad}" tIns="{pad}" rIns="{pad}" '
-            f'bIns="{pad}" anchor="{anchor}"><a:{fit}/></a:bodyPr><a:lstStyle/>{_body(paragraphs, style)}</p:txBody></p:sp>')
+            f'{fill or "<a:noFill/>"}{line}{effects}</p:spPr><p:txBody><a:bodyPr wrap="{wrap}"{cols} lIns="{left}" tIns="{top}" rIns="{right}" '
+            f'bIns="{bottom}" anchor="{anchor}"><a:{fit}/></a:bodyPr><a:lstStyle/>{_body(paragraphs, style, note and (lambda feature, why: note(item or name, feature, 'approximate', why)))}</p:txBody></p:sp>')
 
 
-def _picture(number, command, raw, rel, link, alt):
+def _picture(number, command, raw, rel, link, alt, note=None):
     """The picture cut and fitted as the editor shows it."""
     payload, bounds = command["payload"], command["bounds"]
     crop = payload.get("crop") or {"left": 0, "top": 0, "right": 0, "bottom": 0}
@@ -179,10 +330,193 @@ def _picture(number, command, raw, rel, link, alt):
     source = "".join(f' {k}="{int(round(v * 100000))}"' for k, v in zip("ltrb", cut) if v > 0)
     opacity = command["style"].get("opacity", 1)
     alpha = f'<a:alphaModFix amt="{int(max(0, opacity) * 100000)}"/>' if type(opacity) in (int, float) and opacity < 1 else ""
+    look, geometry = _picture_look(command["style"])
+    alpha += look
+    effects = _effects_xml(command["style"], note, command["id"])
     return (f'<p:pic><p:nvPicPr><p:cNvPr id="{number}" name="{_clean(command["name"])}" descr="{_clean(alt)}">{link}'
             f'</p:cNvPr><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{rel}">{alpha}</a:blip>'
             f'<a:srcRect{source}/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>{_frame(command, box)}'
-            f'<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>')
+            f'<a:prstGeom prst="{geometry}"><a:avLst/></a:prstGeom>{effects}</p:spPr></p:pic>')
+
+
+
+# ------------------------------------------------------------------ data objects: a native table, and the shared drawing as grouped shapes
+def _arc_to_beziers(x0, y0, rx, ry, rot, large, sweep, x1, y1):
+    """An SVG elliptical arc as cubic curves (the standard endpoint-to-centre conversion), as ((c1x,c1y),(c2x,c2y),(x,y)) triples."""
+    from math import atan2, ceil, cos, fabs, pi, sin, sqrt, tan
+    if not rx or not ry or (x0 == x1 and y0 == y1):
+        return [((x0, y0), (x1, y1), (x1, y1))]
+    rx, ry, phi = fabs(rx), fabs(ry), radians(rot)
+    dx, dy = (x0 - x1) / 2, (y0 - y1) / 2
+    cx_, cy_ = cos(phi) * dx + sin(phi) * dy, -sin(phi) * dx + cos(phi) * dy
+    lam = cx_ ** 2 / rx ** 2 + cy_ ** 2 / ry ** 2
+    if lam > 1:
+        rx, ry = rx * sqrt(lam), ry * sqrt(lam)
+    num = rx ** 2 * ry ** 2 - rx ** 2 * cy_ ** 2 - ry ** 2 * cx_ ** 2
+    den = rx ** 2 * cy_ ** 2 + ry ** 2 * cx_ ** 2
+    k = (-1 if large == sweep else 1) * sqrt(max(0.0, num / den)) if den else 0.0
+    ccx, ccy = k * rx * cy_ / ry, -k * ry * cx_ / rx
+    centre = (cos(phi) * ccx - sin(phi) * ccy + (x0 + x1) / 2, sin(phi) * ccx + cos(phi) * ccy + (y0 + y1) / 2)
+    start = atan2((cy_ - ccy) / ry, (cx_ - ccx) / rx)
+    sweep_angle = atan2((-cy_ - ccy) / ry, (-cx_ - ccx) / rx) - start
+    if sweep and sweep_angle < 0:
+        sweep_angle += 2 * pi
+    elif not sweep and sweep_angle > 0:
+        sweep_angle -= 2 * pi
+    pieces = max(1, int(ceil(fabs(sweep_angle) / (pi / 2) - 1e-9)))
+    step = sweep_angle / pieces
+    out = []
+    for i in range(pieces):
+        a, b = start + i * step, start + (i + 1) * step
+        t = 4 / 3 * tan((b - a) / 4)
+        def point(angle, dxy=(0, 0)):
+            ex, ey = rx * cos(angle), ry * sin(angle)
+            return (cos(phi) * ex - sin(phi) * ey + centre[0], sin(phi) * ex + cos(phi) * ey + centre[1])
+        def tangent(angle):
+            ex, ey = -rx * sin(angle), ry * cos(angle)
+            return (cos(phi) * ex - sin(phi) * ey, sin(phi) * ex + cos(phi) * ey)
+        p0, p1 = point(a), point(b)
+        t0, t1 = tangent(a), tangent(b)
+        out.append(((p0[0] + t * t0[0], p0[1] + t * t0[1]), (p1[0] - t * t1[0], p1[1] - t * t1[1]), p1))
+    return out
+
+
+def _svg_path(d):
+    """Path data (M L C Z A, absolute) as DrawingML segments with the points in points (not yet in EMU), and the extent they cover."""
+    import re
+    tokens = re.findall(r"[MLCZA]|-?\d+(?:\.\d+)?(?:e-?\d+)?", d)
+    segments, i, cur, start = [], 0, (0.0, 0.0), (0.0, 0.0)
+    pts = []
+
+    def num(n):
+        nonlocal i
+        values = [float(t) for t in tokens[i:i + n]]
+        i += n
+        return values
+    while i < len(tokens):
+        cmd = tokens[i]; i += 1
+        if cmd == "M":
+            x, y = num(2); cur = start = (x, y); segments.append(("moveTo", [cur])); pts.append(cur)
+        elif cmd == "L":
+            x, y = num(2); cur = (x, y); segments.append(("lnTo", [cur])); pts.append(cur)
+        elif cmd == "C":
+            a, b, c, e, x, y = num(6); segments.append(("cubicBezTo", [(a, b), (c, e), (x, y)])); pts += [(a, b), (c, e), (x, y)]; cur = (x, y)
+        elif cmd == "A":
+            rx, ry, rot, large, sweep, x, y = num(7)
+            for c1, c2, end in _arc_to_beziers(cur[0], cur[1], rx, ry, rot, int(large), int(sweep), x, y):
+                segments.append(("cubicBezTo", [c1, c2, end])); pts += [c1, c2, end]
+            cur = (x, y)
+        elif cmd == "Z":
+            segments.append(("close", [])); cur = start
+    return segments, pts
+
+
+def _item_shape(number, item, opacity_note=None):
+    """One drawing item as a PowerPoint shape in the group's own coordinates (points)."""
+    t = item["t"]
+    fill = _color(item.get("fill"), None, item.get("op", 1)) if item.get("fill", "none") != "none" else ""
+    stroke = item.get("stroke", "none")
+    width = item.get("sw", 1)
+    dash = '<a:prstDash val="dash"/>' if item.get("dash") else ""
+    line = (f'<a:ln w="{_emu(width)}" cap="rnd">{_color(stroke, None, item.get("op", 1) if not fill else 1)}{dash}<a:round/></a:ln>'
+            if stroke not in ("none", None) else "<a:ln><a:noFill/></a:ln>")
+    name = f"{t} {number}"
+    if t == "text":
+        size = max(1.0, float(item["size"]))
+        lines = str(item["s"])
+        w = max(size * 0.6 * len(lines) + 8, 10)
+        x = {"middle": item["x"] - w / 2, "end": item["x"] - w}.get(item["anchor"], item["x"])
+        top = item["y"] - size * .82
+        xfrm = f'<a:xfrm><a:off x="{_emu(x)}" y="{_emu(top)}"/><a:ext cx="{_emu(w)}" cy="{_emu(size * 1.3)}"/></a:xfrm>'
+        if item.get("rotate"):
+            xfrm = xfrm.replace("<a:xfrm>", f'<a:xfrm rot="{int(round(item["rotate"] % 360 * 60000))}">', 1)
+        return (f'<p:sp><p:nvSpPr><p:cNvPr id="{number}" name="{name}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>{xfrm}'
+                '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t">'
+                f'<a:noAutofit/></a:bodyPr><a:lstStyle/>{_body([{"runs": [{"text": lines}], "style": {"align": {"middle": "center", "end": "right"}.get(item["anchor"], "left"), "line_spacing": 1.0}}], {"font_size": size, "color": item.get("fill", "#1d2733"), "bold": item.get("weight", 400) >= 600})}'
+                '</p:txBody></p:sp>')
+    if t == "rect":
+        x, y, w, h = item["x"], item["y"], item["w"], item["h"]
+        radius = item.get("r", 0)
+        geometry = (f'<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val {int(min(50000, radius / max(min(w, h), 1) * 100000))}"/></a:avLst></a:prstGeom>'
+                    if radius else '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>')
+    elif t == "circle":
+        x, y, w, h = item["cx"] - item["r"], item["cy"] - item["r"], item["r"] * 2, item["r"] * 2
+        geometry = '<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>'
+    else:
+        segments, pts = _svg_path(item["d"])
+        if not pts:
+            return ""
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        x, y = min(xs), min(ys)
+        w, h = max(max(xs) - x, 0.01), max(max(ys) - y, 0.01)
+        body = "".join(f'<a:{k}>{"".join(f"<a:pt x=\"{_emu(px - x)}\" y=\"{_emu(py - y)}\"/>" for px, py in points)}</a:{k}>' if points else f"<a:{k}/>" for k, points in segments)
+        closed = any(k == "close" for k, _ in segments)
+        geometry = ('<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="l" t="t" r="r" b="b"/><a:pathLst>'
+                    f'<a:path w="{_emu(w)}" h="{_emu(h)}"{"" if closed else " fill=\"none\""}>{body}</a:path></a:pathLst></a:custGeom>')
+        if not closed:
+            fill = ""
+    xfrm = f'<a:xfrm><a:off x="{_emu(x)}" y="{_emu(y)}"/><a:ext cx="{_emu(w)}" cy="{_emu(h)}"/></a:xfrm>'
+    return (f'<p:sp><p:nvSpPr><p:cNvPr id="{number}" name="{name}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{xfrm}{geometry}'
+            f'{fill or "<a:noFill/>"}{line}</p:spPr></p:sp>')
+
+
+def _drawing_group(number, command, scale, alt):
+    """A chart, diagram or connector as one named group of native shapes. Returns (xml, last id used)."""
+    group_id = number
+    parts, last = [], number
+    for item in command["drawing"]:
+        last += 1
+        xml = _item_shape(last, item)
+        if xml:
+            parts.append(xml)
+    frame = _frame(command)
+    b = command["bounds"]
+    inner = f'<a:chOff x="0" y="0"/><a:chExt cx="{_emu(b["width"] / scale)}" cy="{_emu(b["height"] / scale)}"/>'
+    frame = frame.replace("</a:xfrm>", inner + "</a:xfrm>")
+    xml = (f'<p:grpSp><p:nvGrpSpPr><p:cNvPr id="{group_id}" name="{_clean(command["name"])}" descr="{_clean(alt)}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>'
+           f'<p:grpSpPr>{frame}</p:grpSpPr>{"".join(parts)}</p:grpSp>')
+    return xml, last
+
+
+def _table_frame(number, command, scale, alt, link=""):
+    """A real PowerPoint table: merged cells, header rows, fills, borders and text formatting."""
+    laid, b = command["table"], command["bounds"]
+    cols, rows = [c * scale for c in laid["cols"]], [r * scale for r in laid["rows"]]
+    by = {(c["r"], c["c"]): c for c in laid["cells"]}
+    payload = command["payload"]
+    head_rows, head_cols = payload.get("header_rows", 0), payload.get("header_cols", 0)
+    body = []
+    for r in range(len(rows)):
+        tcs = []
+        for c in range(len(cols)):
+            item = by.get((r, c))
+            if item is None:                                   # covered by a merge: say which way
+                above = any(o["r"] < r < o["r"] + o["rowspan"] and o["c"] <= c < o["c"] + o["colspan"] for o in laid["cells"])
+                left = any(o["r"] <= r < o["r"] + o["rowspan"] and o["c"] < c < o["c"] + o["colspan"] for o in laid["cells"])
+                flag = (' vMerge="1"' if above and not left else "") + (' hMerge="1"' if left else "")
+                tcs.append(f'<a:tc{flag}><a:txBody><a:bodyPr/><a:lstStyle/><a:p/></a:txBody><a:tcPr/></a:tc>')
+                continue
+            paragraphs = [{"runs": [{"text": line}]} for line in item["text"].split("\n")] or [{"runs": [{"text": ""}]}]
+            style = {"font_size": item["size"] * scale, "color": item["color"], "bold": item["bold"], "italic": item["italic"],
+                     "underline": item["underline"], "align": item["align"], "line_spacing": 1.0}
+            edge = item["border"]["all"]
+            def side(tag, colour, width=9525):
+                return (f'<a:{tag} w="{width}">{_color(colour)}</a:{tag}>' if colour else f'<a:{tag} w="0"><a:noFill/></a:{tag}>')
+            rule = item["border"]["bottom"]
+            rowrule = "#dde3e8" if item["border"]["row_rules"] else None
+            borders = (side("lnL", edge) + side("lnR", edge) + side("lnT", edge) + side("lnB", edge or rule or rowrule, 12700 if rule and not edge else 9525))
+            anchor = {"top": "t", "bottom": "b"}.get(item["valign"], "ctr")
+            span = (f' gridSpan="{item["colspan"]}"' if item["colspan"] > 1 else "") + (f' rowSpan="{item["rowspan"]}"' if item["rowspan"] > 1 else "")
+            tcs.append(f'<a:tc{span}><a:txBody><a:bodyPr/><a:lstStyle/>{_body(paragraphs, style)}</a:txBody>'
+                       f'<a:tcPr marL="{_emu(6)}" marR="{_emu(6)}" marT="{_emu(3)}" marB="{_emu(3)}" anchor="{anchor}">{borders}{_color(item["fill"]) if item["fill"] else "<a:noFill/>"}</a:tcPr></a:tc>')
+        body.append(f'<a:tr h="{_emu(rows[r])}">{"".join(tcs)}</a:tr>')
+    flags = (' firstRow="1"' if head_rows else "") + (' firstCol="1"' if head_cols else "") + (' bandRow="1"' if payload.get("style") == "banded" else "")
+    grid = "".join(f'<a:gridCol w="{_emu(w)}"/>' for w in cols)
+    return (f'<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{number}" name="{_clean(command["name"])}" descr="{_clean(alt)}">{link}</p:cNvPr>'
+            '<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>'
+            f'<p:xfrm><a:off x="{_emu(b["x"])}" y="{_emu(b["y"])}"/><a:ext cx="{_emu(sum(cols))}" cy="{_emu(sum(rows))}"/></p:xfrm>'
+            '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">'
+            f'<a:tbl><a:tblPr{flags}/><a:tblGrid>{grid}</a:tblGrid>{"".join(body)}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>')
 
 
 def _transition(spec):
@@ -287,41 +621,52 @@ def to_pptx(data, assets):
                     note(command["id"], kind, "static", "First frame converted to PNG.")
                 name=f"{asset_id}.{extension}"
                 media[name]=raw
-                shapes.append(_picture(number, command, raw, relate("image", f"../media/{name}"), link, alt))
+                shapes.append(_picture(number, command, raw, relate("image", f"../media/{name}"), link, alt, note))
                 continue
             if kind == "image" and record and record["media_type"] in _PICTURE:
                 name = f"{asset_id}.{_PICTURE[record['media_type']]}"
                 media[name] = assets[asset_id]
-                shapes.append(_picture(number, command, assets[asset_id], relate("image", f"../media/{name}"), link, alt))
+                shapes.append(_picture(number, command, assets[asset_id], relate("image", f"../media/{name}"), link, alt, note))
                 continue
             opacity = style.get("opacity", 1)
             opacity = opacity if type(opacity) in (int, float) else 1
             if kind == "text":
-                shapes.append(_text_shape(number, command["name"], _frame(command), "rect", _color(style.get("fill")), "",
-                                          payload.get("paragraphs", []), style, link, alt))
+                shapes.append(_text_shape(number, command["name"], _frame(command), "rect", _fill_xml(style, None, opacity), "",
+                                          payload.get("paragraphs", []), style, link, alt, note, command["id"], None, _effects_xml(style, note, command["id"])))
                 continue
             if kind == "shape":
                 shape = payload.get("shape", "rectangle")
                 geometry = {"rectangle": "rect", "ellipse": "ellipse", "triangle": "triangle"}.get(shape)
                 if geometry is None:
                     geometry = "rect"
-                    note(command["id"], "shape", "approximate", "drawn as a rectangle")
+                    if not payload.get("geometry"):
+                        note(command["id"], "shape", "approximate", "drawn as a rectangle")
                 if payload.get("geometry"):
-                    geometry = payload["geometry"]
-                    if payload.get("contours"):
-                        note(command["id"], "geometry", "approximate", "Only the main outline is included in PowerPoint")
+                    geometry = [payload["geometry"], *payload.get("contours", [])]
                 if "paragraphs" in payload:
                     style={"vertical_align":"middle","align":"center","padding":6,**style}
-                stroke = _color(style.get("stroke"), None, opacity)
-                line = f'<a:ln w="{_emu(style.get("stroke_width",1))}">{stroke}</a:ln>' if stroke else "<a:ln><a:noFill/></a:ln>"
+                line = _line_xml(style, opacity)
+                frame = payload.get("text_frame")
+                w, h = command["bounds"]["width"], command["bounds"]["height"]
+                inside = (frame["x"] * w, frame["y"] * h, (1 - frame["x"] - frame["width"]) * w, (1 - frame["y"] - frame["height"]) * h) if frame else None
                 shapes.append(_text_shape(number, command["name"], _frame(command), geometry,
-                                          _color(style.get("fill"), "#427865", opacity), line, payload.get("paragraphs",[]), style, link, alt))
+                                          _fill_xml(style, "#427865", opacity), line, payload.get("paragraphs",[]), style, link, alt, note, command["id"], inside,
+                                          _effects_xml(style, note, command["id"])))
                 continue
-            if kind == "table":
-                lines = ["\t".join(str(v.get("text", "") if isinstance(v, dict) else v) for v in row)
-                         for row in payload.get("rows", [])]
-            else:
-                lines = [alt or kind]
+            if kind == "table" and command.get("table"):
+                shapes.append(_table_frame(number, command, scale, alt, link))
+                if command["transform"]["rotation"] % 360:
+                    note(command["id"], "table", "approximate", "PowerPoint tables cannot be turned; the table is kept upright.")
+                continue
+            if kind in ("chart", "diagram", "connector") and command.get("drawing"):
+                xml, number = _drawing_group(number, command, scale, alt)
+                shapes.append(xml)
+                note(command["id"], kind, "approximate", {
+                    "chart": "Drawn as grouped shapes: the picture is exact but PowerPoint has no chart data to edit. The data stays in the SPT file.",
+                    "diagram": "Drawn as grouped shapes: the picture is exact but PowerPoint does not keep the diagram's structure. It stays in the SPT file.",
+                    "connector": "Drawn as a line: PowerPoint will not keep it attached to the objects it joins."}[kind])
+                continue
+            lines = [alt or kind]
             note(command["id"], kind, "approximate", "written as text")
             shapes.append(_text_shape(number, command["name"], _frame(command), "rect", "", "",
                                       [{"runs": [{"text": text}]} for text in lines],

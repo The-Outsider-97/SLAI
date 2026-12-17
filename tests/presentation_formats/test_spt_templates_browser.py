@@ -32,6 +32,12 @@ def local_app(doc, tmp_path_factory=None):
             thread.join()
 
 
+def settle(page):
+    """Let the scroll a click caused be reported: a menu opened in the same frame would be closed by that late scroll event."""
+    page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    page.wait_for_timeout(400)
+
+
 def templates_tab(page):
     from playwright.sync_api import expect
 
@@ -271,6 +277,7 @@ def test_template_editing_mode_opens_a_copy_with_a_master_and_saves_it_as_my_tem
         open_editor(page, url)
         templates_tab(page)
         page.locator('.tpl-card[data-template="architectural-minimal"]').click()
+        settle(page)
         page.locator("#tplDetail").get_by_role("button", name="More actions").click()
         page.get_by_role("menuitem", name="Edit template").click()
         expect(page.locator("#templateBar")).to_contain_text("Editing template")
@@ -284,3 +291,151 @@ def test_template_editing_mode_opens_a_copy_with_a_master_and_saves_it_as_my_tem
         expect(page.locator('.tpl-card[data-template]', has_text="Drawing office")).to_be_visible()
         # the original is untouched
         expect(page.locator('.tpl-card[data-template="architectural-minimal"]')).to_have_count(1)
+
+
+@contextmanager
+def shared_app(doc):
+    """An editor plus a second handle on its template library (another window of the same workspace)."""
+    import tempfile
+    from pathlib import Path
+
+    from applications.spt.templates import Library
+    from applications.spt.workspace import Workspace
+
+    with tempfile.TemporaryDirectory() as data:
+        server = make_server(doc, token="spt-editor-test", data_dir=Path(data))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server.base_url, Library(Workspace(Path(data)))
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+
+def test_an_old_search_answer_never_replaces_a_newer_one(browser):
+    from playwright.sync_api import expect
+
+    held = []
+
+    def hold_the_first(route):
+        from urllib.parse import parse_qs, urlparse
+
+        if parse_qs(urlparse(route.request.url).query).get("q") == ["cre"]:
+            held.append((route, route.fetch()))                         # the answer to "cre" is kept back
+        else:
+            route.continue_()
+
+    with local_app(SPTDocument.new()) as url:
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        open_editor(page, url)
+        templates_tab(page)
+        page.route("**/templates?*", hold_the_first)
+        page.locator("#tplSearch").fill("cre")
+        page.wait_for_timeout(500)
+        assert len(held) == 1
+        page.locator("#tplSearch").fill("azure")                       # typed later, answered at once
+        expect(page.locator(".tpl-card")).to_have_count(1)
+        expect(page.locator(".tpl-card").first).to_have_attribute("data-template", "corporate-azure")
+        route, response = held[0]
+        route.fulfill(response=response)                               # the old answer arrives last
+        page.wait_for_timeout(500)
+        expect(page.locator(".tpl-card")).to_have_count(1)
+        expect(page.locator(".tpl-card").first).to_have_attribute("data-template", "corporate-azure")
+        page.locator(".ribbon-tab", has_text="Design").click()         # and after changing tab
+        page.locator("#paneSlides").click()
+        page.locator("#paneTemplates").click()
+        expect(page.locator(".tpl-card")).to_have_count(1)
+
+
+def test_apply_refuses_a_template_that_changed_after_its_preview_and_shows_the_new_one(browser):
+    from playwright.sync_api import expect
+
+    doc = SPTDocument.new("Plain")
+    slide = doc.query_slides()[0]["id"]
+    doc.add_text(slide, "Quarterly review", {"x": 60, "y": 60, "width": 600, "height": 70}, style={"font_size": 40})
+    with shared_app(doc) as (url, other_window):
+        mine = other_window.save(other_window.get("creative-studio"), name="Mine")
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        open_editor(page, url)
+        page.locator("#paneTemplates").click()
+        expect(page.locator(".tpl-card")).to_have_count(7)
+        page.locator(f'.tpl-card[data-template="{mine["id"]}"]').click()
+        page.get_by_role("button", name="Apply to deck…").click()
+        dialog = page.locator("dialog")
+        expect(dialog).to_contain_text("will change layout")
+        other_window.save({**other_window.get(mine["id"]), "description": "changed in another window"})   # after the preview
+        before = page.locator("#slidesPane .role-tag").count()
+        dialog.get_by_role("button", name="Apply").click()
+        expect(page.locator(".toast, [role=status], [role=alert]").filter(has_text="changed after the preview").first).to_be_visible()
+        assert page.locator("#slidesPane .role-tag").count() == before         # nothing was applied
+        expect(dialog).to_contain_text("will change layout")                   # the dialog looked again
+        dialog.get_by_role("button", name="Apply").click()                     # and now applies what it showed
+        expect(page.locator("#slidesPane .role-tag")).to_have_text("Title slide")
+
+
+def test_saving_the_template_being_edited_after_another_window_did_keeps_mine_as_a_copy(browser):
+    from playwright.sync_api import expect
+
+    with shared_app(SPTDocument.new()) as (url, other_window):
+        mine = other_window.save(other_window.get("organic-earth"), name="Garden")
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        open_editor(page, url)
+        page.locator("#paneTemplates").click()
+        page.locator(f'.tpl-card[data-template="{mine["id"]}"]').click()
+        settle(page)
+        page.locator("#tplDetail").get_by_role("button", name="More actions").click()
+        page.get_by_role("menuitem", name="Edit template").click()
+        expect(page.locator("#templateBar")).to_contain_text("Editing template")
+        other_window.save({**other_window.get(mine["id"]), "description": "theirs"}, expected_version=1)
+        page.locator("#templateBar").get_by_role("button", name="Save template").click()
+        dialog = page.locator("dialog")
+        dialog.get_by_role("button", name="Save").click()
+        expect(page.locator(".toast, [role=status], [role=alert]").filter(has_text="changed in another window").first).to_be_visible()
+        assert other_window.get(mine["id"])["description"] == "theirs"          # theirs was not overwritten
+        assert dialog.locator("input[type=checkbox]").first.is_checked()        # "save as new" is now ticked
+        dialog.get_by_role("button", name="Save").click()
+        expect(page.locator("dialog")).to_have_count(0)
+        assert len(other_window.cards(query="garden")) == 2
+
+
+def test_ribbon_tray_state_focus_and_escape_survive_resizing_and_tab_changes(browser):
+    from playwright.sync_api import expect
+
+    with local_app(SPTDocument.new()) as url:
+        page = browser.new_page(viewport={"width": 700, "height": 700})
+        open_editor(page, url)
+        page.locator(".ribbon-tab", has_text="View").click()
+        more = page.locator(".ribbon-panel:not([hidden]) .more-btn")
+        expect(more).to_have_attribute("aria-expanded", "false")
+        more.click()
+        expect(more).to_have_attribute("aria-expanded", "true")
+        expect(page.locator(".ribbon-more:not([hidden])")).to_be_visible()
+        page.evaluate("document.querySelector('.ribbon-more:not([hidden]) button, .ribbon-more:not([hidden]) select').focus()")
+        page.set_viewport_size({"width": 660, "height": 700})                   # a resize while the tray is open and focused inside it
+        settle(page)
+        expect(page.locator(".ribbon-panel:not([hidden]) .more-btn")).to_have_attribute("aria-expanded", "true")
+        inside = page.evaluate("!!document.activeElement.closest('.ribbon-more') && !document.querySelector('.ribbon-more').hidden")
+        assert inside                                                           # focus was kept, in the tray that is still open
+        page.set_viewport_size({"width": 1500, "height": 700})                  # room for everything: the tray goes away
+        settle(page)
+        assert page.evaluate("document.activeElement !== document.body")        # focus did not fall to the page
+        assert page.locator(".ribbon-more:not([hidden])").count() == 0
+        page.set_viewport_size({"width": 700, "height": 700})
+        settle(page)
+        more = page.locator(".ribbon-panel:not([hidden]) .more-btn")
+        expect(more).to_have_attribute("aria-expanded", "false")                # closed means closed, however it got there
+        more.focus()
+        more.press("Enter")
+        expect(more).to_have_attribute("aria-expanded", "true")
+        more.focus()
+        page.keyboard.press("Escape")                                           # Escape works from the button too
+        expect(more).to_have_attribute("aria-expanded", "false")
+        expect(page.locator(".ribbon-more:not([hidden])")).to_have_count(0)
+        assert page.evaluate("document.activeElement.classList.contains('more-btn')")
+        more.click()
+        page.locator(".ribbon-tab", has_text="Home").click()                   # another tab: the open tray must not float over it
+        expect(page.locator(".ribbon-more:not([hidden])")).to_have_count(0)
+        page.locator(".ribbon-tab", has_text="View").click()
+        expect(page.locator(".ribbon-panel:not([hidden]) .more-btn")).to_have_attribute("aria-expanded", "false")

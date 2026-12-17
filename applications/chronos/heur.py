@@ -10,7 +10,7 @@ from functools import lru_cache
 from typing import Any, Sequence
 
 from . import rules as R
-from .rules import Move, Rules, State, STRATEGOS, VALUE, WARDEN, owner_of
+from .rules import CAVALRY, Move, Rules, SCORE_VALUE, State, STRATEGOS, VALUE, WARDEN
 
 STYLES = ("core_rush", "core_hold", "hunt", "guard", "contest", "trade", "probe")
 STYLE_LABELS = {"core_rush": "Core rush", "core_hold": "Core hold", "hunt": "Strategos hunt", "guard": "Guard the Strategos", "contest": "Contest the core",
@@ -53,29 +53,37 @@ class Ctx:
         self.foe_alive = state.alive(self.foe)
         self.foe_attack = self._attack_counts(self.foe_alive)
         self.own_attack = self._attack_counts(self.alive)
-        sf, so = R.strategos_of(self.foe), R.strategos_of(side)
+        sf, so = state.strategos(self.foe), state.strategos(side)
         self.foe_strategos, self.own_strategos = state.pos[sf], state.pos[so]
         self.dests = {p: R.legal_destinations(state, p) for p in self.alive}
 
     def _attack_counts(self, pieces: Sequence[int]) -> list[int]:
         out = [0] * (self.size * self.size)
         st = self.state
+        cap, cell = st.cap, st.cell
         for p in pieces:
-            for d, mid in R.reach(self.size, st.kinds[p], st.pos[p]):
-                if mid >= 0 and st.cell[mid] >= 0 and owner_of(st.cell[mid]) != owner_of(p):
+            side = p // cap
+            for d, path in R.reach(self.size, st.kinds[p], st.pos[p]):
+                if path and any(cell[t] >= 0 and cell[t] // cap != side for t in path):          # an enemy on any crossed tile blocks the move
                     continue
-                if st.cell[d] >= 0 and owner_of(st.cell[d]) == owner_of(p):
+                if cell[d] >= 0 and cell[d] // cap == side:
                     continue
                 out[d] += 1
         return out
+
+
+CAVALRY_DENY = True            # the Cavalry's small bonus for standing on an empty core tile (a switch so the benchmarks can measure what it contributes)
 
 
 def move_features(ctx: Ctx, piece: int, dst: int) -> tuple[float, ...]:
     st, rules = ctx.state, ctx.rules
     src = st.pos[piece]
     kind = st.kinds[piece]
-    val = VALUE[kind]
-    core = float(val * (R.modifier(rules, dst) - R.modifier(rules, src)))
+    val = VALUE[kind]                                           # material at stake
+    score = SCORE_VALUE[kind]                                   # what the piece earns on the core (a Cavalry earns nothing)
+    core = float(score * (R.modifier(rules, dst) - R.modifier(rules, src)))
+    foe_side = ctx.foe
+    cap = st.cap
     prog = float(ctx.dist[src] - ctx.dist[dst])
     threatened = ctx.foe_attack[dst]
     risk = float(min(threatened, 2) * val) if kind != STRATEGOS else 0.0
@@ -85,17 +93,19 @@ def move_features(ctx: Ctx, piece: int, dst: int) -> tuple[float, ...]:
         risk_s -= float(min(here, 3)) * 0.8                      # leaving a reached tile is worth something: staying is the risk
     hunt = float(ctx.man[src][ctx.foe_strategos] - ctx.man[dst][ctx.foe_strategos]) if ctx.foe_strategos >= 0 and kind != STRATEGOS else 0.0
     occupant = st.cell[dst]
-    trade = float(VALUE[st.kinds[occupant]] - val) if occupant >= 0 and owner_of(occupant) == ctx.foe else 0.0
-    if occupant >= 0 and owner_of(occupant) == ctx.foe and kind == STRATEGOS:
+    trade = float(VALUE[st.kinds[occupant]] - val) if occupant >= 0 and occupant // cap == foe_side else 0.0
+    if occupant >= 0 and occupant // cap == foe_side and kind == STRATEGOS:
         trade = -9.0
     guard = 0.0
     if ctx.own_strategos >= 0 and kind != STRATEGOS:
         guard = float(ctx.man[src][ctx.own_strategos] - ctx.man[dst][ctx.own_strategos]) * (1.0 if ctx.foe_attack[ctx.own_strategos] or ctx.foe_alive else 0.0)
-    hold = -1.0 if R.in_core(rules, src) and not R.in_core(rules, dst) or (R.in_core(rules, src) and R.in_core(rules, dst)) else 0.0
+    hold = -1.0 if score and R.in_core(rules, src) else 0.0     # only a scoring piece loses by leaving the core
     s_move = -1.0 if kind == STRATEGOS else 0.0
     deny = 0.0
-    if occupant >= 0 and owner_of(occupant) == ctx.foe and R.in_core(rules, dst):
-        deny = float(VALUE[st.kinds[occupant]] * R.modifier(rules, dst)) / 2.0
+    if occupant >= 0 and occupant // cap == foe_side and R.in_core(rules, dst):
+        deny = float(SCORE_VALUE[st.kinds[occupant]] * R.modifier(rules, dst)) / 2.0
+    elif CAVALRY_DENY and kind == CAVALRY and occupant < 0 and R.in_core(rules, dst) and not R.in_core(rules, src):
+        deny = float(R.modifier(rules, dst)) / 2.0              # a Cavalry cannot score but its body denies the tile (a heuristic, to be validated by play)
     cover = 0.0
     if kind != STRATEGOS and ctx.own_strategos >= 0:
         cover = 1.0 if ctx.man[dst][ctx.own_strategos] <= 2 and ctx.own_attack[dst] >= 1 else 0.0
@@ -107,7 +117,7 @@ def score_move(ctx: Ctx, style: str, piece: int, dst: int) -> float:
     f = move_features(ctx, piece, dst)
     total = sum(a * b for a, b in zip(w, f))
     occupant = ctx.state.cell[dst]
-    if occupant >= 0 and owner_of(occupant) == ctx.side:
+    if occupant >= 0 and occupant // ctx.state.cap == ctx.side:
         total -= 6.0                                              # a friend is standing there: the move would be cancelled
     return total
 
@@ -128,7 +138,7 @@ def plan_stats(state: State, side: int, plan: Sequence[Move]) -> dict[str, float
         if state.kinds[piece] == STRATEGOS:
             strategos_moves += 1
         occ = state.cell[dst]
-        if occ >= 0 and owner_of(occ) != side:
+        if occ >= 0 and occ // state.cap != side:
             onto_enemy += 1
     n = max(1, len(plan))
     return {"moves": float(len(plan)), "delays": float(delays), "core": core, "prog": prog / n, "hunt": hunt, "trade": trade, "strategos": float(strategos_moves), "onto_enemy": float(onto_enemy)}
@@ -252,14 +262,14 @@ def random_plan(state: State, side: int, rng: random.Random, moves: int | None =
 # ---------------------------------------------------------------------------------------------------------------------------------------- evaluation
 def exposure(state: State, side: int, ctx_attack: list[int] | None = None) -> int:
     """How many enemy pieces could land on this side's Strategos tile next slot (the Strategos is lost if it stays and one of them comes)."""
-    t = state.pos[R.strategos_of(side)]
+    t = state.pos[state.strategos(side)]
     if t < 0:
         return 0
-    size = state.rules.size
+    size, cap, cell = state.rules.size, state.cap, state.cell
     n = 0
     for p in state.alive(1 - side):
-        for d, mid in R.reach(size, state.kinds[p], state.pos[p]):
-            if mid >= 0 and state.cell[mid] >= 0 and owner_of(state.cell[mid]) == side:
+        for d, path in R.reach(size, state.kinds[p], state.pos[p]):
+            if path and any(cell[q] >= 0 and cell[q] // cap == side for q in path):
                 continue
             if d == t:
                 n += 1
@@ -282,9 +292,11 @@ def next_turn_points(state: State, side: int) -> float:
         t = state.pos[p]
         if t in core:
             continue
+        if not SCORE_VALUE[state.kinds[p]]:
+            continue                                            # a Cavalry could stand on the core but would add nothing
         for d, _ in R.reach(rules.size, state.kinds[p], t):
             if d in core:
-                gain.append(VALUE[state.kinds[p]])
+                gain.append(SCORE_VALUE[state.kinds[p]])
                 break
     gain.sort(reverse=True)
     return state.core_points()[side] + sum(gain[:rules.moves_per_turn])
@@ -300,9 +312,12 @@ def evaluate(state: State, side: int, outcome: R.Outcome | None = None) -> float
     win = rules.win_points
     core = max(-1.0, min(1.0, (p[side] - p[foe]) / win))
     near = (1.0 if p[side] >= win - 1 else 0.0) - (1.0 if p[foe] >= win - 1 else 0.0)
-    material = (state.material(side) - state.material(foe)) / 13.0
+    material = (state.material(side) - state.material(foe)) / (13.0 * rules.capacity / 9.0)       # 13 is a full nine-piece army's material
     holder = state.centre_holder()
     centre = 0.0 if holder is None else (1.0 if holder == side else -1.0)
+    blocker = state.centre_piece()
+    if holder is None and blocker >= 0:                         # a Cavalry on the centre scores nothing but keeps everyone else off it
+        centre = 0.35 if blocker // state.cap == side else -0.35
     centre_t = rules.mid * rules.size + rules.mid
     man = manhattan_table(rules.size)[centre_t]
     own = [man[state.pos[q]] for q in state.alive(side)]
@@ -335,7 +350,8 @@ def situation(state: State, side: int) -> dict[str, Any]:
             "win": rules.win_points, "max_turns": rules.max_turns, "own_potential": potential[side], "foe_potential": potential[foe],
             "alternative_victory": R.alternative_victory_active(state), "movement_slots": rules.moves_per_turn,
             "tactical_delays": rules.tactical_delays, "max_delays": rules.max_delays,
-            "own_formation": state.formations[side], "foe_formation": state.formations[foe], "own_scouts": state.armies[side], "foe_scouts": state.armies[foe]}
+            "own_formation": state.formations[side], "foe_formation": state.formations[foe], "own_scouts": state.armies[side][0], "foe_scouts": state.armies[foe][0], "own_cavalry": state.armies[side][1],
+            "foe_cavalry": state.armies[foe][1], "capacity": rules.capacity, "cavalry_enabled": rules.cavalry}
 
 
 def situation_tags(sit: dict[str, Any]) -> set[str]:

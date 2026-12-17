@@ -30,7 +30,7 @@ def T(r: int, c: int) -> int:
 def position(placements: dict[str, tuple[int, int]], pad: bool = True) -> State:
     pos = [-1] * 18
     for pid, (r, c) in placements.items():
-        pos[R.piece_from_id(pid)] = T(r, c)
+        pos[R.piece_from_id(pid, 9)] = T(r, c)
     if pad:
         for side, row in ((0, 0), (1, 8)):
             col = 0
@@ -114,12 +114,12 @@ class Heuristics(unittest.TestCase):
 class SearchTests(unittest.TestCase):
     def test_simulation_is_the_rules_engine(self) -> None:
         st = position({"A1": (3, 3), "B1": (5, 3), "A5": (0, 4), "B5": (8, 4)})
-        v, lost, decided = simulate(st, 0, [(R.piece_from_id("A1"), T(4, 3))], [(R.piece_from_id("B1"), T(4, 3))])
+        v, lost, decided = simulate(st, 0, [(R.piece_from_id("A1", 9), T(4, 3))], [(R.piece_from_id("B1", 9), T(4, 3))])
         self.assertEqual((lost, decided), (False, 0))                                          # a Scout-for-Scout trade decides nothing
-        v2, lost2, decided2 = simulate(st, 0, [(R.piece_from_id("A5"), T(1, 4))], [(R.piece_from_id("B1"), T(6, 3))])
+        v2, lost2, decided2 = simulate(st, 0, [(R.piece_from_id("A5", 9), T(1, 4))], [(R.piece_from_id("B1", 9), T(6, 3))])
         self.assertEqual(lost2, False)
         st2 = position({"A5": (2, 4), "B1": (4, 4), "B5": (8, 4)})
-        v3, lost3, decided3 = simulate(st2, 0, [(R.piece_from_id("A1"), T(1, 0))], [(R.piece_from_id("B1"), T(2, 4))])
+        v3, lost3, decided3 = simulate(st2, 0, [(R.piece_from_id("A1", 9), T(1, 0))], [(R.piece_from_id("B1", 9), T(2, 4))])
         self.assertEqual((lost3, decided3), (True, -1))                                         # the Strategos stood still and an enemy Scout landed on it
 
     def test_equilibrium_of_matching_pennies_is_even(self) -> None:
@@ -387,7 +387,7 @@ class WholeGame(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             brain, _ = make_brain(Path(d))
             m = Match("p", "player-slai", Rules(), seats_for("player-slai"))
-            m.submit_plan(0, [(R.piece_from_id("A5"), T(1, 4))])
+            m.submit_plan(0, [(R.piece_from_id("A5", 9), T(1, 4))])
             seen = []
             real = m.plans
             class Spy(list):

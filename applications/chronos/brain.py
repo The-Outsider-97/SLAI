@@ -109,6 +109,7 @@ PRIOR_GAMES = 4.0                  # the one-turn prior counts as this many game
 DEPLOYMENT_EXPLORATION = 0.12      # weight of the upper-confidence bonus
 DEPLOYMENT_TEMPERATURE = 0.04      # softmax temperature over arm scores
 UNTESTED_ARMY_DISCOUNT = 0.03      # prior discount per Scout away from Classic: the one-turn prior is nearly flat across armies (it says little either way), so an army must earn its place
+PRIOR_CELLS = 300                 # most (arm, opponent deployment) simulations spent on the deployment prior
 FOE_ARMIES = 2                     # opponent armies considered in the prior (the most often seen, Classic by default)
 
 
@@ -156,10 +157,10 @@ class SlaiBrain:
         return bias, used
 
     # ------------------------------------------------------------------------------------------------------------------ the decision
-    def select_deployment(self, rules: R.Rules, side: int, opponent: str = "player", seed: int = 0) -> tuple[int, str]:
-        """Blind deployment: which army (how many Scouts) and which predefined formation to start with. Returns ``(scouts, formation)``.
+    def select_deployment(self, rules: R.Rules, side: int, opponent: str = "player", seed: int = 0) -> tuple[R.Army, str]:
+        """Blind deployment: which army (Scouts and, where the match allows it, Cavalry) and which predefined formation to start with. Returns ``((scouts, cavalry), formation)``.
 
-        Two sources of evidence, combined as a bandit over the 30 arms (6 armies x 5 formations):
+        Two sources of evidence, combined as a bandit over the arms (every legal army x 5 formations: 30 arms without Cavalry, 90 with it):
 
         * a *prior* from a bounded one-turn heuristic matrix against the opponent's likely deployments (its formations and armies seen so far, Classic when nothing
           was seen). It is a heuristic, not a balance proof: measured, it is almost flat across armies (about 0.49-0.53) and leans slightly towards Warden-heavy ones,
@@ -174,39 +175,42 @@ class SlaiBrain:
         formations = R.FORMATION_NAMES[:-1]
         prior = self._deployment_prior(rules, side, model)
         total = sum(row[0] for row in model.deployment_stats.values())
-        scores: dict[tuple[int, str], float] = {}
-        for (scouts, formation), value in prior.items():
-            games, wins = model.deployment_stats.get(f"{scouts}:{formation}", (0.0, 0.0))
+        scores: dict[tuple[R.Army, str], float] = {}
+        for (army, formation), value in prior.items():
+            games, wins = model.deployment_stats.get(f"{R.army_key(army)}:{formation}", (0.0, 0.0))
             mean = (wins + PRIOR_GAMES * value) / (games + PRIOR_GAMES)
-            scores[(scouts, formation)] = mean + DEPLOYMENT_EXPLORATION * math.sqrt(math.log(total + 2.0) / (games + 1.0))
+            scores[(army, formation)] = mean + DEPLOYMENT_EXPLORATION * math.sqrt(math.log(total + 2.0) / (games + 1.0))
         top = max(scores.values())
         arms = list(scores)
         weights = [math.exp((scores[a] - top) / DEPLOYMENT_TEMPERATURE) for a in arms]
-        scouts, formation = rng.choices(arms, weights)[0]
-        self.last_deployment[side] = {"scouts": scouts, "formation": formation, "arms": len(arms), "gamesRecorded": int(total),
-                                      "prior": round(prior[(scouts, formation)], 3), "score": round(scores[(scouts, formation)], 3)}
-        return scouts, formation
+        army, formation = rng.choices(arms, weights)[0]
+        self.last_deployment[side] = {"scouts": army[0], "cavalry": army[1], "formation": formation, "arms": len(arms), "gamesRecorded": int(total),
+                                      "prior": round(prior[(army, formation)], 3), "score": round(scores[(army, formation)], 3)}
+        return army, formation
 
-    def _deployment_prior(self, rules: R.Rules, side: int, model: OpponentModel) -> dict[tuple[int, str], float]:
+    def _deployment_prior(self, rules: R.Rules, side: int, model: OpponentModel) -> dict[tuple[R.Army, str], float]:
         """Expected result in [0, 1] of every arm from a one-turn heuristic, averaged over the opponent's likely armies and formations, then discounted for armies
         other than Classic (see ``select_deployment``)."""
         formations = R.FORMATION_NAMES[:-1]
-        foe_armies = sorted(R.ARMY_SCOUTS, key=lambda n: model.army_counts[str(n)] + (0.5 if n == R.CLASSIC_SCOUTS else 0.0), reverse=True)[:FOE_ARMIES]
-        columns = [(n, f, (model.formation_counts[f] + 1.0) * (model.army_counts[str(n)] + (1.0 if n == R.CLASSIC_SCOUTS else 0.25))) for n in foe_armies for f in formations]
+        options = R.army_options(rules)
+        foe_armies = sorted(options, key=lambda a: model.army_counts[R.army_key(a)] + (0.5 if a == R.CLASSIC_ARMY else 0.0), reverse=True)[:FOE_ARMIES]
+        columns = [(a, f, (model.formation_counts[f] + 1.0) * (model.army_counts[R.army_key(a)] + (1.0 if a == R.CLASSIC_ARMY else 0.25))) for a in foe_armies for f in formations]
+        # A one-turn simulation of a 60-piece position costs far more than one of 18, so the number of (arm, opponent column) cells is bounded: the likeliest columns first.
+        columns = sorted(columns, key=lambda c: -c[2])[:max(1, PRIOR_CELLS // (len(options) * len(formations)))]
         norm = sum(w for _, _, w in columns)
-        out: dict[tuple[int, str], float] = {}
-        plans: dict[tuple[int, str, int, str], float] = {}
-        for own_n in R.ARMY_SCOUTS:
+        out: dict[tuple[R.Army, str], float] = {}
+        for own in options:
             for own_f in formations:
                 value = 0.0
-                for foe_n, foe_f, weight in columns:
-                    deployments = [R.formation_tiles(rules, s, own_f if s == side else foe_f, own_n if s == side else foe_n) for s in (0, 1)]
-                    armies = [own_n if s == side else foe_n for s in (0, 1)]
+                for foe_a, foe_f, weight in columns:
+                    deployments = [R.formation_tiles(rules, s, own_f if s == side else foe_f, own if s == side else foe_a) for s in (0, 1)]
+                    armies = [own if s == side else foe_a for s in (0, 1)]
                     state = State.initial(rules, deployments, armies)
                     a = build_plan(Ctx(state, side), "core_rush", random.Random(0), noise=0.0, moves=rules.moves_per_turn)
                     b = build_plan(Ctx(state, 1 - side), "core_rush", random.Random(0), noise=0.0, moves=rules.moves_per_turn)
                     value += weight * simulate(state, side, a, b)[0]
-                out[(own_n, own_f)] = 0.5 + 0.5 * value / norm - UNTESTED_ARMY_DISCOUNT * abs(own_n - R.CLASSIC_SCOUTS)
+                # Classic is the reference; a Cavalry is not discounted as a Scout is (it is an option the player must choose to enable)
+                out[(own, own_f)] = 0.5 + 0.5 * value / norm - UNTESTED_ARMY_DISCOUNT * (abs(own[0] - R.CLASSIC_SCOUTS) + own[1])
         return out
 
     def decide_plan(self, match: Match, side: int) -> tuple[list[Move], dict[str, Any]]:

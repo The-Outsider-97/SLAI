@@ -5,7 +5,7 @@ import { openMenu, s } from "./kit.js";
 import { localPoint, pixel } from "./mode.js";
 import { resizeNode, type Bounds, type Command, type Crop } from "./scene.js";
 import { atPoint, outline, union, type Axis } from "./snap.js";
-import type { Editor, Item } from "./types.js";
+import type { Editor, Item, Op } from "./types.js";
 
 export interface StageOptions {
   copies: Clipboard;
@@ -386,19 +386,33 @@ export function stage(editor: Editor, options: StageOptions) {
       surface.append(drag.node);
       return;
     }
+    const slideId = editor.model.slide.id, work = drag;
+    /** Keep the last valid candidate of this gesture; the same operations are what it commits on release. */
+    const keep = (ops: () => Op[], what: string) => editor.draft.put("gesture:" + slideId, () => {
+      const list = ops();
+      return list.length ? { kind: "gesture" as const, slide: slideId, ops: list, summary: what } : null;
+    });
     if (drag.kind === "resize") {
       if (p.x === drag.start.x && p.y === drag.start.y) return;
       drag.next = stretched(drag, p, e);
       resizeNode(drag.node, drag.command, drag.next);
       handles(drag.next);
-
+      keep(() => work.kind === "resize" ? [{ op: "update_element", element_id: work.id, updates: { bounds: work.next } }] : [], "Resizing an object");
       return;
     }
     if (drag.kind === "scale") {
-      if (p.x !== drag.start.x || p.y !== drag.start.y) scaleTo(drag, p, e);
+      if (p.x !== drag.start.x || p.y !== drag.start.y) { scaleTo(drag, p, e); keep(() => work.kind === "scale" && Math.abs(work.factor - 1) > 1e-4 ? scaleOperations(work) : [], "Scaling the selection"); }
       return;
     }
-    if (drag.kind === "turn") return turnTo(drag, p, e);
+    if (drag.kind === "turn") {
+      turnTo(drag, p, e);
+      keep(() => {
+        if (work.kind !== "turn" || Math.abs(work.delta) <= 0.001) return [];
+        const pivot = work.several ? { pivot: { x: Number(work.centre.x.toFixed(3)), y: Number(work.centre.y.toFixed(3)) } } : {};
+        return [{ op: "rotate_elements", slide_id: slideId, element_ids: work.ids, delta: work.delta, ...pivot }];
+      }, "Rotating the selection");
+      return;
+    }
     drag.dx = p.x - drag.start.x;
     drag.dy = p.y - drag.start.y;
     // A click that wobbles must not move anything.
@@ -407,6 +421,8 @@ export function stage(editor: Editor, options: StageOptions) {
     drag.free = e.altKey;
     const move = editor.snapping.move(drag.ids,drag.dx,drag.dy,drag.free);
     drag.resolved={dx:coord(move.dx),dy:coord(move.dy)};
+    const mv = drag;
+    keep(() => mv.resolved ? [{ op: "arrange_elements", slide_id: slideId, element_ids: mv.ids, mode: "move", ...mv.resolved }] : [], "Moving " + mv.ids.length + (mv.ids.length === 1 ? " object" : " objects"));
     for (const [n, t] of drag.nodes) n.setAttribute("transform", `translate(${move.dx} ${move.dy}) ${t}`);
     layer?.setAttribute("transform", `translate(${move.dx} ${move.dy})`);
 
@@ -425,6 +441,9 @@ export function stage(editor: Editor, options: StageOptions) {
     drag = null;
     editor.snapping.clear();
     const slide = editor.model.slide.id;
+    const draftKey = "gesture:" + slide, before = editor.model.revision;
+    /** The gesture is finished: its draft closes once the edit has landed, and stays if it did not. */
+    const commit = (work: Promise<void>) => { void editor.draft.applied(draftKey, before, work); return work; };
     if (done.kind === "marquee") {
       done.node?.remove();
       if (done.box) {
@@ -435,28 +454,31 @@ export function stage(editor: Editor, options: StageOptions) {
     }
     if (done.kind === "resize") {
       const same = (["x", "y", "width", "height"] as const).every((k) => done.next[k] === done.box[k]);
-      if (!same) void editor.edit([{ op: "update_element", element_id: done.id, updates: { bounds: done.next } }]).then(editor.paintSelection);
+      if (!same) void commit(editor.edit([{ op: "update_element", element_id: done.id, updates: { bounds: done.next } }])).then(editor.paintSelection);
+      else void editor.draft.close(draftKey, "canceled");
       return;
     }
     if (done.kind === "turn") {
       endReadout();
       if (Math.abs(done.delta) > 0.001) {
         const pivot = done.several ? { pivot: { x: Number(done.centre.x.toFixed(3)), y: Number(done.centre.y.toFixed(3)) } } : {};
-        void editor.edit([{ op: "rotate_elements", slide_id: slide, element_ids: done.ids, delta: done.delta, ...pivot }]).then(editor.paintSelection);
-      } else editor.paintSelection();
+        void commit(editor.edit([{ op: "rotate_elements", slide_id: slide, element_ids: done.ids, delta: done.delta, ...pivot }])).then(editor.paintSelection);
+      } else { editor.paintSelection(); void editor.draft.close(draftKey, "canceled"); }
       return;
     }
     if (done.kind === "scale") {
-      if (Math.abs(done.factor - 1) > 1e-4) void editor.edit(scaleOperations(done)).then(editor.paintSelection);
+      if (Math.abs(done.factor - 1) > 1e-4) void commit(editor.edit(scaleOperations(done))).then(editor.paintSelection);
+      else void editor.draft.close(draftKey, "canceled");
       return;
     }
     if (!done.started) {
+      void editor.draft.close(draftKey, "canceled");
       if (done.again) open(done.id);
       return;
     }
-    void editor.edit(() => [{ op: "arrange_elements", slide_id: slide, element_ids: done.ids, mode: "move", ...done.resolved }]).then(editor.paintSelection);
+    void commit(editor.edit(() => [{ op: "arrange_elements", slide_id: slide, element_ids: done.ids, mode: "move", ...done.resolved }])).then(editor.paintSelection);
   });
-  surface.addEventListener("pointercancel", () => { drag = null; endReadout(); editor.paintSelection(); });
+  surface.addEventListener("pointercancel", () => { drag = null; endReadout(); editor.paintSelection(); void editor.draft.close("gesture:" + editor.model.slide.id, "canceled"); });
   surface.addEventListener("contextmenu", (e) => {
     if (!editor.model) return;
     e.preventDefault();

@@ -9,6 +9,7 @@ from pathlib import Path
 from src.utils.spatial_formats.common.atomic import file_sha256, write_bytes_atomic
 from src.utils.spatial_formats.common.errors import ConflictError as SpatialConflictError
 
+from .spt_paths import guard_paths
 from .spt_clipboard import make_clip
 from .spt_container import dumps_package, loads_package
 from .spt_elements import new_element, shape_payload, text_payload
@@ -114,6 +115,8 @@ class SPTDocument:
     @property
     def title(self): return self._data["title"]
     @property
+    def theme(self): return deepcopy(self._data["theme"])
+    @property
     def read_only(self): return self._read_only
     @property
     def dirty(self): return self._saved_revision is None or self.revision != self._saved_revision
@@ -146,6 +149,7 @@ class SPTDocument:
             if operation_id and operation_id in self._idempotency: return self._idempotency[operation_id]
             work, result = apply_operations(self._data, operations, expected_revision=expected_revision,
                                             operation_id=operation_id)
+            self._guard_motion(work)
             validate_document(work).raise_for_errors()
             if amend:
                 if not self._undo or self._redo or expected_revision != self.revision:
@@ -164,6 +168,14 @@ class SPTDocument:
             self._data = work; self._assets = {k: self._assets[k] for k in work["assets"]}; self._redo.clear()
             if operation_id: self._idempotency[operation_id] = result
             return result
+
+    def _guard_motion(self, work):
+        """A motion path's tracks only ever change together (see spt_paths)."""
+        before = {s["id"]: s["timeline"]["tracks"] for s in self._data["slides"]}
+        for slide in work["slides"]:
+            tracks = slide["timeline"]["tracks"]
+            if slide["id"] in before and tracks != before[slide["id"]]:
+                guard_paths(before[slide["id"]], tracks, work["canvas"])
 
     def undo(self):
         self._writable()
@@ -383,7 +395,7 @@ class SPTDocument:
                               role="table", alt_text=alt_text)
         self.apply([{"op": "add_element", "slide_id": slide_id, "element": element}]); return element["id"]
 
-    def add_chart(self, slide_id, series, bounds, *, chart_type="bar", categories=None, style=None, alt_text):
+    def add_chart(self, slide_id, series, bounds, *, chart_type="column", categories=None, style=None, alt_text):
         element = new_element("chart", bounds, payload={"chart_type": chart_type, "categories": categories or [],
                               "series": series}, style=style, role="chart", alt_text=alt_text)
         self.apply([{"op": "add_element", "slide_id": slide_id, "element": element}]); return element["id"]
@@ -477,6 +489,31 @@ class SPTDocument:
                            options, finite(progress, "progress", minimum=0, maximum=1))
 
     def compile_slide(self, slide_id, **kwargs): return compile_slide(self._data, slide_id, **kwargs)
+    def find_text(self, find, *, scope="slide", slide_id=None, case_sensitive=False, whole_word=False, limit=500):
+        """Where words occur, for the Find and Replace preview. Read only. Offsets count Unicode code points in the paragraph."""
+        from .spt_richtext import matches
+        if scope not in {"slide", "deck"}: raise ValidationError("scope is slide or deck")
+        with self._lock:
+            slides = [s for s in self._data["slides"] if scope == "deck" or s["id"] == slide_id]
+            if scope == "slide" and not slides:
+                from .utils.spt_errors import ReferenceError
+                raise ReferenceError("slide does not exist")
+            found, total = [], 0
+            for slide in slides:
+                for eid in slide["object_ids"]:
+                    element = self._data["elements"][eid]
+                    if element["kind"] not in {"text", "shape"} or "paragraphs" not in element["payload"]: continue
+                    paragraphs = element["payload"]["paragraphs"]
+                    for index, offset, length in matches(paragraphs, find, case_sensitive=case_sensitive, whole_word=whole_word):
+                        total += 1
+                        if len(found) < limit:
+                            line = "".join(r["text"] for r in paragraphs[index]["runs"])
+                            found.append({"slide_id": slide["id"], "slide": slide["title"], "element_id": eid, "element": element["name"],
+                                          "paragraph": index, "offset": offset, "length": length, "locked": element["locked"],
+                                          "before": line[max(0, offset - 24):offset], "match": line[offset:offset + length],
+                                          "after": line[offset + length:offset + length + 24]})
+            return {"matches": found, "total": total, "truncated": total > len(found)}
+
     def to_svg(self, slide_id, **kwargs): return slide_to_svg(self._data, slide_id, assets=self._assets, **kwargs)
     def to_agent_bundle(self, *, include_text=True, limit=100):
         slides = []

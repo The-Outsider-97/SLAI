@@ -1,23 +1,27 @@
 import { confirmDialog, h, labelled, openDialog } from "./kit.js";
 import type { Editor, State } from "./types.js";
 
-interface Settings { enabled:boolean; interval:number; retention:number; startup:boolean; restore:boolean }
+interface Settings { enabled:boolean; interval:number; retention:number; startup:boolean; restore:boolean; home:boolean }
 export interface SaveState {
   portable:number; settings: Settings; generation: string; revision: number; time: number;
   error: string; saving: boolean; destination?: string;
 }
 interface Snapshot { session:string; revision:number; title:string; saved:number; manual:number; size:number }
-export function recovery(editor: Editor, adopt: (model:State,note:string)=>Promise<void>, dirty:()=>boolean, updated:(status:SaveState)=>void) {
+export function recovery(editor: Editor, adopt: (model:State,note:string)=>Promise<void>, dirty:()=>boolean, updated:(status:SaveState)=>void, pending:()=>number=()=>0) {
   const status = document.getElementById("saveState")!;
-  let state: SaveState, recovered = "", timer = 0;
+  let state: SaveState, recovered = "", timer = 0, note = "", noteAt = -1;
+  /** What the person is told about their work, in plain words. Six states are kept apart so none is mistaken for another:
+   *  Pending edits (still on their way to the server), Recovery copy saved (kept by SPT, not a file), File saved (written to the
+   *  file that was opened), Download started (a copy was sent to Downloads), Draft recovered, and Save failed. */
   function paint() {
     if (!state || !editor.model) return;
+    if (noteAt !== editor.model.revision) note = "";       // a note describes the moment it was made, not later work
     const changed = editor.model.generation !== state.generation || editor.model.revision !== state.revision || dirty();
     const stamp = state.time ? " · "+new Date(state.time*1000).toLocaleTimeString() : "";
-    const text = state.error ? "Save failed" : state.saving ? "Saving…" : !state.settings.enabled ? "Autosave disabled" :
-      changed ? "Unsaved changes" : recovered === editor.model.generation && !state.time ? "Recovered presentation" :
-      !state.time ? "Ready" : state.destination ? "All changes saved · "+state.destination : "All changes saved · recovery copy";
-    status.textContent = text+stamp;
+    const text = state.error ? "Save failed" : pending()>0 ? "Pending edits" : state.saving ? "Saving…" : !state.settings.enabled ? "Autosave disabled" :
+      changed ? "Unsaved changes" : note ? note : recovered === editor.model.generation && !state.time ? "Recovered presentation" :
+      !state.time ? "Ready" : state.destination ? "File saved · "+state.destination : "Recovery copy saved";
+    status.textContent = text+(text==="Pending edits"||text===note?"":stamp);
     status.title = state.error || (state.destination ? "Authorized file · "+state.destination : "Local recovery only. Download a portable .spt to keep it.");
     status.classList.toggle("error", Boolean(state.error));
   }
@@ -37,15 +41,17 @@ export function recovery(editor: Editor, adopt: (model:State,note:string)=>Promi
     const pref = state.settings;
     const enabled = h("input",{type:"checkbox",checked:pref.enabled}), startup = h("input",{type:"checkbox",checked:pref.startup});
     const restore=h("input",{type:"checkbox",checked:pref.restore,id:"restoreWorkspace"});
+    const homeStart=h("input",{type:"checkbox",checked:pref.home,id:"showHome"});
     const interval = h("select",{}, ...[30,60,300,600,900,1800,3600].map(n=>new Option(n===30?"30 seconds":n/60+" min",String(n))));
     interval.value = String(pref.interval);
     const keep = h("input",{type:"number",value:String(pref.retention),attrs:{min:1,max:20}});
     openDialog({title:"Autosave and recovery",body:[
       labelled("Enable autosave",enabled), labelled("Maximum interval",interval),labelled("Recovery copies per session (1–20)",keep),
-      labelled("Offer recovery on startup",startup),labelled("Restore open presentations and views on startup",restore),h("p",{text:status.title}),
+      labelled("Offer recovery on startup",startup),labelled("Restore open presentations and views on startup",restore),labelled("Show Home on start",homeStart),h("p",{text:status.title}),
       h("button",{class:"btn",type:"button",text:"Browse recovery copies",on:{click:()=>void browse()}})],
       actions:[{label:"Apply",kind:"primary",run:async()=>{
-        state = await editor.api.post<SaveState>("/autosave",{enabled:enabled.checked,interval:Number(interval.value),retention:keep.valueAsNumber,startup:startup.checked,restore:restore.checked});
+        state = await editor.api.post<SaveState>("/autosave",{enabled:enabled.checked,interval:Number(interval.value),retention:keep.valueAsNumber,startup:startup.checked,restore:restore.checked,home:homeStart.checked});
+        (document.getElementById("homeStartup") as HTMLInputElement).checked=state.settings.home;
         changed(); return true;
       }}]});
   }
@@ -91,9 +97,9 @@ export function recovery(editor: Editor, adopt: (model:State,note:string)=>Promi
       noCancel:true,actions:[{label:"Close",run:()=>true}]});
   }
   status.onclick = settings;
-  return {changed, paint, settings, browse, update, use:(s:SaveState)=>{state=s;changed();}, start:(initial:SaveState)=>{
+  return {note:(text:string)=>{note=text;noteAt=editor.model.revision;paint();},changed, paint, settings, browse, update, use:(s:SaveState)=>{state=s;changed();}, start:(initial:SaveState,homeLists=false)=>{
     state=initial;
     paint();
-    if (state.settings.startup&&!state.settings.restore) void browse(true).catch(e=>editor.message(String(e),true));
+    if (!homeLists&&state.settings.startup&&!state.settings.restore) void browse(true).catch(e=>editor.message(String(e),true));
   }, destination:()=>state?.destination};
 }

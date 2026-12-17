@@ -6,7 +6,7 @@ The source is the printed *R3D Chronos* sheet. Where the sheet is silent, contra
 
 ## The game in one page
 
-* **Board.** 9 × 9 (11 × 11 and 13 × 13 are kept as variants). Player 1 starts on row 1 (top), Player 2 on the last row.
+* **Board.** 9 × 9, 11 × 11, 13 × 13 or 15 × 15. Player 1 starts on row 1 (top), Player 2 on the last row (the last two rows on 15 × 15 are each side's home ranks).
 * **Core.** The middle 3 × 3 tiles. Its middle tile is the **centre** and counts double. On every board size the core stays 3 × 3.
 * **Pieces.** Nine per side: one Strategos, at least one Warden and at least two Scouts, chosen privately as the side's **army** (see below). Classic is 6 Scouts and 2 Wardens, and orders the home row Scout, Scout, Scout, Warden, **Strategos**, Warden, Scout, Scout, Scout; every other formation of that army keeps the same counts.
   On the larger boards the extra home-row tiles are left empty, so the Strategos and Wardens stay in the middle.
@@ -16,6 +16,14 @@ The source is the printed *R3D Chronos* sheet. Where the sheet is silent, contra
 * **A turn.** Both sides secretly submit movement orders in 3, 4, 5 or 6 shared execution slots (default 5), never ordering a piece twice. With fewer pieces than the slot limit, every surviving piece must receive a movement order. Otherwise at least one movement order is required. Optional delays consume slots and never satisfy movement obligations.
   Plans are then played **slot by slot**: slot *k* reveals and resolves the *k*-th move of both plans at the same moment.
 * **Winning.** Eliminate the enemy Strategos, or hold **5 or more core points** (the target is `win_points`, 5 by default; this page says 5 where the rules are the defaults).
+
+## Boards, full armies and the Cavalry (rules v5)
+
+A new match fields one army per side that fills its home zone: 9, 11, 13 and 30 pieces on the four boards (the 15 × 15 board has two home ranks per side). The army is a pair *(Scouts, Cavalry)*: 2–7 Scouts, one Strategos, 0–2 Cavalry and at least one Warden, the rest Wardens; the Cavalry exists only when the match enables it and only on 13 × 13 and 15 × 15. All counts are exact integers (a boolean is not a count). Identifiers are A1–A*n* and B1–B*n* for an *n*-piece army, written exactly so.
+
+**Cavalry.** It moves 1–3 tiles straight or 1–2 diagonally along one line. Friends on the way do not stop it; an enemy on *any* crossed tile does (the move is *blocked* and still counts as a move). Crossed tiles are read at the start of the slot, so an enemy that moves away in the same slot still blocks. It is worth **2 as material** and **0 on the core**, with no centre multiplier. It can stand on, cross and fight on the core and the centre, but it never holds the centre for the tiebreak (a Cavalry on the centre means nobody does), does not count towards the fewest-pieces tiebreak, and is left out of the scoring-potential bound (a side with only Cavalry has a bound of 0 and cannot win on the core).
+
+See [CAVALRY_AND_BOARDS.md](CAVALRY_AND_BOARDS.md) for the geometry table, persistence, API and evidence.
 
 ## Private deployment and configurable timing
 
@@ -36,8 +44,7 @@ For example, with five slots: Scout / Delay / Warden / Scout / Strategos contain
 An explicit delay records a delay outcome without moving a piece; an unused slot records no order. The other side proceeds normally. For each movement order in the slot, in this order:
 
 1. **Void.** The piece is already gone (it was eliminated earlier in the turn): the move is spent and nothing happens.
-2. **Blocked.** A two-tile move whose middle tile holds an *enemy* is invalid (it still counts as a move). Jumping over a friend is allowed. One-tile and diagonal
-   moves cross nothing.
+2. **Blocked.** A move whose path crosses a tile holding an *enemy* (the middle tile of a Scout's two-tile move; either of a Cavalry's crossed tiles) is invalid (it still counts as a move). Jumping over a friend is allowed. One-tile moves cross nothing.
 3. **Cancelled.** The destination holds one of the mover's own pieces *at that moment*: the move is cancelled (it still counts), so there is no friendly
    elimination. If the first piece has since left, the destination is free and the move goes ahead.
 4. Otherwise the piece moves.
@@ -101,4 +108,4 @@ Both choices are made in secret and revealed together. The server never reports 
 
 ## Persistence and rule versions
 
-The active schema is `chronos.rules.v4` / `chronos.plan.v2`. V3 and v2 games that are not finished migrate as Classic armies (v2 also with delays disabled and its historical 1–9-slot limits); finished ones replay unchanged. The version is part of the rule-set fingerprint, so opponent models, learner checkpoints and evaluation caches made under v3 are not reused (they would describe a different game). Completed v1 games remain replayable. In-progress seeds and private deployment commitments are never included in public views; full exports are available after a match ends.
+The active schema is `chronos.rules.v5` / `chronos.plan.v2`. A v5 document states its capacity and Cavalry option and carries a fingerprint over them; v2, v3 and v4 documents keep the nine-piece rules and the fingerprints they were saved with (they cannot describe a 13-piece army, a 15 × 15 board or a Cavalry). V4, v3 and v2 games that are not finished migrate as Classic armies (v2 also with delays disabled and its historical 1–9-slot limits); finished ones replay unchanged. The version is part of the rule-set fingerprint, so opponent models, learner checkpoints and evaluation caches made under v3 are not reused (they would describe a different game). Completed v1 games remain replayable. In-progress seeds and private deployment commitments are never included in public views; full exports are available after a match ends.

@@ -29,6 +29,9 @@ from .npc import Npc
 from .training import decision_seed, summarize
 
 
+SCREEN_SIZES = (9, 11, 13)       # the long factorial screens default to the small boards; 15x15 (60 pieces) is chosen with --sizes
+
+
 def load_reference(directory: Path) -> tuple[Any, Any, Any]:
     name = 'applications.chronos_reference'
     spec = importlib.util.spec_from_file_location(name, directory / '__init__.py', submodule_search_locations=[str(directory)])
@@ -44,7 +47,7 @@ def load_reference(directory: Path) -> tuple[Any, Any, Any]:
 def play(modules: tuple[Any, Any, Any], *, side: int, level: str, size: int, seed: int, samples: int, per_style: int, max_turns: int,
          candidate_limit: int = 32) -> dict[str, Any]:
     h, o, s = modules
-    match = Match(f'bench-{size}-{level}-{seed}-{side}', 'npc-slai', R.Rules(size=size, max_turns=max_turns),
+    match = Match(f'bench-{size}-{level}-{seed}-{side}', 'npc-slai', R.Rules(size=size, max_turns=max_turns, capacity=R.CLASSIC_PIECES if size < 15 else 0),
                   [{'kind': 'slai' if seat == side else 'npc', 'level': level} for seat in (0, 1)])
     npc, model = Npc(level, seed), o.OpponentModel('frozen')
     lat, sims = [], 0
@@ -97,7 +100,7 @@ def paired_interval(records: dict[str, list[dict[str, Any]]], seed: int) -> list
     return stats.bootstrap_interval(differences, seed)
 
 
-def compare(directory: Path, *, trials: int = 4, sizes: tuple[int, ...] = R.SIZES, levels: tuple[str, ...] = ('rookie', 'regular', 'veteran'),
+def compare(directory: Path, *, trials: int = 4, sizes: tuple[int, ...] = SCREEN_SIZES, levels: tuple[str, ...] = ('rookie', 'regular', 'veteran'),
             seed: int = 20261301, samples: int = 12, per_style: int = 3, max_turns: int = 40, candidate_limit: int = 32) -> dict[str, Any]:
     if trials < 1:
         raise ValueError('trials must be positive')
@@ -142,8 +145,8 @@ def classic_equivalence(directory: Path, *, trials: int = 128, seed: int = 20261
     sys.modules[name] = old
     spec.loader.exec_module(old)
     digest, slots, turns = hashlib.sha256(), 0, 0
-    for size, trial in itertools.product(R.SIZES, range(trials)):
-        rules = R.Rules(size=size)
+    for size, trial in itertools.product(SCREEN_SIZES, range(trials)):
+        rules = R.Rules(size=size, capacity=R.CLASSIC_PIECES)             # the historical nine-piece army on every board: what the pinned v2 rules play
         a, b = R.State.initial(rules), old.State.initial(old.Rules(size=size))
         rng = random.Random(f'{seed}:{size}:{trial}')
         for _ in range(rules.max_turns + 1):
@@ -165,7 +168,7 @@ def classic_equivalence(directory: Path, *, trials: int = 128, seed: int = 20261
             if ea is not None:
                 break
             a.turn += 1; b.turn += 1
-    return {'games': trials * len(R.SIZES), 'turns': turns, 'slots': slots, 'mismatches': 0, 'traceHash': digest.hexdigest(),
+    return {'games': trials * len(SCREEN_SIZES), 'turns': turns, 'slots': slots, 'mismatches': 0, 'traceHash': digest.hexdigest(),
             'baselineRulesSha256': hashlib.sha256(path.read_bytes()).hexdigest(),
             'scope': 'Classic formation, five slots, delays disabled; identical validated submitted plans, scoring, elimination, slot logs and outcomes'}
 
@@ -196,14 +199,14 @@ def exact_successors(state: R.State, limit: int = 10000) -> dict[str, Any]:
     return {'submittedPairs': str(pairs), 'fullyExecutedPairs': fully_executed, 'distinctSuccessors': len(successors), 'complete': True}
 
 
-def _formation_game(rules: R.Rules, own: str, foe: str, side: int, seed: int, style: str, own_scouts: int = R.CLASSIC_SCOUTS, foe_scouts: int = R.CLASSIC_SCOUTS) -> dict[str, Any]:
+def _formation_game(rules: R.Rules, own: str, foe: str, side: int, seed: int, style: str, own_army: Any = R.CLASSIC_ARMY, foe_army: Any = R.CLASSIC_ARMY) -> dict[str, Any]:
     """Scripted factorial balance screen, not an estimate of optimal-play formation strength."""
     match = Match('formation-screen', 'npc-slai', rules,
                   [{'kind': 'slai' if s == side else 'npc', 'level': 'regular'} for s in (0, 1)], seed=seed)
     match.begin_deployment()
     for s in (0, 1):
-        scouts = own_scouts if s == side else foe_scouts
-        match.submit_formation(s, R.formation_tiles(rules, s, own if s == side else foe, scouts), scouts)
+        army = R.validate_army(rules, own_army if s == side else foe_army)
+        match.submit_formation(s, R.formation_tiles(rules, s, own if s == side else foe, army), army)
     first_core, delays, effective, plans_seen, states = None, 0, 0, set(), set()
     raw_branching, latency, cancelled, movements = [], [], 0, 0
     while not match.over:
@@ -246,7 +249,8 @@ def _formation_game(rules: R.Rules, own: str, foe: str, side: int, seed: int, st
         if first_core is None and any(match.state.core_points()):
             first_core = record['turn']
     end = match.outcome
-    return {'size': rules.size, 'slots': rules.moves_per_turn, 'delays': rules.tactical_delays, 'ownFormation': own, 'foeFormation': foe, 'ownScouts': own_scouts, 'foeScouts': foe_scouts,
+    return {'size': rules.size, 'slots': rules.moves_per_turn, 'delays': rules.tactical_delays, 'ownFormation': own, 'foeFormation': foe, 'ownScouts': R.as_army(own_army)[0], 'foeScouts': R.as_army(foe_army)[0],
+            'ownCavalry': R.as_army(own_army)[1], 'foeCavalry': R.as_army(foe_army)[1], 'ownArmy': R.army_key(own_army), 'foeArmy': R.army_key(foe_army),
             'side': side, 'seed': seed, 'opponent': style, 'result': 'draw' if end.winner is None else 'win' if end.winner == side else 'loss',
             'reason': end.reason, 'turns': len(match.history), 'firstCoreTurn': first_core, 'strategosAlive': int(match.state.strategos_alive(side)),
             'delayTurns': delays, 'positiveDelayCounterfactuals': effective, 'uniquePlans': len(plans_seen), 'observedSuccessors': len(states),
@@ -270,7 +274,7 @@ def _screen_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
             'reasons': dict(collections.Counter(r['reason'] for r in records))}
 
 
-def expansion_screen(*, trials: int = 4, sizes: tuple[int, ...] = R.SIZES, seed: int = 20261207, max_turns: int = 40,
+def expansion_screen(*, trials: int = 4, sizes: tuple[int, ...] = SCREEN_SIZES, seed: int = 20261207, max_turns: int = 40,
                      output: Path | None = None) -> dict[str, Any]:
     """Full formation-pair x board x limit x delay factorial, paired by side and seed.
 
@@ -359,7 +363,7 @@ def army_screen(*, trials: int = 6, size: int = 9, seed: int = 20261214, max_tur
     for n in R.ARMY_SCOUTS:
         vs_field = [r for r in records if r['ownScouts'] == n and r['foeScouts'] != n]
         mirror = [r for r in records if r['ownScouts'] == n and r['foeScouts'] == n]
-        by_army[str(n)] = {'label': R.army_label(n), 'material': sum(R.VALUE[k] for k in R.army_kinds(n)), 'versusOtherArmies': _screen_summary(vs_field),
+        by_army[str(n)] = {'label': R.army_label(rules.capacity, n), 'material': sum(R.VALUE[k] for k in R.army_kinds(rules.capacity, n)), 'versusOtherArmies': _screen_summary(vs_field),
                            'mirror': _screen_summary(mirror)}
     matrix = {f'{a}/{b}': _screen_summary([r for r in records if r['ownScouts'] == a and r['foeScouts'] == b]) ['score'] for a, b in itertools.product(R.ARMY_SCOUTS, repeat=2)}
     ranked = sorted(R.ARMY_SCOUTS, key=lambda n: by_army[str(n)]['versusOtherArmies']['score'], reverse=True)
@@ -377,6 +381,75 @@ def army_screen(*, trials: int = 6, size: int = 9, seed: int = 20261214, max_tur
     if output is not None:
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(report, indent=2)+'\n', encoding='utf-8')
+    return report
+
+
+def _cavalry_effect(cell: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    """What two Cavalry (in place of two Wardens) change for the side that has them, as a seed-paired difference of scores: the Cavalry army against the plain army,
+    minus the plain mirror played by the same two scripts (so the asymmetry between the scripts cancels). Positive means the Cavalry side does better."""
+    def per_seed(rs: list[dict[str, Any]]) -> dict[int, float]:
+        grouped: dict[int, list[float]] = {}
+        for r in rs:
+            grouped.setdefault(r['seed'], []).append(stats.game_score(r))
+        return {k: statistics.fmean(v) for k, v in grouped.items()}
+    attack, base = per_seed(cell['two cavalry against none (same scouts)']), per_seed(cell['no-cavalry mirror (same scouts)'])
+    defend = per_seed(cell['none against two cavalry (same scouts)'])
+    return {'asAttacker': stats.t_interval([attack[k] - base[k] for k in attack]),
+            'asDefenderScoreChange': stats.t_interval([(1 - defend[k]) - (1 - base[k]) for k in defend]),
+            'note': 'difference of mean scores against the plain 4/0 mirror, clustered by seed; 0 means no effect for these scripts'}
+
+
+def board_screen(*, trials: int = 24, sizes: tuple[int, ...] = R.SIZES, seed: int = 20261215, max_turns: int = 40, formations: tuple[str, ...] = ('classic', 'central_concentration'),
+                 output: Path | None = None) -> dict[str, Any]:
+    """Stratified screen of the board expansion: every board, with and without the Cavalry option, scripted players, both seats, several formations.
+
+    Strata are (board, Cavalry option). Inside a stratum the army pairs are the Classic mirror, a lighter-Scout army against Classic and, where the option exists, a
+    Cavalry army against the same army without Cavalry (two Wardens traded for two Cavalry: the same 2 material each, but 0 on
+    the core, so the pair isolates what the Cavalry changes). Per stratum the report gives the score with a seed-clustered 95% interval, outcome reasons, game
+    length, decision latency percentiles, throughput and Python-heap peak. It does not change a rule to compensate for what it finds, and it says nothing about
+    optimal or human play."""
+    if trials < 2 or not sizes or any(n not in R.SIZES for n in sizes):
+        raise ValueError('use at least two seeds and supported board sizes')
+    started = time.perf_counter()
+    strata, records = {}, []
+    heur_state = {'cavalryDenyBonus': heur.CAVALRY_DENY}
+    for size in sizes:
+        for cavalry in ((False, True) if size in R.CAVALRY_SIZES else (False,)):
+            rules = R.Rules(size=size, cavalry=cavalry, max_turns=max_turns)
+            pairs = {'classic mirror': ((6, 0), (6, 0)), 'few scouts against classic': ((3, 0), (6, 0))}
+            if cavalry:
+                pairs |= {'no-cavalry mirror (same scouts)': ((4, 0), (4, 0)), 'cavalry mirror': ((4, 2), (4, 2)),
+                          'two cavalry against none (same scouts)': ((4, 2), (4, 0)), 'none against two cavalry (same scouts)': ((4, 0), (4, 2))}
+            tracemalloc.start()
+            t0 = time.perf_counter()
+            cell: dict[str, list[dict[str, Any]]] = {name: [] for name in pairs}
+            for (name, (own, foe)), formation, trial, side in itertools.product(pairs.items(), formations, range(trials), (0, 1)):
+                cell[name].append(_formation_game(rules, formation, formation, side, seed + trial, ('core_rush', 'hunt', 'guard', 'contest')[trial % 4], own, foe))
+            wall = time.perf_counter() - t0
+            peak = tracemalloc.get_traced_memory()[1]
+            tracemalloc.stop()
+            flat = [r for rs in cell.values() for r in rs]
+            records += flat
+            latencies = sorted(r['decisionMs'] for r in flat)
+            q = lambda f: latencies[min(len(latencies) - 1, int(f * len(latencies)))]
+            strata[f'{size}x{size}{" +cavalry" if cavalry else ""}'] = {
+                'size': size, 'capacity': rules.capacity, 'cavalry': cavalry, 'games': len(flat), 'summary': _screen_summary(flat),
+                'byArmyPair': {name: {'own': R.army_key(pairs[name][0]), 'foe': R.army_key(pairs[name][1]), **_screen_summary(rs)} for name, rs in cell.items()},
+                **({'cavalryEffect': _cavalry_effect(cell)} if cavalry else {}),
+                'decisionMsPercentiles': {'p50': q(.5), 'p95': q(.95), 'max': latencies[-1]},
+                'gamesPerSecond': len(flat) / wall, 'peakPythonBytes': peak}
+    report = {'schema': 'chronos.board.screen.v1', 'rules': R.RULES_VERSION,
+              'config': {'trials': trials, 'seed': seed, 'sizes': sizes, 'maxTurns': max_turns, 'formations': formations, **heur_state,
+                         'policy': 'scripted core rush versus core rush/hunt/guard/contest, both seats, same formation for both sides'},
+              'strata': strata, 'summary': _screen_summary(records), 'wallSeconds': time.perf_counter() - started,
+              'recordHash': hashlib.sha256(json.dumps(records, sort_keys=True).encode()).hexdigest(),
+              'limits': ['Scripted policies only: not optimal play, not human play, and not SLAI search (that is measured by the search probe).',
+                         'Intervals cluster by seed (games of one seed share their random draws); a score of 0.5 is neutral between the two armies of a pair.',
+                         'The scripted heuristics were written for the nine-piece game: a Cavalry-light or Cavalry-heavy score says how these players use the piece, not how strong it is.',
+                         'No rule was changed to compensate for any result here.']}
+    if output is not None:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
     return report
 
 
@@ -447,16 +520,18 @@ def governor_study(*, games: int = 12, size: int = 11, think_ms: int = 120, samp
     return report
 
 
-def expansion_search_probe(*, seed: int = 20261207, samples: int = 6, candidate_limit: int = 32) -> dict[str, Any]:
+def expansion_search_probe(*, seed: int = 20261207, samples: int = 6, candidate_limit: int = 32, sizes: tuple[int, ...] = SCREEN_SIZES) -> dict[str, Any]:
     """Fixed matrix ceilings, all board/slot/delay combinations and all predefined deployments.
 
     Allocation tracing is explicitly enabled for every case; these latencies must
     not be presented as uninstrumented interactive latency.
     """
     records = []
-    for size, limit, delays, formation in itertools.product(R.SIZES, R.MATCH_MOVE_LIMITS, (False, True), R.FORMATION_NAMES[:-1]):
-        rules = R.Rules(size=size, moves_per_turn=limit, tactical_delays=delays)
-        state = R.State.initial(rules, [R.formation_tiles(rules, 0, formation), R.formation_tiles(rules, 1, 'classic')])
+    cells = [(size, cavalry) for size in sizes for cavalry in ((False, True) if size in R.CAVALRY_SIZES else (False,))]
+    for (size, cavalry), limit, delays, formation in itertools.product(cells, R.MATCH_MOVE_LIMITS, (False, True), R.FORMATION_NAMES[:-1]):
+        rules = R.Rules(size=size, moves_per_turn=limit, tactical_delays=delays, cavalry=cavalry)
+        army = (4, 2) if cavalry else R.CLASSIC_ARMY                              # the Cavalry strata search with the option actually in play
+        state = R.State.initial(rules, [R.formation_tiles(rules, 0, formation, army), R.formation_tiles(rules, 1, 'classic', army)], [army, army])
         heur.Ctx(state, 0)  # warm geometry identically before measuring each case
         tracing = tracemalloc.is_tracing()
         if not tracing:
@@ -473,7 +548,7 @@ def expansion_search_probe(*, seed: int = 20261207, samples: int = 6, candidate_
             raise RuntimeError('fixed-work search probe was truncated')
         selected, _ = search.choose(result, random.Random(seed), confidence=0, chosen_style=None, style_bonus=0)
         R.validate_plan(state, 0, selected.plan)
-        records.append({'size': size, 'slots': limit, 'delays': delays, 'formation': formation, 'candidatePlans': len(result.candidates),
+        records.append({'size': size, 'capacity': rules.capacity, 'cavalry': cavalry, 'slots': limit, 'delays': delays, 'formation': formation, 'candidatePlans': len(result.candidates),
                         'opponentPlans': result.samples, 'rootSimulations': result.sims, 'evaluations': result.evaluations, 'cacheHits': result.cache_hits,
                         'instrumentedMs': elapsed, 'peakPythonBytes': peak, 'restrictedGap': result.gap, 'selectedDelay': R.DELAY in selected.plan})
     latencies = sorted(r['instrumentedMs'] for r in records)
@@ -491,12 +566,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--baseline-dir', type=Path)
     parser.add_argument('--expansion', action='store_true', help='full formation/slot/delay factorial screening experiment')
     parser.add_argument('--search-probe', action='store_true', help='fixed-budget search/memory probe across all new configurations')
+    parser.add_argument('--no-cavalry-deny', action='store_true', help='with --boards: switch off the scripted players\' Cavalry core-tile bonus (an ablation)')
+    parser.add_argument('--boards', action='store_true', help='stratified screen of the four boards, with and without Cavalry, with scripted players')
     parser.add_argument('--armies', action='store_true', help='round robin of all armies (2-7 Scouts) with scripted players')
     parser.add_argument('--governor', action='store_true', help='fixed search budget against the budget governor, re-checked by the Evaluation Agent when available')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--trials', type=int, default=4)
     parser.add_argument('--seed', type=int, default=20261301)
-    parser.add_argument('--sizes', type=int, nargs='+', default=list(R.SIZES))
+    parser.add_argument('--sizes', type=int, nargs='+', default=list(SCREEN_SIZES))
     parser.add_argument('--levels', nargs='+', choices=('rookie', 'regular', 'veteran'), default=['rookie', 'regular', 'veteran'])
     parser.add_argument('--samples', type=int, default=12)
     parser.add_argument('--per-style', type=int, default=3)
@@ -504,6 +581,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--candidate-limit', type=int, default=32)
     parser.add_argument('--think-ms', type=int, default=120, help='time box of the governor study')
     args = parser.parse_args(argv)
+    if args.no_cavalry_deny:
+        heur.CAVALRY_DENY = False
+    if args.boards:
+        report = board_screen(trials=args.trials, sizes=tuple(args.sizes), seed=args.seed, max_turns=args.max_turns, output=args.output)
+        print(json.dumps({k: {'score': v['summary']['score'], 'score95': v['summary']['score95'], 'gamesPerSecond': v['gamesPerSecond']} for k, v in report['strata'].items()}, indent=2))
+        return 0
     if args.armies:
         report = army_screen(trials=args.trials, size=args.sizes[0], seed=args.seed, max_turns=args.max_turns, output=args.output)
         print(json.dumps({k: report[k] for k in ('ranking', 'bestMinusWorstScore', 'verdict', 'wallSeconds')}, indent=2))
@@ -519,7 +602,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({k: report[k] for k in ('positions', 'fixed', 'governed', 'independentCheck')}, indent=2, default=str))
         return 0
     if args.search_probe:
-        report = expansion_search_probe(seed=args.seed, samples=args.samples, candidate_limit=args.candidate_limit)
+        report = expansion_search_probe(seed=args.seed, samples=args.samples, candidate_limit=args.candidate_limit, sizes=tuple(args.sizes))
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(report, indent=2)+'\n', encoding='utf-8')
         print(json.dumps({k: report[k] for k in ('cases', 'latencyMs', 'peakPythonBytes')}, indent=2))

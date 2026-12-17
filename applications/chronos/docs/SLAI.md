@@ -135,6 +135,10 @@ python -m applications.chronos.training --data-dir chronos-experiments --mode tr
 
 `--memory-policy` is an explicit in-memory mechanics experiment: it does not establish durable checkpoint restoration or held-out learned-policy improvement. For durable training, omit it and verify SLAI's checkpoint readiness first.
 
+## Larger boards and the Cavalry
+
+The deployment choice is a bandit over *army pair × five formations* (30 arms on a board without Cavalry, 90 with it), its prior bounded to a fixed number of one-turn simulations so a thirty-piece board stays interactive. Armies are keyed `"scouts/cavalry"` in the opponent model (`chronos.opponent.v5`); the learner (`chronos.learning.v5`, 51 features) sees both armies' Cavalry shares, the board's capacity and whether the option is on, and normalises piece counts by capacity. The search always adds, for every style, a variant that spends one slot on the side's best-placed Cavalry (the exact simulation then judges it), and no evaluation counts a Cavalry as scoring. Measured cost: [CAVALRY_AND_BOARDS.md](CAVALRY_AND_BOARDS.md#evidence).
+
 ## Armies and deployment learning
 
 The SLAI player starts a game by choosing an army (2–7 Scouts) and a predefined formation, blind (`SlaiBrain.select_deployment`). Its evidence is of two kinds, combined over 30 arms:

@@ -65,11 +65,18 @@ def browser():
         instance.close()
 
 
-def open_editor(page, url):
+def open_editor(page, url, home=False):
+    """Open the editor. Home is the start page; tests that are about editing step past it, the Home tests pass ``home=True``."""
     from playwright.sync_api import expect
 
     page.goto(url + "/?token=spt-editor-test")
     expect(page.locator("#status")).to_have_text("Ready")
+    if home:
+        expect(page.locator("#home")).to_be_visible()
+        return
+    if page.locator("#home").is_visible():
+        page.locator("#homeBtn").click()
+    expect(page.locator("#home")).to_be_hidden()
     expect(page.locator("dialog.slai-startup")).to_have_count(0)  # the shared start-up screen
 
 
@@ -86,7 +93,7 @@ def test_browser_author_arrange_image_undo_download_and_reopen(browser, tmp_path
         page.locator("#objectText").press("Tab")  # a change applies when the field is left
         expect(page.locator("#canvas .slide-text")).to_have_text("Courtyard access")
         page.locator("#insertShape").click()
-        page.locator("#shape").select_option("ellipse")
+        page.locator('[data-shape="ellipse"]').click()
         page.locator("#x").fill("350")
         with page.expect_response("**/api/docs/*/edit"):  # measure the drawing after the move, not the one it replaces
             page.locator("#x").press("Tab")
@@ -99,14 +106,14 @@ def test_browser_author_arrange_image_undo_download_and_reopen(browser, tmp_path
         page.mouse.move(cx + 73, cy + 18, steps=6)
         page.mouse.up()
         expect(page.locator("#x")).not_to_have_value("350")
+        page.wait_for_timeout(500)                       # the last drag step may still be landing on a slow machine
         before = float(page.locator("#x").input_value())
         # the grid is one of several snap targets now (objects, margins, guides), so the landing point is not always a multiple of 8
         page.locator("#canvas").press("ArrowRight")
         expect(page.locator("#x")).to_have_value(f"{before + 1:.3f}".rstrip("0").rstrip("."))
         page.locator("#undo").click()
         expect(page.locator("#x")).to_have_value(f"{before:.3f}".rstrip("0").rstrip("."))
-        ids = page.locator("#objects option").evaluate_all("(opts) => opts.map(o => o.value)")
-        page.locator("#objects").select_option(ids)
+        page.locator("#canvas").press("Control+a")
         expect(page.locator("#count")).to_have_text("2 selected")
         page.locator("#arrangement summary").click()
         page.locator("#axis").select_option("y")
@@ -132,7 +139,7 @@ def test_browser_author_arrange_image_undo_download_and_reopen(browser, tmp_path
         slides = doc.query_slides()
         assert [s["title"] for s in slides] == ["Title slide", "Decision"]
         items = doc.slide_details(slides[0]["id"])["elements"]
-        assert items[0]["bounds"]["y"] == items[1]["bounds"]["y"]
+        assert items[0]["bounds"]["y"] == pytest.approx(items[1]["bounds"]["y"], abs=1e-9)    # aligned to one line, within float noise
         assert items[2]["accessibility"]["alt_text"] == "Sample material"
         page.locator("#menu").click()
         page.get_by_role("menuitem", name="New").click()
@@ -195,7 +202,7 @@ def test_browser_author_link_retime_sequence_and_present_from_current(browser):
         page = browser.new_page(reduced_motion="reduce")
         open_editor(page, url)
         expect(page.locator("#slideList .thumb .slide-text").first).to_be_attached()
-        page.locator("#objects").select_option(index=3)
+        page.locator("#layers [data-row]", has_text="Explore the entrance").first.locator(".layer-name").click()
         expect(page.locator("#objectText")).to_have_value("Explore the entrance →")
         page.locator("#linkTarget").select_option(index=3)
         page.locator("#animations summary").click()
@@ -281,7 +288,7 @@ def test_browser_typed_changes_stay_with_their_object_and_ribbon_settings(browse
         errors = []
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         open_editor(page, url)
-        page.locator("#objects").select_option(index=1)
+        page.locator("#layers [data-row]", has_text="Courtyard options").first.locator(".layer-name").click()
         page.locator("#objectText").fill("Typed then clicked away")
         # Click another object on the slide without leaving the field first.
         page.locator("#canvas .slide-text").nth(1).click()

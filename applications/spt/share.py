@@ -48,8 +48,8 @@ FORMATS = {
     "png": ("Pictures (PNG)", ".png", True, ["Animations, transitions and sound"]),
     "md": ("Outline (text and notes)", ".md", False, ["Pictures, layout, animations and sound"]),
 }
-_MODULES = (("spt:dom", "tools/web/src/dom.js"), ("spt:scene", "spt/src/client/scene.js"),
-            ("spt:transitions", "spt/src/client/transitions.js"), ("spt:player", "spt/src/client/player.js"))
+_MODULES = (("spt:dom", "tools/web/src/dom.js"), ("spt:scene", "spt/src/client/scene.js"), ("spt:paint", "spt/src/client/paint.js"),
+            ("spt:textmodel", "spt/src/client/textmodel.js"), ("spt:transitions", "spt/src/client/transitions.js"), ("spt:player", "spt/src/client/player.js"))
 
 
 def formats():
@@ -185,7 +185,7 @@ def _outline(document, with_notes):
 # ------------------------------------------------------------------------------------------------- the web page
 def frame_parts(scene):
     return [
-        {k: c[k] for k in ("id", "bounds", "transform", "style", "reveal", "typing", "geometry", "morph") if k in c}
+        {k: c[k] for k in ("id", "bounds", "transform", "style", "reveal", "typing", "geometry", "morph", *(("drawing",) if c["kind"] == "connector" else ())) if k in c}
         for c in scene["commands"]
     ]
 
@@ -314,9 +314,12 @@ def _module(client_dir, path):
         source = (client_dir / "js" / path).read_text(encoding="utf-8")
     except OSError as exc:
         raise DependencyMissing("The web page needs SPT's built client (dist). Run: npm run build") from exc
-    names = {"./kit.js": "spt:dom", "./scene.js": "spt:scene", "./transitions.js": "spt:transitions"}
+    names = {"./kit.js": "spt:dom", "./scene.js": "spt:scene", "./paint.js": "spt:paint", "./textmodel.js": "spt:textmodel", "./transitions.js": "spt:transitions"}
     for old, new in names.items():
         source = source.replace(f'from "{old}"', f'from "{new}"')
+    left = re.findall(r'from "(\./[^"]+)"', source)
+    if left:       # a module the web page does not carry would fail only when someone opens the file
+        raise DependencyMissing("The web page cannot carry " + ", ".join(sorted(set(left))) + ". Add it to share.py.")
     return "data:text/javascript;base64," + b64encode(source.encode("utf-8")).decode("ascii")
 
 

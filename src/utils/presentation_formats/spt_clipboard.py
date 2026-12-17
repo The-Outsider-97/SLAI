@@ -86,6 +86,9 @@ def _fresh(elements, slide_ids, source_slide_id, new_slide_id, slides=None, obje
         copy.setdefault("lineage", element["id"])
         copy["id"] = mapping[element["id"]]
         copy["parent_id"] = mapping.get(copy["parent_id"])
+        if copy["kind"] == "connector":
+            from .spt_connectors import rebind
+            copy["payload"] = rebind(copy["payload"], mapping, copy["bounds"])
         target = copy.get("action", {}).get("slide_id")
         if target is not None:
             if slides and target in slides:

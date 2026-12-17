@@ -6,9 +6,9 @@ from copy import deepcopy
 from .utils.spt_errors import ValidationError
 from .utils.spt_helpers import finite, json_safe, new_id, require_id
 
-KINDS = frozenset({"text", "shape", "image", "connector", "table", "chart", "equation",
+KINDS = frozenset({"text", "shape", "image", "connector", "table", "chart", "equation", "diagram",
                    "audio", "video", "sldc", "sdrw", "sgeo", "group"})
-ROLES = frozenset({"none", "title", "heading", "paragraph", "image", "table", "chart",
+ROLES = frozenset({"none", "title", "heading", "paragraph", "image", "table", "chart", "diagram",
                    "equation", "media", "decorative"})
 
 
@@ -115,7 +115,7 @@ def new_element(kind: str, element_bounds: dict, *, payload=None, element_id=Non
         raise ValidationError("unsupported accessibility role")
     if type(z_index) is not int:
         raise ValidationError("z_index must be an integer")
-    if role not in {"decorative", "none"} and kind in {"image", "chart", "sdrw", "sgeo"} and not alt_text:
+    if role not in {"decorative", "none"} and kind in {"image", "chart", "diagram", "sdrw", "sgeo"} and not alt_text:
         raise ValidationError("non-decorative visual content requires alt_text")
     return {
         "id": require_id(element_id, "element_id") if element_id else new_id(),
@@ -141,8 +141,10 @@ def validate_crop(value):
 def validate_element(value: dict, *, asset_ids=frozenset()):
     required = {"id", "kind", "name", "bounds", "transform", "parent_id", "z_index", "style",
                 "visible", "locked", "accessibility", "payload"}
-    if not isinstance(value, dict) or set(value) - {"action", "lineage", "placeholder"} != required:
+    if not isinstance(value, dict) or set(value) - {"action", "lineage", "placeholder", "edit_hidden"} != required:
         raise ValidationError("invalid presentation element fields")
+    if "edit_hidden" in value and type(value["edit_hidden"]) is not bool:
+        raise ValidationError("edit_hidden is true or false")
     if "action" in value:
         action = value["action"]
         if not isinstance(action, dict) or set(action) != {"slide_id"}:
@@ -160,6 +162,8 @@ def validate_element(value: dict, *, asset_ids=frozenset()):
     if not isinstance(value["style"], dict) or not isinstance(value["payload"], dict):
         raise ValidationError("style and payload must be objects")
     bounds(value["bounds"]); transform(value["transform"]); json_safe(value["style"]); json_safe(value["payload"])
+    from .spt_paint import check_style
+    value = {**value, "style": check_style(value["style"])}
     if value["parent_id"] is not None: require_id(value["parent_id"], "parent_id")
     if type(value["z_index"]) is not int or type(value["visible"]) is not bool or type(value["locked"]) is not bool:
         raise ValidationError("invalid presentation element flags")
@@ -203,7 +207,8 @@ def validate_element(value: dict, *, asset_ids=frozenset()):
             if key in style and style[key] not in choices:
                 raise ValidationError(f"invalid {key}")
         for key, low, high in (("padding",0,2000), ("paragraph_spacing",0,1000), ("line_spacing",.1,10),
-                               ("letter_spacing",-100,500), ("font_weight",1,1000), ("stroke_width",0,1000)):
+                               ("letter_spacing",-100,500), ("font_weight",1,1000), ("stroke_width",0,1000),
+                               ("columns",1,8), ("column_gap",0,500)):
             if key in style: finite(style[key], key, minimum=low, maximum=high)
     if kind == "text" or (kind == "shape" and "paragraphs" in payload):
         if not isinstance(payload.get("paragraphs"), list) or len(payload["paragraphs"])>10000: raise ValidationError("text payload requires paragraphs")
@@ -212,23 +217,24 @@ def validate_element(value: dict, *, asset_ids=frozenset()):
                 raise ValidationError("a paragraph requires text runs")
             if any(not isinstance(run, dict) or not isinstance(run.get("text"), str) for run in paragraph["runs"]):
                 raise ValidationError("a text run requires a string")
+        from .spt_richtext import check_paragraphs
+        check_paragraphs(payload["paragraphs"])
     elif kind == "image":
         if asset_id is None: raise ValidationError("image payload requires an asset_id")
         if payload.get("fit", "contain") not in {"contain", "cover", "stretch", "none"}: raise ValidationError("invalid image fit")
         if "crop" in payload: validate_crop(payload["crop"])
     elif kind == "table":
-        rows = payload.get("rows")
-        if not isinstance(rows, list) or not rows or any(not isinstance(row, list) for row in rows):
-            raise ValidationError("table payload requires a non-empty row matrix")
-        width = len(rows[0])
-        if width == 0 or any(len(row) != width for row in rows): raise ValidationError("table rows must be rectangular")
+        from .spt_tables import validate as validate_table
+        validate_table(payload)
     elif kind == "chart":
-        series = payload.get("series")
-        if not isinstance(series, list) or not series: raise ValidationError("chart payload requires series")
-        for item in series:
-            if not isinstance(item, dict) or set(item) - {"name", "values", "unit", "source_id", "uncertainty"} or not isinstance(item.get("values"), list):
-                raise ValidationError("invalid chart series")
-            for number in item["values"]: finite(number, "chart value")
+        from .spt_charts import validate as validate_chart
+        validate_chart(payload)
+    elif kind == "diagram":
+        from .spt_diagrams import validate as validate_diagram
+        validate_diagram(payload)
+    elif kind == "connector":
+        from .spt_connectors import validate as validate_connector
+        validate_connector(payload)
     elif kind == "equation":
         if not isinstance(payload.get("source"), str) or payload.get("syntax") not in {"latex", "mathml", "plain"}:
             raise ValidationError("equation requires source and supported syntax")

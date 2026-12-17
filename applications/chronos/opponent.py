@@ -20,7 +20,7 @@ from .rules import Move, State
 DECAY = 0.93                   # weight of a turn one turn later
 PRIOR = 0.5                    # pseudo-count per style before anything is seen
 CONFIDENCE_HALF = 8.0          # turns observed at which the model is trusted half-way
-MODEL_SCHEMA = "chronos.opponent.v4"
+MODEL_SCHEMA = "chronos.opponent.v5"
 # Adaptation. The opponent can change what it does (a person trying something new, a game that turned). A CUSUM on how much *more surprised* the model is than it
 # expected to be declares a change, and then the old evidence is mostly let go. Calibration. The counts-based forecast is over- or under-confident in a way that
 # depends on the opponent; one exponent fitted online on the model's own forecasts (``beta``: above 1 sharpens, below 1 flattens) corrects it.
@@ -32,6 +32,8 @@ BETA_STEP = 0.04
 MAX_OPENINGS = 64
 MAX_OPENING_COUNT = 20
 MAX_TILES = max(R.SIZES) ** 2
+ORDER_KINDS = len(R.KIND_NAMES) + 1                           # a slot holds a Scout, a Warden, a Strategos, a Cavalry or a tactical delay (the last column)
+ARMY_KEYS = tuple(R.army_key((s, c)) for s in R.ARMY_SCOUTS for c in range(R.CAVALRY_MAX + 1))
 
 
 class InvalidModel(ValueError):
@@ -65,7 +67,7 @@ def validate_model(data: dict[str, Any]) -> dict[str, Any]:
             raise InvalidModel(f"count of {k} must be a finite non-negative number, got {v!r}")
         clean_counts[k] = float(v)
     out: dict[str, Any] = {"counts": clean_counts, "turns": _number(data, "turns", 0.0, 1e9, 0.0), "games": _count(data, "games"),
-                           "moves_mean": _number(data, "moves_mean", 0.0, float(R.PIECES_PER_SIDE), 3.5),
+                           "moves_mean": _number(data, "moves_mean", 0.0, float(R.CLASSIC_PIECES), 3.5),
                            "strategos_rate": _number(data, "strategos_rate", 0.0, 1.0, 0.1), "onto_enemy_rate": _number(data, "onto_enemy_rate", 0.0, 1.0, 0.1),
                            "centre_rate": _number(data, "centre_rate", 0.0, 1.0, 0.0), "pred_hits": _count(data, "pred_hits"), "pred_total": _count(data, "pred_total"),
                            "brier": _number(data, "brier", 0.0, 2.0, 1.0 - 1.0 / len(STYLES)),
@@ -76,13 +78,13 @@ def validate_model(data: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(formation_counts, dict) or set(formation_counts) - set(R.FORMATION_NAMES):
         raise InvalidModel("invalid formation preferences")
     out["formation_counts"] = {key: _number(formation_counts, key, 0.0, 1e9, 0.0) for key in R.FORMATION_NAMES}
-    orders = data.get("order_counts", [[0.0] * 4 for _ in range(9)])
-    if (not isinstance(orders, list) or len(orders) != 9 or any(not isinstance(row, list) or len(row) != 4 for row in orders)
+    orders = data.get("order_counts", [[0.0] * ORDER_KINDS for _ in range(9)])
+    if (not isinstance(orders, list) or len(orders) != 9 or any(not isinstance(row, list) or len(row) != ORDER_KINDS for row in orders)
             or any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for row in orders for v in row)):
         raise InvalidModel("invalid temporal order preferences")
     out["order_counts"] = orders
     armies = data.get("army_counts", {})
-    names = [str(n) for n in R.ARMY_SCOUTS]
+    names = list(ARMY_KEYS)
     if not isinstance(armies, dict) or set(armies) - set(names):
         raise InvalidModel("invalid army preferences")
     out["army_counts"] = {n: _number(armies, n, 0.0, 1e9, 0.0) for n in names}
@@ -107,7 +109,7 @@ def validate_model(data: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(key, str) or not isinstance(entry, dict):
             raise InvalidModel("an opening entry is malformed")
         plan, n = entry.get("plan"), entry.get("count")
-        if not isinstance(plan, list) or not 1 <= len(plan) <= R.PIECES_PER_SIDE or isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= MAX_OPENING_COUNT:
+        if not isinstance(plan, list) or not 1 <= len(plan) <= R.CLASSIC_PIECES or isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= MAX_OPENING_COUNT:
             raise InvalidModel("an opening entry has a bad plan or count")
         moves: list[list[int]] = []
         for mv in plan:
@@ -115,8 +117,8 @@ def validate_model(data: dict[str, Any]) -> dict[str, Any]:
                 moves.append(list(R.DELAY))
                 continue
             if (not isinstance(mv, (list, tuple)) or len(mv) != 2 or any(isinstance(x, bool) or not isinstance(x, int) for x in mv)
-                    or not 0 <= mv[0] < R.PIECES_PER_SIDE or not 0 <= mv[1] < MAX_TILES):
-                raise InvalidModel("an opening move is not [piece 0-8, tile]")
+                    or not 0 <= mv[0] < R.MAX_PIECES or not 0 <= mv[1] < MAX_TILES):
+                raise InvalidModel("an opening move is not [piece 0-29, tile]")
             moves.append([mv[0], mv[1]])
         movement = R.movement_orders([tuple(m) for m in moves])
         if len({m[0] for m in movement}) != len(movement) or moves.count(list(R.DELAY)) > 1 or moves[-1] == list(R.DELAY):
@@ -143,9 +145,9 @@ class OpponentModel:
         self.centre_rate = 0.0
         self.delay_rate = 0.1
         self.formation_counts = {key: 0.0 for key in R.FORMATION_NAMES}
-        self.army_counts = {str(n): 0.0 for n in R.ARMY_SCOUTS}                # the opponent's own choices of army: Scouts -> times seen at the start of a game
-        self.deployment_stats: dict[str, list[float]] = {}                      # *our* results against this opponent: "scouts:formation" -> [games, score] (win 1, draw .5)
-        self.order_counts = [[0.0] * 4 for _ in range(9)]
+        self.army_counts = {key: 0.0 for key in ARMY_KEYS}                     # the opponent's own choices of army: "scouts/cavalry" -> times seen at the start of a game
+        self.deployment_stats: dict[str, list[float]] = {}                      # *our* results against this opponent: "scouts/cavalry:formation" -> [games, score] (win 1, draw .5)
+        self.order_counts = [[0.0] * ORDER_KINDS for _ in range(9)]
         self.brier_raw = 1.0 - 1.0 / len(STYLES)                                # the forecast's Brier score before calibration, for comparison with ``brier``
         self.beta, self.shift_stat, self.shifts = 1.0, 0.0, 0
         if data and data.get("schema") == MODEL_SCHEMA and data.get("rules") == R.RULES_VERSION:
@@ -182,12 +184,12 @@ class OpponentModel:
         self.moves_mean += a * (st["moves"] - self.moves_mean)
         self.delay_rate += a * (float(R.DELAY in plan) - self.delay_rate)
         for slot, move in enumerate(plan):
-            for kind in range(4):
+            for kind in range(ORDER_KINDS):
                 self.order_counts[slot][kind] *= DECAY
-            self.order_counts[slot][3 if R.is_delay(move) else state_before.kinds[move[0]]] += 1.0
+            self.order_counts[slot][ORDER_KINDS - 1 if R.is_delay(move) else state_before.kinds[move[0]]] += 1.0
         if state_before.turn == 1:
             self.formation_counts[state_before.formations[side]] += 1.0
-            self.army_counts[str(state_before.armies[side])] += 1.0
+            self.army_counts[R.army_key(state_before.armies[side])] += 1.0
         self.strategos_rate += a * (min(1.0, st["strategos"]) - self.strategos_rate)
         self.onto_enemy_rate += a * (min(1.0, st["onto_enemy"]) - self.onto_enemy_rate)
         centre = state_before.rules.mid * state_before.rules.size + state_before.rules.mid
@@ -195,7 +197,7 @@ class OpponentModel:
         if state_before.turn <= 4:
             key = self._opening_key(state_before, side)
             entry = self.openings.get(key)
-            encoded = [list(R.DELAY) if (p, d) == R.DELAY else [p % R.PIECES_PER_SIDE, d] for p, d in plan]
+            encoded = [list(R.DELAY) if (p, d) == R.DELAY else [p % state_before.cap, d] for p, d in plan]
             if entry is not None and entry.get("plan") == encoded:
                 entry["count"] = min(MAX_OPENING_COUNT, entry["count"] + 1)
             else:
@@ -211,9 +213,11 @@ class OpponentModel:
         self.turns *= 0.6
         self.shift_stat = 0.0
 
-    def record_result(self, scouts: int, formation: str, score: float) -> None:
+    def record_result(self, army: Any, formation: str, score: float) -> None:
         """Our own result (1 win, 0.5 draw, 0 loss) with a deployment against this opponent: what ``SlaiBrain.select_deployment`` learns from."""
-        arm = f"{R.validate_scouts(scouts)}:{formation}"
+        arm = f"{R.army_key(R.as_army(army))}:{formation}"
+        if R.army_key(R.as_army(army)) not in ARMY_KEYS:
+            raise ValueError("an army is 2-7 Scouts and 0-2 Cavalry")
         if formation not in R.FORMATION_NAMES[:-1] or not 0.0 <= score <= 1.0:
             raise ValueError("a deployment result is a predefined formation and a score in [0, 1]")
         row = self.deployment_stats.setdefault(arm, [0.0, 0.0])
@@ -267,7 +271,7 @@ class OpponentModel:
         """A plan ``side`` (the opponent) might play from ``state``: a style drawn from the model, built with that style's own noise; sometimes anything legal."""
         entry = self.openings.get(self._opening_key(state, side)) if state.turn <= 4 else None
         if entry and entry["count"] >= 3 and rng.random() < min(0.35, (entry["count"] - 2) / 20.0):
-            plan = [R.DELAY if (p, d) == R.DELAY else (side * R.PIECES_PER_SIDE + p, d) for p, d in entry["plan"]]
+            plan = [R.DELAY if (p, d) == R.DELAY else (side * state.cap + p, d) for p, d in entry["plan"]]
             try:
                 R.validate_plan(state, side, plan)
                 return plan
@@ -298,7 +302,7 @@ class OpponentModel:
         if state.rules.tactical_delays and rng.random() < self.delay_rate:
             variants = R.delay_variants(state, side, plan)
             if variants:
-                return rng.choices(variants, [0.5 + self.order_counts[p.index(R.DELAY)][3] for p in variants])[0]
+                return rng.choices(variants, [0.5 + self.order_counts[p.index(R.DELAY)][ORDER_KINDS - 1] for p in variants])[0]
         return plan
 
     def to_json(self) -> dict[str, Any]:

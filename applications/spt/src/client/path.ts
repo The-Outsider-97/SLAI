@@ -8,8 +8,8 @@ import { clearHits, outline, union } from "./snap.js";
 import type { Editor, Item, Track } from "./types.js";
 
 /** Offset from the object's position, in points, and the seconds taken to get there from the point before. */
-interface Point { x: number; y: number; duration: number; easing: string; wait: number; turn?: number; handles?:number[]; curve?:number[]; sharp?:boolean }
-interface Options { constant?:boolean; reverse?:boolean; trigger: string; delay: number; shape: string; orient: string; face: number; back: boolean; repeat: number }
+export interface Point { x: number; y: number; duration: number; easing: string; wait: number; turn?: number; handles?:number[]; curve?:number[]; sharp?:boolean }
+export interface Options { constant?:boolean; reverse?:boolean; trigger: string; delay: number; shape: string; orient: string; face: number; back: boolean; repeat: number }
 interface State { slide: string; id: string; ids: string[]; points: Point[]; options: Options; sending: number }
 interface Drag { pointer: number; index: number; start: { x: number; y: number }; from: Point; moved: boolean; control?:number; sketch?:boolean; before?: Point[] }
 
@@ -24,6 +24,15 @@ export const EASINGS: [string, string][] = [
   ["back-out", "Overshoot, then settle"], ["back-in", "Wind up first"], ["bounce-out", "Bounce at the end"], ["elastic-out", "Spring at the end"],
 ];
 const DEFAULTS: Options = { trigger: "on-click", delay: 0, shape: "straight", orient: "keep", face: 0, back: false, repeat: 1 };
+
+/** The legs in the order they are travelled (as `_legs` in spt_motion.py), with when each starts and arrives, in seconds into one run. */
+export function legsOf(points: Point[], options: Pick<Options, "back" | "reverse">): { index: number; back: boolean; start: number; end: number }[] {
+  let list = points.map((p, index) => ({ index, back: false, seconds: p.duration, wait: p.wait || 0 }));
+  if (options.back) list = list.concat(points.map((p, index) => ({ index, back: true, seconds: p.duration, wait: 0 })).reverse());
+  if (options.reverse) list = list.reverse().map((l) => ({ ...l, back: !l.back }));
+  let now = 0;
+  return list.map((l) => { const start = now; now += l.seconds; const end = now; now += l.wait; return { index: l.index, back: l.back, start, end }; });
+}
 
 /** The path an object already has, as points. */
 export function pointsOf(tracks: Track[], id: string, canvas: { width: number; height: number }): { points: Point[]; options: Options } {

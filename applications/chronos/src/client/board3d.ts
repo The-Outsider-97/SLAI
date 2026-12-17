@@ -13,7 +13,7 @@ import { KIND_SYMBOL, indexOf, tileOf, tileName, viewFlip } from "./logic.js";
 import type { Piece } from "./types.js";
 
 void _FOV;
-const COLS = "ABCDEFGHIJKLM";
+const COLS = "ABCDEFGHIJKLMNO";
 const LOOKS: Record<string, Look> = {
   dark: { sky: [0.34, 0.37, 0.46], ground: [0.12, 0.13, 0.17], key: 0.78, keyDir: [-0.35, -0.45, 0.82], spec: 0.55 },
   rulebook: { sky: [0.46, 0.48, 0.52], ground: [0.22, 0.22, 0.24], key: 0.62, keyDir: [-0.35, -0.45, 0.82], spec: 0.35 },

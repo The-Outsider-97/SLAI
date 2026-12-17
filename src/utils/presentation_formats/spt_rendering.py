@@ -4,6 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 from math import cos, radians, sin
 
+from . import spt_paint
 from .spt_styles import resolve_background, resolve_style
 from .spt_timeline import evaluate_timeline
 from .utils.spt_errors import ReferenceError
@@ -28,16 +29,58 @@ def _apply_motion(element, state, canvas):
     box["y"] += dy
 
 
-def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), reduced_motion=False, authored=False, only_track=None, prompts=False):
+def _routed(element, world, elements, slide):
+    """A connector follows the objects it joins: its box comes from where they are now (after any motion), not from where it was drawn."""
+    from . import spt_connectors
+    boxes = {}
+    for target in spt_connectors.references(element["payload"]):
+        if target not in elements or target not in slide["object_ids"]:
+            continue
+        shown = world(elements[target])
+        b = shown["bounds"]
+        sx, sy = shown["transform"]["scale_x"], shown["transform"]["scale_y"]
+        boxes[target] = {"x": b["x"], "y": b["y"], "width": b["width"] * sx, "height": b["height"] * sy, "rotation": shown["transform"]["rotation"]}
+    element = dict(element)
+    element["payload"] = dict(element["payload"])
+    element["_boxes"] = boxes
+    return element
+
+
+def _draw_data(command, element, style, theme=None):
+    """Attach the laid-out drawing of a chart, diagram or connector: every renderer paints these same items."""
+    from . import spt_charts, spt_connectors, spt_diagrams, spt_draw as draw, spt_tables
+    b, kind = command["bounds"], command["kind"]
+    if kind == "table":
+        command["table"] = spt_tables.resolve(element["payload"], b["width"], b["height"])
+        return
+    if kind == "chart":
+        with draw.using(theme):
+            out = spt_charts.layout(element["payload"], b["width"], b["height"])
+    elif kind == "diagram":
+        with draw.using(theme):
+            out = spt_diagrams.layout(element["payload"], b["width"], b["height"])
+    else:
+        box, items = spt_connectors.drawing(element["payload"], element.get("_boxes", {}), style)
+        command["bounds"] = {**b, **box}
+        command["transform"] = {**command["transform"], "rotation": 0.0, "scale_x": 1.0, "scale_y": 1.0}
+        out = {"items": items}
+    command["drawing"] = out["items"]
+    if kind == "chart":
+        command["data_table"] = spt_charts.table(element["payload"])
+
+
+def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), reduced_motion=False, authored=False, only_track=None, prompts=False, motion=True):
+    """`motion=False` leaves out the motion layer (shift, zoom, spin and motion paths): the position the property keys set."""
     slides = {s["id"]: s for s in document["slides"]}
     slide = slides.get(slide_id)
     if slide is None: raise ReferenceError("slide does not exist")
     elements = document["elements"]
     timeline = slide["timeline"]
     if only_track:
-        tracks = [t for t in timeline["tracks"] if t["id"] == only_track]
+        wanted = only_track.split(",")        # one track, or the tracks of one motion path
+        tracks = [t for t in timeline["tracks"] if t["id"] in wanted]
         if not tracks: raise ReferenceError("The animation no longer exists.")
-        timeline = {"tracks":[{**tracks[0],"trigger":"absolute","delay":0}],"events":[]}
+        timeline = {"tracks":[{**t,"trigger":"absolute","delay":0} for t in tracks],"events":[]}
     animated = {} if authored else evaluate_timeline(timeline, time_seconds,
                                                       event_history=event_history, reduced_motion=reduced_motion)
     def with_state(base):
@@ -68,7 +111,7 @@ def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), red
             box["x"]+=x-u
             box["y"]+=y-v
         if "visible" in state: item["visible"] = state["visible"]
-        if item["kind"]=="group": _apply_motion(item,state,document["canvas"])
+        if item["kind"]=="group" and motion: _apply_motion(item,state,document["canvas"])
         return item
     def world(element):
         item = with_state(element); seen = {item["id"]}; parent_id = item["parent_id"]
@@ -93,6 +136,7 @@ def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), red
         element = world(elements[object_id])
         state = animated.get(object_id, {})
         if not element["visible"] or element["kind"] == "group": continue
+        if prompts and elements[object_id].get("edit_hidden"): continue      # hidden while editing only: shows and exports still draw it
         style = resolve_style(document, slide, element)
         for key in ("opacity","fill_color","stroke_color","stroke_width","font_size","font_weight","font_family",
                     "line_spacing","letter_spacing","paragraph_spacing","italic","underline","strike","text_color","corner_radius"):
@@ -102,6 +146,10 @@ def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), red
                     style[key]=state[key]["from"] if state[key]["mix"]<.5 else state[key]["to"]
                 else:
                     style[{"fill_color":"fill","stroke_color":"stroke","text_color":"color"}.get(key,key)] = state[key]
+        if "fill_color" in state:
+            style.pop("fill_paint", None)          # an animated plain colour takes over from any gradient
+        spt_paint.animate(style, state)
+        spt_paint.finish(style)
         if element["kind"] == "sdrw":
             view = element["payload"].get("view", {})
             if element["payload"].get("visual") and "outline" in view and ("geometry" in state or "geometry" in element["payload"] or
@@ -110,11 +158,16 @@ def compile_slide(document, slide_id, *, time_seconds=0.0, event_history=(), red
                     style.setdefault(key, value * element["bounds"]["width"] if key == "stroke_width" else value)
                 if "geometry" not in state:
                     state = {**state, "geometry": element["payload"].get("geometry", view["outline"])}
-        _apply_motion(element, state, document["canvas"])
+        if motion: _apply_motion(element, state, document["canvas"])
+        if element["kind"] == "connector":
+            element = _routed(element, world, elements, slide)
+            if element is None: continue
         commands.append({"op": "draw", "id": object_id, "kind": element["kind"], "name": element["name"],
                          "bounds": element["bounds"], "transform": element["transform"],
                          "style": style, "payload": element["payload"],
                          "accessibility": element["accessibility"], "z_index": element["z_index"]})
+        if element["kind"] in ("chart", "diagram", "connector", "table"):
+            _draw_data(commands[-1], element, style, document.get("theme"))
         if "lineage" in element:
             commands[-1]["lineage"] = element["lineage"]
         if "placeholder" in element:

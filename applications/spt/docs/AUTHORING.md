@@ -108,7 +108,72 @@ See [tests, performance and known limits](VERIFICATION.md) and the [native contr
 3. In **Objects**, set the text color separately from the shape fill and stroke. Set the font, weight, size, italic, underline, strikethrough, horizontal and vertical alignment, line spacing, paragraph gap, letter spacing, padding and wrapping.
 4. Choose **Keep size**, **Scale** or **Auto fit** under **Resize**. Scale uses the smaller of the two dimension ratios. Auto fit shrinks the rendered block when it exceeds the padded frame. Choose clip, visible or scroll for overflow.
 
+### Rich text, lists and Find/Replace
+
+Typing into a text box or a shape opens a formatting bar above it. Everything on the bar changes only the selected words, and a button shows **mixed** (hatched) when the selection holds both states.
+
+- **Characters**: font (deck fonts and common fonts; a font this computer lacks is marked and a similar one is shown, the slide keeps the name), size, bold, italic, underline, strikethrough, superscript, subscript, color, highlight and links. A link must start with `http://`, `https://` or `mailto:`; anything else is refused.
+- **Paragraphs**: left, center, right, justify, left-to-right or right-to-left, bulleted and numbered lists (decimal, letters, roman) with levels, indent, line spacing and tab width. **⋯** also holds columns, vertical alignment and **Clear formatting**.
+- **Keys**: Ctrl+B, I, U; Ctrl+Shift+X strikethrough; Ctrl+. and Ctrl+, superscript and subscript; Ctrl+K link; Ctrl+L, E, R, J alignment; Ctrl+Shift+7 and 8 lists; Tab and Shift+Tab change a list level; Enter on an empty list item leaves the list; Ctrl+Z and Ctrl+Y undo inside the box.
+- **Escape cancels** everything typed since the box opened. Clicking away commits it as one undoable edit. Half-typed text is kept as a draft like any other.
+- **Paste** keeps bold, italic, underline, strikethrough, color, size, font, links, lists and paragraph alignment, and drops scripts, event handlers, unsafe links and everything else. Plain text always works.
+- **Find / Replace** (Ctrl+F, Ctrl+H, or **Text > Find**): search this slide or the whole presentation, see every match with its context, jump to one, and **Replace all** as one undo step. Matches inside locked objects are listed and left alone. Search is for the words typed, not a pattern.
+
+Limits: with nothing selected a format applies to the word at the caret; only the first tab stop is drawn (as a tab width); highlight, links and columns are not drawn in static SVG; links are not carried into PowerPoint (both are reported when you export).
+
 The text belongs to the shape. It follows selection, copying, grouping, rotation and playback. The inline text editor preserves formatting on unchanged parts of a run. Styling controls apply to the object. Standalone text retains its own editing workflow. Double-clicking an image still opens crop controls.
+
+## Shapes and symbols
+
+**Insert › Shape** opens the gallery: 38 presets in eight groups (Basic, Stars, Arrows, Lines, Callouts, Symbols, Flowchart, Technical). Type in the search box to find a shape by name, group or keyword ("circuit" finds the resistor, ground and capacitor). Click a tile to place the shape in the middle of the slide. Each shape gets a name and a short description for screen readers; change them under **Alt text**.
+
+A preset is a **native outline**: the same vertices and curves the Vertices tool edits, so it is drawn identically in the editor, a show, the offline page, SVG and PowerPoint. Rings, ground and capacitor symbols have several contours; PowerPoint keeps the hole in a ring.
+
+- **Settings.** With a shape selected, its settings appear in the Objects panel (corner radius, points and inner radius of a star, shaft and head of an arrow, bumps and puffiness of a cloud, sides of a polygon, tail of a speech bubble and so on). Values are checked against their range and a message says what is allowed.
+- **Handles.** Shapes with a natural grip show a yellow handle on the slide: drag it to set the setting (a rounded corner, a star's inner radius, an arrow's shaft and head, a bubble's tail). The handle follows rotation. Release applies one change; Undo takes it back in one step. Shapes without a handle are set with the numbers.
+- **Change shape** keeps the text, the colors and the settings the old and new shape share (for example an arrow's shaft and head).
+- **Resize** keeps corners round and thickness in proportion to the shorter side by redrawing the outline for the new frame.
+- **Edit outline** keeps the picture and drops the settings. Moving a vertex does the same, because the outline is then yours. A shape without settings cannot be given them again; choose **Change shape** to start from a preset.
+- **Save as my shape** keeps a shape's outline (without its text) to insert again in any presentation, under **My shapes** in the gallery. The × on a tile removes it.
+- **Animating.** A preset's outline can be a Geometry keyframe, and a preset morphs like any other shape; keys of the same shape with the same number of points blend smoothly.
+
+Limits: a resize redraws parametric outlines but the handles show only for one selected shape; the gallery's lines and symbols are strokes, so give them a stroke color rather than a fill; flowchart shapes carry the same text as any shape.
+
+## Charts, tables, diagrams and connectors
+
+Open the **Data** tab. Everything here is native: the data is stored in the presentation and the picture is drawn from it, so resizing an object never blurs it and editing never loses what you typed.
+
+### Charts
+
+- **Chart** opens one dialog: pick a type (column, bar, line, area, pie, donut, scatter, radar or heatmap), type or paste the numbers, and watch the preview. The preview is drawn by the same code as the slide, a show and the exports.
+- The grid is a spreadsheet: the top row names the series, the first column names the categories (scatter charts take x values in the first column). Paste cells straight from a spreadsheet. Numbers may have thousands commas, a currency sign or a percent sign; a cell that is not a number is named (“Row 3, column B”) and nothing changes.
+- **Import file…** reads CSV, TSV, JSON, YAML or a spreadsheet (.xlsx). The presentation keeps a copy of the data and a note of the file’s name, format and a fingerprint. Nothing is linked: **Refresh from file…** (in the chart’s dialog) reads a file again, says how many cells, rows and columns would change, and waits for your yes. Undo brings the old data back.
+- Options: title, legend place, values on the chart, number format (decimals, prefix, suffix, shares), axis titles, lowest and highest value, grid lines, stacked and 100% grouping, smooth lines, donut hole size, and a description for screen readers (otherwise one is written from the data).
+- Choose a chart and **View data as a table** shows its numbers as a real table. A screen reader gets the same numbers with the picture.
+
+### Tables
+
+- **Table** inserts a grid; **Edit table** opens the editor. Click a cell and type; Shift+click picks a range; paste cells from a spreadsheet to fill from the cell you are in (the table grows if needed); **Copy cells** puts the picked cells on the clipboard as spreadsheet text.
+- Insert or delete rows and columns, merge and split cells, set header rows and header columns (they are announced to screen readers), choose a style (grid, banded rows, minimal, plain), the text size, a column width or row height, and the look of the picked cells (bold, italic, underline, alignment, fill, text colour). **Fit to slide** sizes the table to the slide, **Even out** gives every column and row the same size.
+- A table takes up to 200 rows, 50 columns and 10,000 cells. In PowerPoint it is a real table with its merges.
+
+### Diagrams
+
+**Diagram** turns lines of text into a hierarchy, process, timeline, cycle, pyramid, matrix or relationship diagram. In a hierarchy, indent a line two spaces to put it under the line above. Add links as `First -> Second : label`. Changing the arrangement keeps every word and link; editing the text keeps the identity of the boxes that stay, so their colour and links survive. Up to 60 boxes and 120 links.
+
+### Connectors
+
+**Connector** joins two objects with a straight, right-angled or curved line, with optional arrowheads and a label. Choose two objects first, then press Connector (or press it and click the two objects in turn). The line leaves the sides that face each other. It follows the objects when you move, resize, rotate or animate them. Change the route, the sides, the arrows and the label in the object panel. If you delete an object, the line stays and ends where it met it. A connector joins objects on its own slide; a copy of a slide keeps its connectors attached to the copies.
+
+### Older files and other programs
+
+A presentation made before this tab opens unchanged. Charts and tables saved the old way are now drawn natively. A file that uses the new objects is marked so an older SLAI Presentation says it cannot open it instead of showing something wrong. In PowerPoint, tables are real tables; charts, diagrams and connectors arrive as grouped shapes that look the same (the export report says “approximate” for them) but have no data to edit there. The data stays in the SPT file.
+
+### Colours of charts and diagrams, and where words go in a shape
+
+A theme can carry its own series colours: `"chart": ["#C8102E", "#2F3A4A", "#D9A400"]` (3 to 12 hex colours, kept apart from each other so colour-blind readers can tell them apart). Charts and diagrams in that deck use them; a deck without them uses the default set. A series or a node can still have its own colour.
+
+A shape made from a preset (speech bubble, ellipse, star, heart, cloud, diamond, triangle, hexagon, octagon, pentagon) keeps its words inside its outline. That part of the box is stored as `payload.text_frame` (fractions: `x`, `y`, `width`, `height`) and follows the shape when it is resized or its settings change. A shape whose vertices you edit becomes a free outline and loses it.
 
 ## Drop, organize and reuse artwork
 
@@ -152,6 +217,22 @@ The save indicator identifies the destination, last successful time, unsaved edi
 
 After closing the app unexpectedly, reopen it with the same data directory. Select **Recover** for the newest intact revision, pick a dated revision, **Open last manual version**, or **Discard**. The latest valid choice skips an invalid checksum. Discard removes that session's history. A recovered presentation opens separately. Use **Save As** to keep it. The startup prompt filters sessions already covered by a manual save. **Menu > Recover presentation** lists earlier sessions as well.
 
+## Home and unfinished work
+
+SPT opens on **Home** (the house button at the left of the title bar brings it back at any time). It lists, from top to bottom:
+
+1. **Recovered**: work from a session that stopped before it was saved, and edits that were still being typed or dragged. **Preview** shows the first slide, **Compare** lists the slides that differ, **Recover** opens the newest copy as its own tab, **Restore edit** puts an unfinished edit back as one change, and **Discard** asks first.
+2. **Favorites**: pin a presentation with its star. Sort by your own order (use the arrows), by name or by date pinned. Pins stay when the history is cleared.
+3. **Latest**: every presentation you opened, once each, marked *Open in a tab*, *Recovery copy* or *Not available*. If it is not available, choose **Open…** and pick the file again. **Clear history** asks first and keeps your pins.
+
+Use **New blank**, **Templates** or **Open…** (you can pick several files) from the Home bar. Showing Home does not close anything: your tabs, autosave and a running slide show carry on. Press Escape or choose a tab to go back. Home does not open when SPT is started with a file, when **Show on start** is off, or when SPT restores your open presentations. Turn **Show Home on start** on or off in Home or in **Autosave and recovery**.
+
+### What is kept while you work
+
+Text you are typing, a format-panel field you changed but did not apply, a drag you have not released and a key value you typed in the timeline are kept on disk about 400 ms after your last change. If SPT or the browser stops, Home or the next opening offers them with a preview. **Restore** applies the work as a single change, so one **Undo** takes it back. If the presentation changed after that edit began, SPT asks before it restores. While an input method is composing a word, nothing is saved for the half word. Autosave must be on.
+
+The save indicator tells the states apart: **Pending edits** (still on the way), **Recovery copy saved** (kept by SPT, not a file), **File saved** with the name, **Download started**, **Draft recovered** and **Save failed**.
+
 ## Record an animation
 
 1. Select an unlocked object. Choose **Motion** or **Keyframe timeline** in **Animation sequence**. Expand the object's property rows.
@@ -163,6 +244,20 @@ After closing the app unexpectedly, reopen it with the same data directory. Sele
 Use X and Y in points. Rotation is in degrees. **As entered** accepts full turns such as 720. Other choices constrain rotation to clockwise, counterclockwise or the shortest arc. Relative X, Y and rotation add to the base. Pivot coordinates use fractions of the object frame. The center is 0.5, 0.5. **Lock scale** links X and Y scale. Disable it for independent scaling. Use a value of 1 for the original size.
 
 Enter colors as `#RRGGBB` or `#RRGGBBAA`. Oklab and RGB support transparency. Font-family changes switch at a key or blend two layers with **Crossfade fonts**. Enter true or false for italic, underline and strike. Fonts must be available on the playback device. The client falls back to Arial and the device's sans-serif family.
+
+### Work on groups of keys
+
+Everything below acts on the keys you have selected and is **one undo step per gesture**.
+
+- **Select.** Click a key, Shift-click to select a range along its row, Ctrl-click to add or remove one, or drag a rectangle over the rows. **Select all** (Ctrl+A) and **Clear** (Esc) are in the key tools. Arrow keys walk from key to key and Shift+arrow extends. The tools show how many keys are selected.
+- **Move and stretch.** Drag any selected key to move the whole group in slide time. It snaps, within about 8 pixels, to other keys, the playhead and a grid (choose which in the snapping row; the grid is 0.05, 0.1, 0.25, 0.5 or 1 s). Hold Alt while dragging to stretch the group's timing around its earliest key. Alt+arrows nudge by 0.05 s (Alt+Shift+arrows by one grid step). **Shift by (s)** and **Stretch ×** take typed values.
+- **Edit.** Duplicate (Ctrl+D), Delete, **Reverse** (mirrors times and flips each easing), Copy and Paste (Ctrl+C, Ctrl+V). Paste starts at the playhead on the selected object, on this slide or another, and can keep the original x, y and rotation (**absolute**) or add them to the object's own (**relative**). Keys can also be moved to another track of the same kind of property (a length to a length, an angle to an angle).
+- **Rules.** The first key stays at the start of the animation and the last at its end, so dragging an end key changes the duration. No key may go before the start of the animation. Two keys closer than 0.1 ms collide: the move is refused unless **Replace on collision** is ticked. Properties such as font family can only hold (they cannot blend). Keys saved before this version get a permanent identity the first time you edit them.
+- **Per-segment easing.** With keys selected, **Hold**, **Linear**, **Smooth** and **Custom** set the curve into the next key. Custom uses the graph with its two handles (or the four coordinates).
+- **Recording.** The badge beside **Record keys** says what a change will do: *Base editing* changes the object's own value, *Recording keys at X s* writes a key at the playhead. Only the properties you change are written.
+- **Preview.** Previous and next key step the playhead. **Loop** plays between the two times you set or between the selected keys. **Isolate object** plays only the selected object's tracks. Playing and scrubbing never change the document.
+- **Reuse.** Under **Presets and Animation Painter** pick a preset (slide in from left, right, top or bottom, fade in or out, pop, pulse, shake, swing, spin), choose which properties to apply, set the speed and apply it to the selected object at the playhead. **Animation Painter** copies every keyframe track from one object onto the other selected objects with fresh identities (paths and morphs are not copied).
+- **Organize.** **M** mutes a track (it leaves playback and the build order but stays in the file). **S** puts keyframe tracks of one object in a synchronized group so a group gesture moves them together. The filter narrows the rows by name.
 
 ### Try the example
 
@@ -185,4 +280,23 @@ On slide 3, preview the marker's smooth route over the embedded elevation. Drop 
 
 Constant distance equalizes travel within a leg before easing. Use linear easing for even speed along that leg. To keep the same speed across legs, give longer legs proportionally more time. The editor previews click cues in sequence. Present mode waits for actual clicks. Reduced motion keeps cue order and resolves each triggered effect to its final state.
 
+### Paths and keyframes are one animation
+
+The **Path** row in the timeline is the same animation as **Motion path**: round keys are waypoints, and moving one changes the route. Keyframes and the path add up in a fixed order: the object's own place, then your keys (position, size, rotation, color and so on), then the path's movement on top. A key you record while a path exists is measured without the path, so the route is never counted twice. A path moves as one, so SPT refuses to change only its x or only its y timing and tells you why.
+
+- **Edit path** opens the route editor for the selected object.
+- **Path → keys** writes the same movement as x, y and (when it turns) rotation keys. The result looks identical and you can edit every key. One Undo returns the path.
+- **Keys → path** works only when the keys are exactly a path (relative x and y, the same times, one simple easing). Otherwise SPT says what prevents it and changes nothing.
+
+Open [Unified motion demo](../examples/unified-motion.spt): the first shape follows a smooth path; the second was converted to keys.
+
 See [verification, export limitations and implementation details](VERIFICATION.md).
+
+## Gradients, effects and layers
+
+1. Select an object. The inspector shows **Fill**: choose Linear gradient, Radial gradient or Pattern. Each stop has a colour, a position (%) and an opacity (%); use **Add stop** and **Remove**. A theme colour in a stop follows the theme.
+2. **Stroke style** sets opacity, dash, join and ends. **Effects** has Shadow (tick *Inside* for an inner shadow), Glow, Reflection and Blur; **Blend** sets how the object mixes with what is behind it.
+3. A picture also has Brightness, Contrast, Colour, Grayscale and a **Shape** (ellipse, rounded, diamond, triangle, hexagon). The picture file itself is never changed; choose the plain settings to undo the look.
+4. In **Objects**, the top row is the front. Drag a row above or below another to reorder, or onto a group to move it in. Alt+Up and Alt+Down also move. Rows have **Shown** (on the slide), **Edit** (hide only while editing; the object still shows in the show and exports) and **Lock**; they appear when you hover a row. F2 renames. **Isolate** dims everything except your selection while you work.
+5. Groups are one level deep: a group cannot go inside another group. Template artwork is listed apart and is changed in Templates.
+6. In PowerPoint exports, blend modes and picture saturation are not carried; the export says so.

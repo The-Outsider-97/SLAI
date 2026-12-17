@@ -100,7 +100,7 @@ class Api(unittest.TestCase):
     def rookie_plan(self, match_id: str, side: int) -> list[dict[str, Any]]:
         with self.app.lock:
             m = self.app.get(match_id)
-            return R.plan_view(m.rules.size, Npc("rookie", 1).plan(m.state, side))
+            return R.plan_view(m.rules, Npc("rookie", 1).plan(m.state, side))
 
     def play_out(self, mid: str, side: int, limit: int = 60) -> dict[str, Any]:
         view = self.c.data("GET", f"/api/matches/{mid}")["match"]
@@ -127,8 +127,10 @@ class Api(unittest.TestCase):
         modes = {m["key"] for m in boot["modes"]}
         self.assertEqual(modes, {"player-slai", "npc-slai", "player-npc", "slai-slai"})
         self.assertEqual(boot["rules"]["movesPerTurn"], 5)
-        self.assertEqual(boot["rules"]["lineup"], ["scout", "scout", "scout", "warden", "strategos", "warden", "scout", "scout", "scout"])
-        self.assertEqual(boot["sizes"], [9, 11, 13])
+        self.assertEqual(boot["rules"]["classicArmy"], [6, 0])
+        self.assertEqual(boot["rules"]["scoreValues"], [1, 2, 3, 0])
+        self.assertEqual([(b["size"], b["capacity"], b["rows"], b["cavalry"]) for b in boot["boards"]], [(9, 9, 1, False), (11, 11, 1, False), (13, 13, 1, True), (15, 30, 2, True)])
+        self.assertEqual(boot["sizes"], [9, 11, 13, 15])
         self.assertTrue(boot["slai"]["available"])
 
     # ------------------------------------------------------------------------------------------------------------------ 3D models and view preferences
@@ -140,11 +142,11 @@ class Api(unittest.TestCase):
 
     def test_the_models_are_served_as_packs_and_cached(self) -> None:
         info = self.c.data("GET", "/api/models")
-        self.assertEqual(info["sizes"], [9, 11, 13])
+        self.assertEqual(info["sizes"], [9, 11, 13, 15])
         board = self.c.data("GET", "/api/models/rulebook/board/9")
         self.assertEqual((board["kind"], board["style"], board["size"], len(board["tiles"])), ("board", "rulebook", 9, 81))
         pieces = self.c.data("GET", "/api/models/dark/pieces")
-        self.assertEqual(len(pieces["pieces"]), 6)
+        self.assertEqual(len(pieces["pieces"]), 8)
         self.assertEqual(self.c.data("GET", "/api/models/rulebook/board/9")["parts"], board["parts"])
 
     def test_an_unknown_style_or_size_is_a_plain_client_error(self) -> None:
@@ -212,7 +214,7 @@ class Api(unittest.TestCase):
             self.moves, self.pick = plan, choice
 
         def plan(self, state: Any, side: int) -> list[R.Move]:
-            return [(R.piece_from_id(p), r * 9 + c) for p, r, c in self.moves]
+            return [(R.piece_from_id(p, 9), r * 9 + c) for p, r, c in self.moves]
 
         def choose(self, state: Any, side: int) -> str:
             return self.pick
@@ -222,7 +224,7 @@ class Api(unittest.TestCase):
         mid = self.start_game({"mode": "player-npc", "side": 0, "npcLevel": "veteran"})["match"]["id"]
         pos = [-1] * 18
         for p, (r, c) in {"A1": (0, 0), "A2": (0, 1), "A3": (0, 2), "A4": (0, 3), "A5": (3, 4), "B1": (8, 0), "B2": (8, 1), "B3": (8, 2), "B4": (8, 3), "B5": (5, 4)}.items():
-            pos[R.piece_from_id(p)] = r * 9 + c
+            pos[R.piece_from_id(p, 9)] = r * 9 + c
         with self.app.lock:
             m = self.app.get(mid)
             m.state = R.State(m.rules, pos, turn=1)

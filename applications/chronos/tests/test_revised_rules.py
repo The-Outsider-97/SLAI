@@ -10,16 +10,19 @@ from applications.chronos.search import simulate
 from applications.chronos.store import Store
 
 
+LEGACY_SIZES = (9, 11, 13)          # the boards on which the nine-piece army of rules v2 to v4 was ever played
+
+
 def position(pieces, size=9, gone=True):
-    state = R.State(R.Rules(size=size), [-1] * 18, strategoi_gone=gone)
+    state = R.State(R.Rules(size=size, capacity=9), [-1] * 18, strategoi_gone=gone)
     for pid, row, col in pieces:
-        state.place(R.piece_from_id(pid), row * size + col)
+        state.place(R.piece_from_id(pid, 9), row * size + col)
     return state
 
 
 class RevisedMovement(unittest.TestCase):
     def test_strategos_geometry_and_two_tile_rejection_on_every_board(self):
-        for size in R.SIZES:
+        for size in LEGACY_SIZES:
             mid = size // 2
             for row, col, count in ((mid, mid, 8), (0, mid, 5), (0, 0, 3)):
                 state = position([('A5', row, col)], size)
@@ -51,7 +54,7 @@ class RevisedMovement(unittest.TestCase):
         self.assertEqual(R.check_end(state).kind, 'mutual')
 
     def test_scout_and_warden_geometry_is_unchanged(self):
-        for size in R.SIZES:
+        for size in LEGACY_SIZES:
             tile = (size // 2) * size + size // 2
             self.assertEqual(len(R.reach(size, R.SCOUT, tile)), 12)
             self.assertEqual(len(R.reach(size, R.WARDEN, tile)), 4)
@@ -60,7 +63,7 @@ class RevisedMovement(unittest.TestCase):
 class ScoringPotential(unittest.TestCase):
     def test_material_examples_independent_of_occupancy(self):
         for ids, expected in ((['A5'], 6), (['A4', 'A6'], 6), (['A4'], 4), (['A4', 'A1'], 5), ([], 0)):
-            for size in R.SIZES:
+            for size in LEGACY_SIZES:
                 state = position([(pid, 0, i) for i, pid in enumerate(ids)], size)
                 self.assertEqual(R.maximum_core_points(state, 0), expected)
 
@@ -176,6 +179,6 @@ class EndToEndRules(unittest.TestCase):
     def test_python_client_geometry_fixture_covers_every_tile(self):
         path = Path(__file__).resolve().parents[1] / 'tests_ts/fixtures/reach.json'
         data = json.loads(path.read_text())
-        self.assertEqual(len(data), sum(s*s*3 for s in R.SIZES))
+        self.assertEqual(len(data), sum(s*s*4 for s in R.SIZES))
         for size, kind, tile, reach in data:
-            self.assertEqual(reach, sorted([d, mid] for d, mid in R.reach(size, kind, tile)))
+            self.assertEqual(reach, sorted([d, list(crossed)] for d, crossed in R.reach(size, kind, tile)))

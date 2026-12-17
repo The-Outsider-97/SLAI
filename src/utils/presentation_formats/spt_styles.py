@@ -1,6 +1,9 @@
 """Deterministic theme -> master -> layout -> slide -> object style cascade."""
 from __future__ import annotations
 
+from . import spt_paint
+from copy import deepcopy
+
 from .utils.spt_errors import ReferenceError, ValidationError
 from .utils.spt_helpers import json_safe, merge
 
@@ -40,6 +43,13 @@ def resolve_tokens(value, colors):
     return value
 
 
+def _layer(base, over):
+    """One level of the cascade. A level that sets a fill or a paint replaces the inherited one, whichever kind it was."""
+    base = deepcopy(base)
+    spt_paint.layer(base, over)
+    return merge(base, over)
+
+
 def resolve_style(document, slide, element):
     theme = validate_theme(document["theme"])
     masters = {m["id"]: m for m in document["masters"]}
@@ -49,13 +59,13 @@ def resolve_style(document, slide, element):
     result = theme.get("object", {})
     if element["kind"] == "text" or "paragraphs" in element["payload"]:
         result = merge(result, theme.get("text", {}))
-    result = merge(result, master.get("style", {}))
-    result = merge(result, layout.get("style", {}))
+    result = _layer(result, master.get("style", {}))
+    result = _layer(result, layout.get("style", {}))
     link = element.get("placeholder")
     if link:
         slot = next((p for p in layout.get("placeholders", []) if p["id"] == link["id"]), None)
-        if slot: result = merge(result, slot.get("style", {}))
-    result = merge(result, element.get("style", {}))
+        if slot: result = _layer(result, slot.get("style", {}))
+    result = _layer(result, element.get("style", {}))
     return _tokens(result, theme.get("colors", {}))
 
 

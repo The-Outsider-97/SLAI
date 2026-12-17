@@ -66,7 +66,7 @@ export class BoardModel {
     record.slots.forEach((slot, k) => {
       for (const mv of slot.moves) {
         if (mv.outcome === "delay") continue;
-        const from = mv.from ?? frames[k]?.[pieceIndex(mv.piece)] ?? -1;
+        const from = mv.from ?? frames[k]?.[pieceIndex(mv.piece, app.match?.rules.capacity ?? 9)] ?? -1;
         if (from < 0) continue;
         out.push({ side: mv.side, from, to: mv.to, slot: k, outcome: mv.outcome, state: k + 1 === upto && app.playback ? "now" : k < upto ? "done" : "planned" });
       }
@@ -77,13 +77,13 @@ export class BoardModel {
   // ------------------------------------------------------------------------------------------------------------------------------------ interaction
   mine(piece: Piece | undefined): piece is Piece { return !!piece && this.app.viewer !== null && piece.side === this.app.viewer; }
   selectedPiece(): Piece | undefined { return this.app.selected ? [...this.tiles.values()].find((p) => p.id === this.app.selected) : undefined; }
-  /** The tiles the selected piece can be sent to, each with the tile a two-step move crosses (or null). */
-  reachSet(): Map<number, number | null> {
+  /** The tiles the selected piece can be sent to, each with the tiles a longer move crosses (empty for a one-tile move). */
+  reachSet(): Map<number, number[]> {
     const sel = this.selectedPiece();
-    const out = new Map<number, number | null>();
+    const out = new Map<number, number[]>();
     if (!sel || sel.tile < 0) return out;
-    if (this.app.canDeploy) { for (const tile of this.app.formationCatalog?.zone ?? []) out.set(tile, null); return out; }
-    for (const r of reachOf(this.app.size, sel.kind, sel.tile)) out.set(r.to, r.across);
+    if (this.app.canDeploy) { for (const tile of this.app.formationCatalog?.zone ?? []) out.set(tile, []); return out; }
+    for (const r of reachOf(this.app.size, sel.kind, sel.tile)) out.set(r.to, r.crossed);
     return out;
   }
   droppable(tile: number): boolean { return this.app.canInteract && this.reachSet().has(tile); }
@@ -125,15 +125,15 @@ export class BoardModel {
       if (!m) { m = { reach: false, enemy: false, friend: false, far: false, dest: 0, threat: false, from: false, holder: false }; out.set(tile, m); }
       return m;
     };
-    const reach = app.canDeploy ? new Map((app.formationCatalog?.zone ?? []).map((tile) => [tile, null])) : app.canPlan ? this.reachSet() : new Map<number, number | null>();
-    for (const [tile, across] of reach) {
+    const reach = app.canDeploy ? new Map((app.formationCatalog?.zone ?? []).map((tile): [number, number[]] => [tile, []])) : app.canPlan ? this.reachSet() : new Map<number, number[]>();
+    for (const [tile, crossed] of reach) {
       const occupant = this.tiles.get(tile);
       const enemy = !!occupant && app.viewer !== null && occupant.side !== app.viewer;
       const m = at(tile);
       m.reach = true;
       m.enemy = enemy;
       m.friend = !!occupant && !enemy;
-      m.far = across !== null && across !== undefined;
+      m.far = crossed.length > 0;
     }
     if (app.canPlan) app.draft.moves.forEach((mv, i) => { if (mv.action !== "delay") at(indexOf(app.size, mv.to[0], mv.to[1])).dest = i + 1; });
     if (app.prefBool("show_threats") && app.viewer !== null) {

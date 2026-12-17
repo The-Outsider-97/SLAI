@@ -1,6 +1,6 @@
 /** The Templates tab of the left panel, the Layout menu, and the bar shown while a template itself is being edited.
  *  The server owns the templates (built-in designs, My Templates, applying them); this file only shows and asks. */
-import { confirmDialog, glyph, h, openDialog, openMenu, promptDialog, saveBlob, toast } from "./kit.js";
+import { ApiError, confirmDialog, glyph, h, openDialog, openMenu, promptDialog, saveBlob, toast } from "./kit.js";
 import { display, type Scene } from "./scene.js";
 import type { Editor, LayoutRef, Op, State } from "./types.js";
 
@@ -8,7 +8,7 @@ interface Card {
   id: string; name: string; description: string; category: string; version: number; builtin: boolean;
   colors: string[]; layouts: { key: string; role: string; name: string }[];
 }
-interface Preview { warnings: string[]; slides: number; scenes: { id: string; scene: Scene }[]; kept: number }
+interface Preview { template: { id: string; version: number; digest: string }; revision: number; warnings: string[]; slides: number; scenes: { id: string; scene: Scene }[]; kept: number }
 
 const ROLES: Record<string, string> = {
   title: "Title slide", section: "Section divider", content: "Title and content", "two-column": "Two columns", "text-image": "Text and picture",
@@ -103,11 +103,14 @@ export function templates(editor: Editor, deps: { adopt(state: State, note: stri
   }
 
   /* ------------------------------------------------------------ the list */
+  let listing = 0;     // numbers the list requests: an answer to an older one never replaces a newer one
   async function refresh(): Promise<void> {
     const q = ($<HTMLInputElement>("tplSearch").value || "").trim();
     const category = $<HTMLSelectElement>("tplCategory").value;
+    const mine = ++listing;
     try {
       const data = await editor.api.get<{ templates: Card[]; categories: string[] }>("/templates", { q, category });
+      if (mine !== listing) return;
       cards = data.templates;
       loaded = true;
       const pick = $<HTMLSelectElement>("tplCategory");
@@ -115,7 +118,7 @@ export function templates(editor: Editor, deps: { adopt(state: State, note: stri
       if (!cards.some((c) => c.id === selected)) { selected = ""; layoutKey = ""; }
       paint();
     } catch (e) {
-      editor.message(e instanceof Error ? e.message : String(e), true);
+      if (mine === listing) editor.message(e instanceof Error ? e.message : String(e), true);
     }
   }
   function paint(): void {
@@ -264,12 +267,15 @@ export function templates(editor: Editor, deps: { adopt(state: State, note: stri
     const notes = h("ul", { class: "tpl-notes" });
     const summary = h("p", { class: "muted" });
     let ticket = 0;
+    let shown = "";      // the template version the preview on screen was made from; Apply sends it, so a changed template is refused
     async function look(): Promise<void> {
       const mine = ++ticket;
+      shown = "";
       summary.textContent = "Checking…";
       try {
         const result = await editor.api.post<Preview>("/templates/apply", body({ template: card.id, scope, preview: true }));
         if (mine !== ticket) return;
+        shown = result.template.digest;
         summary.textContent = scope === "theme" ? "Only the colours and fonts change." : `${result.slides} slide${result.slides === 1 ? "" : "s"} will change layout. Words, pictures, notes and animations stay.` + (result.scenes.length < result.slides ? ` Previewing the first ${result.scenes.length}.` : "");
         preview.replaceChildren(...result.scenes.map((row) => {
           const node = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -298,12 +304,21 @@ export function templates(editor: Editor, deps: { adopt(state: State, note: stri
         summary, preview, notes,
         h("small", { class: "muted", text: "You can undo this with one Undo." })),
       actions: [{
-        label: "Apply", kind: "primary", run: async (): Promise<true> => {
+        label: "Apply", kind: "primary", run: async (): Promise<true | undefined> => {
+          if (!shown) { editor.message("Wait for the preview to finish, then apply.", true); return undefined; }
+          let applied = false;
           await editor.enqueue(async () => {
-            const next = await editor.api.post<State>("/templates/apply", body({ template: card.id, scope }));
-            editor.render(next);
-            editor.message(next.warnings?.length ? next.warnings.join(" ") : `Applied ${card.name}`);
+            try {
+              const next = await editor.api.post<State>("/templates/apply", body({ template: card.id, scope, template_digest: shown }));
+              editor.render(next);
+              editor.message(next.warnings?.length ? next.warnings.join(" ") : `Applied ${card.name}`);
+              applied = true;
+            } catch (e) {
+              if (e instanceof ApiError && e.code === "conflict") void look();    // the template moved on: show the new preview, apply nothing
+              throw e;
+            }
           });
+          if (!applied) return undefined;      // the dialog stays open on whatever went wrong
           return true;
         },
       }],
@@ -337,11 +352,21 @@ export function templates(editor: Editor, deps: { adopt(state: State, note: stri
       actions: [{
         label: "Save", kind: "primary", run: async () => {
           if (!name.value.trim()) { name.focus(); return undefined; }
-          const result = await editor.api.post<{ template: Card; warnings: string[] }>("/templates/save", {
-            ...editor.version(), name: name.value.trim(), description: note.value, category: category.value,
-            ...(editing && copy.checked ? { as_new: true } : {}),
-            ...(!editing && only.checked ? { slide_ids: picks } : {}),
-          });
+          let result: { template: Card; warnings: string[] };
+          try {
+            result = await editor.api.post<{ template: Card; warnings: string[] }>("/templates/save", {
+              ...editor.version(), name: name.value.trim(), description: note.value, category: category.value,
+              ...(editing && copy.checked ? { as_new: true } : {}),
+              ...(!editing && only.checked ? { slide_ids: picks } : {}),
+            });
+          } catch (e) {
+            if (e instanceof ApiError && e.code === "conflict" && editing && !editing.builtin) {
+              copy.checked = true;      // another window changed or removed it: keep this one as a copy, or close and reopen it
+              copy.focus();
+              throw new Error(`${e.message} “Save as a new template” is now ticked so your work is kept as a copy; close this and reopen the template to take the other change instead.`);
+            }
+            throw e;
+          }
           toast(`Saved ${result.template.name}` + (result.warnings.length ? ". " + result.warnings.join(" ") : ""));
           selected = result.template.id;
           await refresh();

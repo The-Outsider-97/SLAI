@@ -1,6 +1,6 @@
 {
   "name": "chronos-client",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "private": true,
   "description": "Chronos web client (strict TypeScript on the shared SLAI UI kit, no bundler, no framework)",
   "type": "module",

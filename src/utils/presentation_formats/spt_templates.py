@@ -33,11 +33,16 @@ FIELDS = ("{slide_number}", "{slides}")  # replaced while a slide is drawn
 
 # ------------------------------------------------------------------ the definition
 
+def _style(value):
+    from .spt_paint import check_style
+    return check_style(json_safe(value or {}))
+
+
 def _object(value, canvas=None):
     if not isinstance(value, dict) or value.get("kind") not in OBJECT_KINDS or not isinstance(value.get("id"), str):
         raise ValidationError("a template object needs an id and a kind of shape, text, image or sdrw")
     out = {"id": value["id"][:48], "kind": value["kind"], "name": str(value.get("name") or value["kind"].title())[:120],
-           "bounds": check_bounds(value["bounds"]), "style": json_safe(value.get("style") or {}),
+           "bounds": check_bounds(value["bounds"]), "style": _style(value.get("style")),
            "payload": json_safe(value.get("payload") or {})}
     if value["kind"] == "text" and not isinstance(out["payload"].get("paragraphs"), list):
         raise ValidationError("template text needs paragraphs")
@@ -56,7 +61,7 @@ def _placeholder(value):
     if not isinstance(value, dict) or value.get("role") not in PLACEHOLDER_ROLES or not isinstance(value.get("id"), str):
         raise ValidationError("a placeholder needs an id and a role of " + ", ".join(PLACEHOLDER_ROLES))
     out = {"id": value["id"][:48], "role": value["role"], "name": str(value.get("name") or value["role"].title())[:120],
-           "bounds": check_bounds(value["bounds"]), "style": json_safe(value.get("style") or {}),
+           "bounds": check_bounds(value["bounds"]), "style": _style(value.get("style")),
            "prompt": str(value.get("prompt") or PROMPTS[value["role"]])[:200]}
     if value.get("kind") == "shape" and value["role"] != "image":
         out["kind"] = "shape"   # words on a filled box, such as a caption bar
@@ -78,7 +83,7 @@ def validate_template(value):
             raise ValidationError("a layout role is one of " + ", ".join(LAYOUT_ROLES))
         keys.add(layout["key"])
         layouts.append({"key": layout["key"], "role": layout["role"], "name": str(layout.get("name") or NAMES[layout["role"]])[:120],
-                        "style": json_safe(layout.get("style") or {}), "background": json_safe(layout.get("background") or {}),
+                        "style": _style(layout.get("style")), "background": json_safe(layout.get("background") or {}),
                         "objects": [_object(o) for o in layout.get("objects") or []][:MAX_OBJECTS],
                         "placeholders": [_placeholder(p) for p in layout.get("placeholders") or []][:MAX_PLACEHOLDERS],
                         **({"transition": json_safe(layout["transition"])} if layout.get("transition") else {})})
@@ -94,7 +99,7 @@ def validate_template(value):
            "builtin": bool(value.get("builtin")),
            "canvas": {"width": float(size["width"]), "height": float(size["height"])},
            "theme": json_safe(value.get("theme") or {}),
-           "master": {"style": json_safe(master.get("style") or {}), "objects": [_object(o) for o in master.get("objects") or []][:MAX_OBJECTS]},
+           "master": {"style": _style(master.get("style")), "objects": [_object(o) for o in master.get("objects") or []][:MAX_OBJECTS]},
            "layouts": layouts}
     if not isinstance(out["theme"].get("colors"), dict):
         raise ValidationError("a template theme needs colors")
@@ -124,7 +129,8 @@ def _scale_style(style, k):
     for key in ("font_size", "padding", "stroke_width", "corner_radius", "letter_spacing", "paragraph_spacing"):
         if isinstance(out.get(key), (int, float)):
             out[key] = round(out[key] * k, 3)
-    return out
+    from .spt_paint import scale as scale_paint
+    return scale_paint(out, k)
 
 
 def _scale_payload(payload, k):

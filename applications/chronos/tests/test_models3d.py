@@ -71,13 +71,13 @@ class TestBoardPack(Built):
                     self.assertEqual(pack["source"], "file")
                     self.assertEqual(len(pack["tiles"]), size * size)
                     counts = Counter(t["class"] for t in pack["tiles"])
-                    self.assertEqual(counts, Counter({"centre": 1, "core": 8, "home": 2 * size, "field": size * size - 9 - 2 * size}))
+                    self.assertEqual(counts, Counter({"centre": 1, "core": 8, "home": 2 * size * M.HOME_ROWS[size], "field": size * size - 9 - 2 * size * M.HOME_ROWS[size]}))
                     by = {(t["row"], t["col"]): t for t in pack["tiles"]}
                     mid = size // 2
                     self.assertEqual(by[(mid, mid)]["class"], "centre")
-                    self.assertTrue(all(by[(0, c)]["class"] == by[(size - 1, c)]["class"] == "home" for c in range(size)))
+                    self.assertTrue(all(by[(h, c)]["class"] == by[(size - 1 - h, c)]["class"] == "home" for c in range(size) for h in range(M.HOME_ROWS[size])))
                     self.assertEqual(by[(0, 0)]["name"], "A1")
-                    self.assertEqual(by[(size - 1, size - 1)]["name"], f"{'ABCDEFGHIJKLM'[size - 1]}{size}")
+                    self.assertEqual(by[(size - 1, size - 1)]["name"], f"{'ABCDEFGHIJKLMNO'[size - 1]}{size}")
 
     def test_the_board_is_in_tile_units_centred_and_the_surface_is_above_the_plate(self) -> None:
         pack = M3.board_pack("rulebook", 9, self.dir)

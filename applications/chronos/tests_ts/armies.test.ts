@@ -11,7 +11,7 @@ const prefs = { side: 0, npc_level: "veteran" };
 describe("play again", () => {
   it("repeats the finished game's setup", () => {
     const r = rematchOf(finished("player-npc", 1, [{ kind: "npc", level: "rookie" }, { kind: "player" }]), prefs, false);
-    assert.deepEqual(r, { mode: "player-npc", side: 1, npcLevel: "rookie", size: 11, movesPerTurn: 4, tacticalDelays: true });
+    assert.deepEqual(r, { mode: "player-npc", side: 1, npcLevel: "rookie", size: 11, movesPerTurn: 4, tacticalDelays: true, cavalry: false });
   });
   it("swaps the human seat on request", () => {
     const m = finished("player-slai", 0, [{ kind: "player" }, { kind: "slai" }]);
@@ -37,6 +37,12 @@ describe("play again", () => {
 });
 
 describe("armies", () => {
+  it("a rematch keeps the Cavalry option of the finished game", () => {
+    const base = finished("player-npc", 0, [{ kind: "player" }, { kind: "npc", level: "rookie" }]);
+    const r = rematchOf({ ...base, rules: { size: 15, movesPerTurn: 5, winPoints: 5, maxTurns: 40, cavalry: true } }, prefs, false);
+    assert.equal(r.cavalry, true);
+    assert.equal(r.size, 15);
+  });
   const kinds: Kind[] = ["scout", "scout", "warden", "warden", "strategos", "warden", "warden", "warden", "warden"];
   it("reads a piece's kind from its number, for either side", () => {
     assert.equal(armyKindOf(kinds, "A5"), "strategos");

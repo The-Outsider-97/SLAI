@@ -238,6 +238,6 @@ def test_recovery_settings_are_local_and_retained(tmp_path):
     for interval in (30,60,300,600,900,1800,3600):
         app.autosave.store.prefs.update(dict(interval=interval,enabled=False,retention=8,startup=False))
         other = Studio(SPTDocument.new(),data_dir=tmp_path)
-        assert other.autosave.settings == dict(interval=interval,enabled=False,retention=8,startup=False,restore=False)
+        assert other.autosave.settings == dict(interval=interval,enabled=False,retention=8,startup=False,restore=False,home=True)
     assert app.document.inspect()["assets"]==0
     assert not app.autosave.store.history()

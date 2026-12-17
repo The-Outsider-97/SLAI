@@ -55,6 +55,7 @@ const [url,root,stage]=process.argv.slice(2);
   }
   await page.goto(url);
   await page.waitForFunction(()=>document.querySelector("#status").textContent==="Ready");
+  if(stage!=="restart"&&await page.locator("#home").isVisible())await page.locator("#homeBtn").click();   // the restart stage recovers from Home itself
   if(stage==="morph"){
     const before=await state();
     const [a,b,t]=before.slide.object_ids;
@@ -272,7 +273,8 @@ const [url,root,stage]=process.argv.slice(2);
   }
   if(stage==="restart") {
     assert.equal((await page.evaluate(async()=> (await (await fetch("/api/recovery")).json()).data)).length>=2,true);
-    await page.getByRole("button",{name:"Recover",exact:true}).click();
+    await page.locator("#home").waitFor({state:"visible"});           // Home lists what was recovered
+    await page.locator("#home").getByRole("button",{name:"Recover",exact:true}).first().click();
     await page.waitForFunction(()=>document.querySelector("#canvas image"));
     assert.equal((await state()).slide.elements.length,3);
     await click("uploads");
@@ -284,6 +286,7 @@ const [url,root,stage]=process.argv.slice(2);
     return;
   }
   await click("insertShape");
+  await $('.shape-tile[data-shape="rectangle"]').click();             // the shape gallery (Stage 2)
   const object=$("#canvas [data-object]").first();
   await object.dblclick();
   await $("#inlineText").fill("Bon dia\n世界");
@@ -291,8 +294,12 @@ const [url,root,stage]=process.argv.slice(2);
   await page.waitForFunction(()=>document.querySelector("#canvas .slide-text")?.innerText.includes("Bon dia"));
   assert.equal((await state()).slide.elements[0].payload.paragraphs[1].runs[0].text,"\u4e16\u754c");
   await object.click(); await $("#canvas").press("F2");await $("#inlineText").fill("Kept with Escape");
-  await edit(()=>$("#inlineText").press("Escape"));
-  assert.equal((await state()).slide.elements[0].payload.paragraphs[0].runs[0].text,"Kept with Escape");
+  await $("#inlineText").press("Escape");                       // Escape cancels the session: the words stay as they were
+  await $("#inlineText").waitFor({state:"detached"});
+  assert.equal((await state()).slide.elements[0].payload.paragraphs[0].runs[0].text,"Bon dia");
+  await object.click(); await $("#canvas").press("F2");await $("#inlineText").fill("Kept by leaving");
+  await edit(()=>$("#canvas").click({position:{x:10,y:12}}));   // leaving the box commits it as one edit
+  assert.equal((await state()).slide.elements[0].payload.paragraphs[0].runs[0].text,"Kept by leaving");
   await edit(()=>click("undo"));
   assert.equal((await state()).slide.elements[0].payload.paragraphs[0].runs[0].text,"Bon dia");
   await object.click();
@@ -390,7 +397,7 @@ const [url,root,stage]=process.argv.slice(2);
   await click("saveDeck");await (await downloaded).saveAs(path.join(root,"test.spt"));
   await edit(()=>click("insertText"));
   await $("#inlineText").fill("A growing text box");
-  await $("#inlineText").press("Escape");
+  await edit(()=>$("#canvas").click({position:{x:10,y:12}}));
   await until(async()=> (await state()).slide.elements.at(-1)?.payload.paragraphs?.[0]?.runs?.[0]?.text==="A growing text box");
   await edit(()=>click("undo"));
   await edit(()=>click("undo"));

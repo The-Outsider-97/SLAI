@@ -2,7 +2,7 @@
  *  pending plan of the other side, only the records of turns already resolved. */
 
 export type Side = 0 | 1;
-export type Kind = "scout" | "warden" | "strategos";
+export type Kind = "scout" | "warden" | "strategos" | "cavalry";
 export type SeatKind = "player" | "npc" | "slai";
 export type ModeKey = "player-slai" | "npc-slai" | "player-npc" | "slai-slai";
 export type Phase = "deployment" | "planning" | "choice" | "over";
@@ -22,12 +22,13 @@ export interface Outcome { kind: "win" | "draw" | "mutual"; winner: Side | null;
 export interface MoveRecord { side: Side; piece: string; from: number | null; to: number; outcome: string; eliminated: string[] }
 export interface SlotRecord { slot: number; moves: MoveRecord[]; eliminated: string[]; points: [number, number]; scoringPotential?: [number, number]; alternativeVictory?: boolean }
 export interface PlanMove { piece: string; to: [number, number]; action?: "delay" }
-/** A starting army: ``scouts`` Scouts, the rest Wardens, one Strategos. ``kinds`` is the kind of each of the nine piece identifiers (1..9) of a side. */
-export interface Army { scouts: number; wardens: number; label: string; kinds: Kind[] }
+/** A starting army of a board: ``scouts`` Scouts and ``cavalry`` Cavalry, the Strategos, and Wardens for every other piece. ``kinds`` is the kind of each of the
+ *  side's piece identifiers (1..capacity); ``predefined`` are the five predefined arrangements of this army on this board. */
+export interface Army { scouts: number; cavalry: number; wardens: number; label: string; kinds: Kind[]; predefined: Array<{ key: string; label: string; pieces: PlanMove[] }> }
 export interface FormationCatalog {
-  /** Predefined formations by army (the number of Scouts, as text): the same five arrangements for every army. */
-  predefined: Record<string, Array<{ key: string; label: string; pieces: PlanMove[] }>>;
-  saved: Array<{ name: string; scouts: number; pieces: PlanMove[] }>; zone: number[];
+  armies: Army[]; saved: Array<{ name: string; scouts: number; cavalry: number; pieces: PlanMove[] }>; zone: number[];
+  /** The board's army size, its home ranks per side, and whether this match has Cavalry. */
+  capacity: number; rows: number; cavalry: boolean;
 }
 export interface TurnRecord {
   turn: number; suddenDeath: boolean; before: number[]; plans: [PlanMove[], PlanMove[]]; slots: SlotRecord[];
@@ -68,8 +69,8 @@ export interface LearningOutcome { status?: string; head?: { updated?: boolean; 
 
 export interface MatchView {
   id: string; mode: ModeKey; modeLabel: string; seats: [Seat, Seat]; seed: number | null; phase: Phase;
-  rules: { size: number; movesPerTurn: number; winPoints: number; maxTurns: number; tacticalDelays?: boolean; maxDelays?: number };
-  deployment?: { confirmed: [boolean, boolean]; formations: string[] | null; armies?: [number, number] | null };
+  rules: { size: number; movesPerTurn: number; winPoints: number; maxTurns: number; tacticalDelays?: boolean; maxDelays?: number; capacity?: number; deploymentRows?: number; cavalry?: boolean };
+  deployment?: { confirmed: [boolean, boolean]; formations: string[] | null; armies?: Array<[number, number]> | null };
   initialPosition?: number[] | null;
   board: BoardView; planned: [boolean, boolean]; needsChoice: [boolean, boolean]; required: [Required, Required];
   outcome: Outcome | null; history: TurnRecord[]; historyFrom: number; turns: number; viewer: Side | null;
@@ -114,17 +115,20 @@ export interface SlaiStatus {
   learning?: LearningStatus; agents?: BridgeStatus;
   /** Per game and seat: the budget governor's state. ``deployment``: what the SLAI player last chose to start with, by seat. */
   control?: Record<string, { scale: number; target: number; load: number; decisions: number; cuts: number; saturated: number }>;
-  deployment?: Record<string, { scouts: number; formation: string; arms: number; gamesRecorded: number; prior: number; score: number }>;
+  deployment?: Record<string, { scouts: number; cavalry?: number; formation: string; arms: number; gamesRecorded: number; prior: number; score: number }>;
 }
 export interface NpcLevel { key: string; label: string; blurb?: string }
 export interface Bootstrap {
   app: { name: string; version: string; slai: Record<string, unknown> }; prefs: Prefs; recovered: boolean; restored: boolean;
   modes: Array<{ key: ModeKey; label: string }>; npcLevels: NpcLevel[]; sizes: number[]; styles: Array<{ key: string; label: string }>;
-  rules: { movesPerTurn: number; winPoints: number; maxTurns: number; values: number[]; kinds: string[]; lineup: string[];
+  /** The boards the game is played on: army size, home ranks per side, and whether a match on it may have Cavalry. */
+  boards: Board[];
+  rules: { movesPerTurn: number; winPoints: number; maxTurns: number; values: number[]; scoreValues: number[]; kinds: string[];
     movementLimits?: number[]; tacticalDelays?: boolean; maxDelays?: number; formations?: Array<{ key: string; label: string }>;
-    armies?: Army[]; classicScouts?: number; npcRandomArmies?: boolean };
+    armyLimits: { scoutsMin: number; scoutsMax: number; cavalryMax: number }; classicScouts?: number; classicArmy?: [number, number]; npcRandomArmies?: boolean };
   slai: { available: boolean; learning: LearningStatus; agents: BridgeStatus | null }; current: MatchSummary | null; storage: { dataDir: string }; limits: { maxAutoTurns: number };
   models: { styles: Array<{ key: string; label: string }>; available: boolean };
 }
+export interface Board { size: number; capacity: number; rows: number; cavalry: boolean }
 export interface Played { match: MatchView; turnsPlayed: number }
 export interface Advice { plan: PlanMove[]; explanation: Explanation }

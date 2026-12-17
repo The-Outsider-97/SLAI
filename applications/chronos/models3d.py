@@ -6,9 +6,9 @@
   same pieces with glowing dishes and a gold ring on every Strategos.
 
 Every piece is a lathe-turned black disc with a dish and a hole, and a rim of curved fins that says what it is: one fin for a Scout, two for a Warden and a
-three-point crown for a Strategos. All fins lean the same way, so a piece reads at any angle. Pieces stand at their own origin (the middle of their base) and face +Y.
+three-point crown for a Strategos; a Cavalry carries a pair of tall fins side by side on its front. All fins lean the same way, so a piece reads at any angle. Pieces stand at their own origin (the middle of their base) and face +Y.
 
-Boards come in the three sizes the game plays (9, 11 and 13 tiles). Row 0 (Player 1's home row) is the far edge (+Y), column 0 the left edge; +Z is up and lengths
+Boards come in the four sizes the game plays (9, 11, 13 and 15 tiles; the 15x15 board has two home rows on each side). Row 0 (Player 1's home row) is the far edge (+Y), column 0 the left edge; +Z is up and lengths
 are millimetres: a tile is 40 mm, a piece 32 mm across. Each tile is a named box (``A1`` ... ``I9``) that carries its row, column and class (field, home, core,
 centre) as ``chronos:*`` metadata, so any SGEO viewer, SPADRA included, can open the files and ask what a tile is.
 
@@ -43,11 +43,12 @@ DISH_DEPTH = 3.4
 PIT_FLOOR = 3.0
 
 STYLES = ("rulebook", "dark")
-SIZES = (9, 11, 13)
-KINDS = ("scout", "warden", "strategos")
+SIZES = (9, 11, 13, 15)
+HOME_ROWS = {9: 1, 11: 1, 13: 1, 15: 2}      # home ranks per side (see rules.deployment_rows)
+KINDS = ("scout", "warden", "strategos", "cavalry")
 SIDES = (0, 1)
 STYLE_LABEL = {"rulebook": "Rulebook", "dark": "Dark"}
-COLS = "ABCDEFGHIJKLM"
+COLS = "ABCDEFGHIJKLMNO"
 FORMAT = "chronos.models/1"
 
 # ---------------------------------------------------------------------------------------------------------------------------------------- materials
@@ -177,6 +178,7 @@ FINS: dict[str, list[tuple[float, float, float]]] = {
     "scout": [(90.0, 80.0, 9.5)],
     "warden": [(0.0, 76.0, 9.5), (180.0, 76.0, 9.5)],
     "strategos": [(90.0, 72.0, 16.0), (210.0, 72.0, 10.5), (330.0, 72.0, 10.5)],
+    "cavalry": [(55.0, 44.0, 13.0), (125.0, 44.0, 13.0)],
 }
 
 
@@ -221,7 +223,7 @@ def tile_class(size: int, row: int, col: int) -> str:
         return "centre"
     if abs(row - mid) <= 1 and abs(col - mid) <= 1:
         return "core"
-    if row in (0, size - 1):
+    if row < HOME_ROWS[size] or row >= size - HOME_ROWS[size]:
         return "home"
     return "field"
 
@@ -290,14 +292,14 @@ def build_board_doc(size: int, style: str):
 
 
 def build_pieces_doc(style: str):
-    """All six pieces on one tray: Player 1 in the back row, Player 2 in the front, Scout / Warden / Strategos from left to right."""
+    """All eight pieces on one tray: Player 1 in the back row, Player 2 in the front, Scout / Warden / Strategos / Cavalry from left to right."""
     doc = _doc(f"Chronos pieces ({STYLE_LABEL[style]})", f"pieces/{style}")
     root = doc.add_group(f"Chronos pieces ({STYLE_LABEL[style]})", object_id=uid("pieces", style, "root"),
                          metadata={"chronos:role": "pieces", "chronos:style": style, "chronos:format": FORMAT})
     mats = _materials(doc, style, ("piece_body", "ring_0", "ring_1", "ring_strategos", "dish_0", "dish_1", "hole"))
     for side in SIDES:
         for i, kind in enumerate(KINDS):
-            add_piece(doc, kind, side, style, parent=root, key=f"pieces/{style}/{kind}/{side}", position=((i - 1) * 50.0, (0.5 - side) * 60.0, 0.0), mats=mats)
+            add_piece(doc, kind, side, style, parent=root, key=f"pieces/{style}/{kind}/{side}", position=((i - (len(KINDS) - 1) / 2) * 50.0, (0.5 - side) * 60.0, 0.0), mats=mats)
     return doc
 
 
@@ -308,13 +310,15 @@ def build_setup_doc(style: str, size: int = 9):
                          metadata={"chronos:role": "setup", "chronos:style": style, "chronos:size": size, "chronos:format": FORMAT})
     add_board(doc, size, style, parent=root, key=f"setup/{style}/board")
     mats = _materials(doc, style, ("piece_body", "ring_0", "ring_1", "ring_strategos", "dish_0", "dish_1", "hole"))
-    lineup = ("scout", "scout", "scout", "warden", "strategos", "warden", "scout", "scout", "scout")
-    offset = (size - 9) // 2
-    for side, row in ((0, 0), (1, size - 1)):
-        for k, kind in enumerate(lineup):
-            x, y = tile_centre(size, row, offset + k)
+    from applications.chronos import rules as R
+    rules = R.Rules(size=size)                                       # the Classic army (six Scouts, no Cavalry) in the full army of the board
+    kinds = [KINDS[k] for k in R.army_kinds(rules.capacity, *R.CLASSIC_ARMY)]
+    for side in SIDES:
+        for k, (kind, tile) in enumerate(zip(kinds, R.formation_tiles(rules, side, "classic", R.CLASSIC_ARMY))):
+            row, col = divmod(tile, size)
+            x, y = tile_centre(size, row, col)
             piece = add_piece(doc, kind, side, style, parent=root, key=f"setup/{style}/{side}/{k}", position=(x, y, TILE_TOP), turn_deg=180.0 if side == 0 else 0.0, mats=mats)
-            doc.attach_semantics(piece, {"id": f"{'AB'[side]}{k + 1}", "tile": tile_name(offset + k, row)}, namespace="chronos")
+            doc.attach_semantics(piece, {"id": R.piece_id(side * rules.capacity + k, rules.capacity), "tile": tile_name(col, row)}, namespace="chronos")
     return doc
 
 

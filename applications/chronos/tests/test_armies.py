@@ -31,8 +31,8 @@ def deployed(scouts_a: int = 6, scouts_b: int = 6, key_a: str = "classic", key_b
     rules = rules or R.Rules()
     m = Match("armies", "player-npc", rules, seats_for("player-npc"), seed=5)
     m.begin_deployment()
-    m.submit_formation(0, R.formation_tiles(rules, 0, key_a, scouts_a), scouts_a)
-    m.submit_formation(1, R.formation_tiles(rules, 1, key_b, scouts_b), scouts_b)
+    m.submit_formation(0, R.formation_tiles(rules, 0, key_a, scouts_a), (scouts_a, 0))
+    m.submit_formation(1, R.formation_tiles(rules, 1, key_b, scouts_b), (scouts_b, 0))
     return m
 
 
@@ -40,16 +40,16 @@ class Armies(unittest.TestCase):
     def test_every_army_has_the_required_composition(self):
         self.assertEqual(R.ARMY_SCOUTS, tuple(range(2, 8)))
         for scouts in R.ARMY_SCOUTS:
-            kinds = R.army_kinds(scouts)
+            kinds = R.army_kinds(9, scouts)
             self.assertEqual(len(kinds), 9)
             self.assertEqual((kinds.count(R.SCOUT), kinds.count(R.WARDEN), kinds.count(R.STRATEGOS)), (scouts, 8 - scouts, 1))
-            self.assertEqual(kinds[R.STRATEGOS_INDEX], R.STRATEGOS)
+            self.assertEqual(kinds[R.strategos_index(9)], R.STRATEGOS)
             self.assertGreaterEqual(kinds.count(R.WARDEN), 1)
-        self.assertEqual(R.army_kinds(R.CLASSIC_SCOUTS), tuple(R.LINEUP), "Classic must be exactly the original line-up")
+        self.assertEqual(R.army_kinds(9, R.CLASSIC_SCOUTS), tuple(R.LINEUP), "Classic must be exactly the original line-up")
 
     def test_the_examples_in_the_request_are_legal(self):
         for scouts, wardens in ((7, 1), (2, 6)):
-            self.assertEqual(R.army_kinds(scouts).count(R.WARDEN), wardens)
+            self.assertEqual(R.army_kinds(9, scouts).count(R.WARDEN), wardens)
 
     def test_illegal_armies_are_refused(self):
         for bad in (0, 1, 8, 9, -1, True, False, 6.0, "6", None):
@@ -63,8 +63,8 @@ class Armies(unittest.TestCase):
             self.assertEqual(sorted(tiles), sorted(R.deployment_zone(rules, side)))
             self.assertEqual(R.identify_formation(rules, side, tiles, scouts), key)
             by_tile = {t: i for i, t in enumerate(tiles)}
-            row = [R.army_kinds(scouts)[by_tile[t]] for t in R.deployment_zone(rules, side)]
-            self.assertEqual(sorted(row), sorted(R.army_kinds(scouts)))
+            row = [R.army_kinds(9, scouts)[by_tile[t]] for t in R.deployment_zone(rules, side)]
+            self.assertEqual(sorted(row), sorted(R.army_kinds(9, scouts)))
             if side == 0:
                 self.assertEqual(row, list(R.formation_pattern(key, scouts)))
 
@@ -76,7 +76,7 @@ class Armies(unittest.TestCase):
         for scouts in R.ARMY_SCOUTS:
             m = deployed(scouts, 8 - 2)
             s = m.state
-            self.assertEqual(s.armies, (scouts, 6))
+            self.assertEqual(s.armies, ((scouts, 0), (6, 0)))
             self.assertEqual(s.material(0), scouts * R.VALUE[R.SCOUT] + (8 - scouts) * R.VALUE[R.WARDEN] + R.VALUE[R.STRATEGOS])
             self.assertEqual(sum(1 for p in range(9) if s.kinds[p] == R.STRATEGOS), 1)
 
@@ -89,21 +89,21 @@ class Armies(unittest.TestCase):
         rules = R.Rules()
         m = Match("hidden", "player-npc", rules, seats_for("player-npc"), seed=5)
         m.begin_deployment()
-        m.submit_formation(0, R.formation_tiles(rules, 0, "classic", 2), 2)
+        m.submit_formation(0, R.formation_tiles(rules, 0, "classic", 2), (2, 0))
         view = m.view(0)
         self.assertIsNone(view["deployment"]["armies"], "the armies stay hidden until both sides are committed")
         self.assertTrue(all(p["tile"] < 0 for p in view["board"]["pieces"] if p["side"] == 1))
         self.assertEqual(sum(1 for p in view["board"]["pieces"] if p["side"] == 0 and p["kind"] == "scout"), 2)
-        m.submit_formation(1, R.formation_tiles(rules, 1, "classic", 7), 7)
-        self.assertEqual(m.view(0)["deployment"]["armies"], [2, 7])
+        m.submit_formation(1, R.formation_tiles(rules, 1, "classic", 7), (7, 0))
+        self.assertEqual(m.view(0)["deployment"]["armies"], [[2, 0], [7, 0]])
 
     def test_an_army_survives_saving_and_the_integrity_check(self):
         m = deployed(3, 5, "flank_reinforcement", "central_concentration")
         doc = json.loads(json.dumps(m.to_json()))
         back = Match.from_json(doc)
-        self.assertEqual(back.state.armies, (3, 5))
+        self.assertEqual(back.state.armies, ((3, 0), (5, 0)))
         self.assertEqual(back.state.kinds, m.state.kinds)
-        doc["armies"] = [4, 5]
+        doc["armies"] = [[4, 0], [5, 0]]
         with self.assertRaises(Exception):
             Match.from_json(doc)
 
@@ -112,8 +112,9 @@ class Armies(unittest.TestCase):
         for key in ("armies", "armyChoices"):
             old.pop(key, None)
         old["rulesVersion"] = "chronos.rules.v3"
+        old["rulesFingerprint"] = R.Rules().fingerprint("chronos.rules.v3")      # a genuine historical document carries the historical fingerprint
         back = Match.from_json(old)
-        self.assertEqual(back.state.armies, (R.CLASSIC_SCOUTS, R.CLASSIC_SCOUTS))
+        self.assertEqual(back.state.armies, (R.CLASSIC_ARMY, R.CLASSIC_ARMY))
         self.assertEqual(back.migrated_from, "chronos.rules.v3")
 
     def test_legal_moves_depend_on_the_kind(self):
@@ -144,17 +145,20 @@ class Routes(unittest.TestCase):
 
     def test_the_catalogue_lists_the_armies_and_the_rules_describe_them(self):
         info = self.app.bootstrap()["rules"]
-        self.assertEqual([a["scouts"] for a in info["armies"]], list(R.ARMY_SCOUTS))
-        self.assertEqual(info["classicScouts"], R.CLASSIC_SCOUTS)
-        self.assertTrue(all(a["kinds"].count("strategos") == 1 and a["kinds"].count("warden") >= 1 and a["kinds"].count("scout") >= 2 for a in info["armies"]))
+        self.assertEqual(info["armyLimits"], {"scoutsMin": 2, "scoutsMax": 7, "cavalryMax": 2})
+        self.assertEqual((info["classicScouts"], info["classicArmy"]), (R.CLASSIC_SCOUTS, [6, 0]))
+        mid = self.call("POST", "/api/matches", {"mode": "player-npc"})["match"]["id"]
+        armies = self.call("GET", f"/api/matches/{mid}/formations")["armies"]
+        self.assertEqual([a["scouts"] for a in armies], list(R.ARMY_SCOUTS))
+        self.assertTrue(all(a["kinds"].count("strategos") == 1 and a["kinds"].count("warden") >= 1 and a["kinds"].count("scout") >= 2 for a in armies))
         self.assertEqual(info["version"], R.RULES_VERSION)
 
     def test_a_person_deploys_a_chosen_army_and_the_game_is_played_with_it(self):
         mid = self.call("POST", "/api/matches", {"mode": "player-npc"})["match"]["id"]
         catalog = self.call("GET", f"/api/matches/{mid}/formations")
-        pieces = catalog["predefined"]["3"][1]["pieces"]
+        pieces = next(a for a in catalog["armies"] if a["scouts"] == 3)["predefined"][1]["pieces"]
         self.call("PUT", f"/api/matches/{mid}/formations", {"pieces": pieces, "name": "Heavy", "scouts": 3})
-        self.assertEqual([(f["name"], f["scouts"]) for f in self.call("GET", f"/api/matches/{mid}/formations")["saved"]], [("Heavy", 3)])
+        self.assertEqual([(f["name"], f["scouts"], f["cavalry"]) for f in self.call("GET", f"/api/matches/{mid}/formations")["saved"]], [("Heavy", 3, 0)])
         with self.assertRaises(AppError):
             self.call("POST", f"/api/matches/{mid}/deployment", {"formation": "custom", "pieces": pieces, "scouts": 1, "confirmed": True})
         with self.assertRaises(AppError):
@@ -164,9 +168,9 @@ class Routes(unittest.TestCase):
         mine = [p["kind"] for p in view["board"]["pieces"] if p["side"] == 0]
         self.assertEqual((mine.count("scout"), mine.count("warden"), mine.count("strategos")), (3, 5, 1))
         m = self.app.get(mid)
-        self.assertEqual(m.state.armies[0], 3)
-        self.assertEqual(m.state.armies[1], R.CLASSIC_SCOUTS, "the scripted opponent plays Classic unless configured otherwise")
-        self.assertEqual(view["deployment"]["armies"], [3, R.CLASSIC_SCOUTS])
+        self.assertEqual(m.state.armies[0], (3, 0))
+        self.assertEqual(m.state.armies[1], R.CLASSIC_ARMY, "the scripted opponent plays Classic unless configured otherwise")
+        self.assertEqual(view["deployment"]["armies"], [[3, 0], list(R.CLASSIC_ARMY)])
         again = self.app.store.load_match(mid)
         self.assertEqual(again.state.armies, m.state.armies)
 
@@ -184,7 +188,7 @@ class Routes(unittest.TestCase):
         for _ in range(12):
             mid = self.call("POST", "/api/matches", {"mode": "player-npc"})["match"]["id"]
             seen.add(self.app.get(mid).army_choices[1])
-        self.assertTrue(seen <= set(R.ARMY_SCOUTS))
+        self.assertTrue(seen <= set(R.army_options(R.Rules())))
         self.assertGreater(len(seen), 1)
 
 
@@ -204,14 +208,14 @@ class SlaiSeat(unittest.TestCase):
                 mid = view["id"]
                 call("POST", f"/api/matches/{mid}/deployment", {"formation": "classic", "scouts": 6, "confirmed": True})
                 m = app.get(mid)
-                self.assertIn(m.state.armies[1], R.ARMY_SCOUTS)
-                self.assertEqual(app.brain.last_deployment[1]["scouts"], m.state.armies[1])
-                self.assertEqual(R.army_kinds(m.state.armies[1]), tuple(m.state.kinds[9:]))
+                self.assertIn(m.state.armies[1], R.army_options(m.rules))
+                self.assertEqual((app.brain.last_deployment[1]["scouts"], app.brain.last_deployment[1]["cavalry"]), m.state.armies[1])
+                self.assertEqual(R.army_kinds(9, *m.state.armies[1]), tuple(m.state.kinds[9:]))
                 for _ in range(3):
                     if m.over:
                         break
                     plan = random_plan(m.state, 0, random.Random(7), 3)
-                    call("POST", f"/api/matches/{mid}/plan", {"plan": R.plan_view(9, plan)})
+                    call("POST", f"/api/matches/{mid}/plan", {"plan": R.plan_view(m.rules, plan)})
                 status = call("GET", "/api/slai")
                 self.assertIn("deployment", status)
                 self.assertIn("prediction", status["agents"])
@@ -228,16 +232,16 @@ class Formations(unittest.TestCase):
             try:
                 rules = R.Rules()
                 tiles = R.formation_tiles(rules, 0, "flank_reinforcement", 3)
-                store.save_formation("Wide", rules, 0, tiles, scouts=3)
+                store.save_formation("Wide", rules, 0, tiles, army=(3, 0))
                 got = store.formations(rules, 0)
-                self.assertEqual([(f["name"], f["scouts"]) for f in got], [("Wide", 3)])
+                self.assertEqual([(f["name"], f["scouts"], f["cavalry"]) for f in got], [("Wide", 3, 0)])
                 self.assertEqual(len(got[0]["pieces"]), 9)
                 with self.assertRaises(R.RuleError):
-                    store.save_formation("Bad", rules, 0, tiles, scouts=9)
+                    store.save_formation("Bad", rules, 0, tiles, army=(9, 0))
                 legacy = {"schema": "chronos.formation.v1", "slots": list(range(9))}
                 store.db.execute("INSERT OR REPLACE INTO formations (name, doc, updated) VALUES (?, ?, ?)", ("Old", json.dumps(legacy), 1.0))
-                old = {f["name"]: f["scouts"] for f in store.formations(rules, 0)}
-                self.assertEqual(old, {"Old": R.CLASSIC_SCOUTS, "Wide": 3})
+                old = {f["name"]: (f["scouts"], f["cavalry"]) for f in store.formations(rules, 0)}
+                self.assertEqual(old, {"Old": R.CLASSIC_ARMY, "Wide": (3, 0)})
             finally:
                 store.close()
 
@@ -422,7 +426,7 @@ class Adaptation(unittest.TestCase):
         O.classify_plan = lambda *a, **k: next(sequence)
         try:
             state = R.State.initial(R.Rules())
-            plan = [(R.PIECES_PER_SIDE, R.legal_destinations(state, R.PIECES_PER_SIDE)[0])]
+            plan = [(9, R.legal_destinations(state, 9)[0])]
             for _ in styles:
                 model.observe(state, 1, plan)
         finally:
@@ -468,13 +472,13 @@ class Adaptation(unittest.TestCase):
     def test_the_model_round_trips_and_impossible_documents_are_rejected(self):
         model = OpponentModel("player:d")
         self.feed(model, ["guard"] * 20)
-        model.record_result(5, "classic", 1.0)
-        model.record_result(5, "classic", 0.0)
+        model.record_result((5, 0), "classic", 1.0)
+        model.record_result((5, 0), "classic", 0.0)
         doc = json.loads(json.dumps(model.to_json()))
         again = OpponentModel("player:d", doc)
-        self.assertEqual(again.deployment_stats, {"5:classic": [2.0, 1.0]})
+        self.assertEqual(again.deployment_stats, {"5/0:classic": [2.0, 1.0]})
         self.assertAlmostEqual(again.beta, model.beta)
-        for patch in ({"deployment_stats": {"5:classic": [1, 2]}}, {"deployment_stats": {"9:classic": [1, 1]}}, {"army_counts": {"9": 1.0}}, {"beta": 9.0}, {"shifts": -1}):
+        for patch in ({"deployment_stats": {"5/0:classic": [1, 2]}}, {"deployment_stats": {"9/0:classic": [1, 1]}}, {"army_counts": {"9/0": 1.0}}, {"beta": 9.0}, {"shifts": -1}):
             with self.assertRaises(InvalidModel, msg=str(patch)):
                 validate_model({**doc, **patch})
 
@@ -488,7 +492,7 @@ class Adaptation(unittest.TestCase):
         m = deployed(4, 3)
         model = OpponentModel("player:f")
         model.observe(m.state, 1, [])
-        self.assertEqual(model.army_counts["3"], 1.0)
+        self.assertEqual(model.army_counts["3/0"], 1.0)
         self.assertEqual(sum(model.army_counts.values()), 1.0)
 
     def test_the_learner_sees_the_armies_and_the_adaptation_signals(self):
@@ -512,10 +516,10 @@ class DeploymentLearning(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             brain = self.brain(d)
             for seed in range(4):
-                scouts, key = brain.select_deployment(R.Rules(), 0, "player", seed)
-                self.assertIn(scouts, R.ARMY_SCOUTS)
+                army, key = brain.select_deployment(R.Rules(), 0, "player", seed)
+                self.assertIn(army, R.army_options(R.Rules()))
                 self.assertIn(key, R.FORMATION_NAMES[:-1])
-                self.assertEqual((scouts, key), brain.select_deployment(R.Rules(), 0, "player", seed))
+                self.assertEqual((army, key), brain.select_deployment(R.Rules(), 0, "player", seed))
 
     def test_without_results_non_classic_armies_are_discounted(self):
         import applications.chronos.brain as B
@@ -524,15 +528,15 @@ class DeploymentLearning(unittest.TestCase):
             rules = R.Rules()
             model = brain.book.get(f"player:{rules.fingerprint()}")
             discounted = brain._deployment_prior(rules, 0, model)
-            self.assertEqual(len(discounted), len(R.ARMY_SCOUTS) * 5)
+            self.assertEqual(len(discounted), len(R.army_options(rules)) * 5)
             self.assertTrue(all(0.0 <= v <= 1.0 for v in discounted.values()))
             original, B.UNTESTED_ARMY_DISCOUNT = B.UNTESTED_ARMY_DISCOUNT, 0.0
             try:
                 raw = brain._deployment_prior(rules, 0, model)
             finally:
                 B.UNTESTED_ARMY_DISCOUNT = original
-            for (n, f), value in discounted.items():
-                self.assertAlmostEqual(raw[(n, f)] - value, original * abs(n - R.CLASSIC_SCOUTS), places=9)
+            for (army, f), value in discounted.items():
+                self.assertAlmostEqual(raw[(army, f)] - value, original * (abs(army[0] - R.CLASSIC_SCOUTS) + army[1]), places=9)
 
     def test_results_move_the_choice_towards_what_won(self):
         with tempfile.TemporaryDirectory() as d:
@@ -540,12 +544,12 @@ class DeploymentLearning(unittest.TestCase):
             rules = R.Rules()
             model = brain.book.get(f"player:{rules.fingerprint()}")
             for _ in range(40):
-                model.record_result(3, "flank_reinforcement", 1.0)
-                model.record_result(6, "classic", 0.0)
+                model.record_result((3, 0), "flank_reinforcement", 1.0)
+                model.record_result((6, 0), "classic", 0.0)
             picks = [brain.select_deployment(rules, 0, "player", seed)[0:2] for seed in range(30)]
-            share = sum(1 for p in picks if p == (3, "flank_reinforcement")) / len(picks)
+            share = sum(1 for p in picks if p == ((3, 0), "flank_reinforcement")) / len(picks)
             self.assertGreater(share, 0.6)
-            self.assertLess(sum(1 for p in picks if p == (6, "classic")) / len(picks), 0.1)
+            self.assertLess(sum(1 for p in picks if p == ((6, 0), "classic")) / len(picks), 0.1)
 
     def test_a_finished_game_teaches_the_deployment_that_was_played(self):
         class Learner:
@@ -563,7 +567,7 @@ class DeploymentLearning(unittest.TestCase):
                 m.resign(resigned)
                 brain.finish(m)
             stats = brain.book.get(f"player:{m.rules.fingerprint()}").deployment_stats
-            self.assertEqual(stats, {"4:classic": [2.0, 1.0]})
+            self.assertEqual(stats, {"4/0:classic": [2.0, 1.0]})
 
     def test_priors_weigh_as_a_few_games(self):
         self.assertGreater(PRIOR_GAMES, 0)

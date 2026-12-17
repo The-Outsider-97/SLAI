@@ -104,7 +104,7 @@ class Formations(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             store = Store(Path(directory))
             try:
-                rules = R.Rules(size=13)
+                rules = R.Rules(size=13, capacity=9)                      # a nine-piece army: its formations are portable between boards
                 tiles = R.formation_tiles(rules, 1, "strategos_protection")
                 store.save_formation("Shield", rules, 1, tiles)
                 loaded = store.formations(R.Rules(size=9), 0)[0]
@@ -117,6 +117,7 @@ class Formations(unittest.TestCase):
                 with self.assertRaises(R.RuleError):
                     store.save_formation("Other", rules, 1, tiles, previous="Changed shield")
                 self.assertEqual(len(store.formations(rules, 1)), 2)
+                self.assertEqual(store.formations(R.Rules(size=13), 1), [])      # a thirteen-piece army cannot use a nine-piece deployment
             finally:
                 store.close()
 
@@ -189,7 +190,7 @@ class Timing(unittest.TestCase):
     def test_wire_roundtrip_and_delay_cannot_smuggle_a_movement(self):
         state = R.State.initial(R.Rules(tactical_delays=True))
         plan = [(0, 9), R.DELAY, (1, 10)]
-        self.assertEqual(R.parse_plan(state, 0, R.plan_view(9, plan)), plan)
+        self.assertEqual(R.parse_plan(state, 0, R.plan_view(R.Rules(), plan)), plan)
         self.assertEqual(R.parse_plan(state, 0, [{"action": "delay"}]), [R.DELAY])
         for raw in ([{"action": "delay", "piece": "A1", "to": [1, 0]}], [{"action": "wait", "piece": "A1", "to": [1, 0]}]):
             with self.assertRaises(R.RuleError):
@@ -254,7 +255,7 @@ class Timing(unittest.TestCase):
             self.assertEqual(len(plans), R.plan_complexity(state, 0)["legalPlans"])
             for plan in plans:
                 R.validate_plan(state, 0, plan)
-        self.assertEqual(R.plan_complexity(state, 0)["customPhysicalFormationsByScouts"][R.CLASSIC_SCOUTS], 252)
+        self.assertEqual(R.plan_complexity(state, 0)["customPhysicalFormationsByArmy"]["6/0"], 252)
 
     def test_generated_legal_timelines_are_deterministic_across_all_variants(self):
         rng = random.Random(20261207)
@@ -293,9 +294,9 @@ class Integration(unittest.TestCase):
                     self.assertEqual(view["phase"], DEPLOYMENT)
                     self.assertTrue(all(p["tile"] < 0 for p in view["board"]["pieces"] if p["side"] == 1))
                     catalog = call("GET", f"/api/matches/{mid}/formations")
-                    self.assertEqual(sorted(catalog["predefined"], key=int), [str(n) for n in R.ARMY_SCOUTS])
-                    self.assertTrue(all(len(options) == 5 for options in catalog["predefined"].values()))
-                    pieces = catalog["predefined"][str(R.CLASSIC_SCOUTS)][2]["pieces"]
+                    self.assertEqual([a["scouts"] for a in catalog["armies"]], list(R.ARMY_SCOUTS))
+                    self.assertTrue(all(len(a["predefined"]) == 5 and a["cavalry"] == 0 for a in catalog["armies"]))
+                    pieces = next(a for a in catalog["armies"] if a["scouts"] == R.CLASSIC_SCOUTS)["predefined"][2]["pieces"]
                     call("PUT", f"/api/matches/{mid}/formations", {"pieces": pieces, "name": "My defence"})
                     with self.assertRaises(AppError):
                         call("POST", f"/api/matches/{mid}/deployment", {"formation": "classic"})
@@ -305,7 +306,7 @@ class Integration(unittest.TestCase):
                     self.assertEqual(view["phase"], "planning")
                     m = app.get(mid)
                     plan = [R.DELAY, random_plan(m.state, 0, random.Random(limit), 1)[0]]
-                    played = call("POST", f"/api/matches/{mid}/plan", {"plan": R.plan_view(9, plan)})
+                    played = call("POST", f"/api/matches/{mid}/plan", {"plan": R.plan_view(R.Rules(), plan)})
                     self.assertEqual(played["turnsPlayed"], 1)
                     self.assertEqual(app.store.load_match(mid).rules, m.rules)
                     with self.assertRaises(AppError):
@@ -324,13 +325,13 @@ class Integration(unittest.TestCase):
             try:
                 for size, limit, delays in itertools.product(R.SIZES, R.MATCH_MOVE_LIMITS, (False, True)):
                     rules = R.Rules(size=size, moves_per_turn=limit, tactical_delays=delays)
-                    scouts, key = brain.select_deployment(rules, 0, seed=14)
-                    self.assertEqual((scouts, key), brain.select_deployment(rules, 0, seed=14))
+                    army, key = brain.select_deployment(rules, 0, seed=14)
+                    self.assertEqual((army, key), brain.select_deployment(rules, 0, seed=14))
                     self.assertIn(key, R.FORMATION_NAMES[:-1])
-                    self.assertIn(scouts, R.ARMY_SCOUTS)
+                    self.assertEqual(R.validate_army(rules, army), army)
                     m = match(rules)
                     m.begin_deployment()
-                    m.submit_formation(0, R.formation_tiles(rules, 0, key, scouts), scouts)
+                    m.submit_formation(0, R.formation_tiles(rules, 0, key, army), army)
                     m.submit_formation(1, R.formation_tiles(rules, 1, "distributed_defence"))
                     model = OpponentModel(opponent_key(m, 0))
                     sit = situation(m.state, 0)
@@ -360,7 +361,7 @@ class Integration(unittest.TestCase):
         model.observe(m.state, 1, plan)
         loaded = OpponentModel("opponent", model.to_json())
         self.assertEqual(loaded.to_json(), model.to_json())
-        self.assertEqual(loaded.order_counts[0][3], 1)
+        self.assertEqual(loaded.order_counts[0][-1], 1)
         self.assertEqual(loaded.formation_counts["classic"], 1)
         self.assertNotEqual(opponent_key(m, 0), opponent_key(match(R.Rules(moves_per_turn=6)), 0))
         for seed in range(100):

@@ -2,6 +2,14 @@ import { clientFor, documentTabs, type View } from "./tabs.js";
 import { setAssetSource } from "./scene.js";
 import { timeline } from "./timeline.js";
 import { recovery, type SaveState } from "./recovery.js";
+import { draftLog } from "./draftlog.js";
+import { richText } from "./richtext.js";
+import { findReplace } from "./findreplace.js";
+import { stylePanel } from "./styling.js";
+import { layersPanel } from "./layers.js";
+import { shapeTool } from "./shapes.js";
+import { dataTool } from "./data.js";
+import { home } from "./home.js";
 import { uploads, accept } from "./uploads.js";
 /** SPT editor. The deck lives in the local Python process; this page shows it and sends edits as native SPT operations.
  *  A change applies as soon as a field is left (as in SLAI Writer's ribbon), and every request runs in order on one queue. */
@@ -127,11 +135,8 @@ function render(next: State): void {
   const link = select("linkTarget").value;
   select("linkTarget").replaceChildren(new Option("No link", ""), ...listLabels());
   if (drafts.has("linkTarget")) select("linkTarget").value = link;
-  select("objects").replaceChildren(...slide.elements.map((o) => {
-    const description = o.payload.paragraphs ? textOf(o.payload).split("\n")[0] : o.accessibility.alt_text;
-    return new Option((o.group ? o.groupName + " › " : "") + o.name + (description ? " · " + description.slice(0, 42) : "") + (o.locked ? " · locked" : ""), o.id);
-  }));
   paintSelection();
+  layers.render();
   guides.render();
   effects.render();
   effects.offerDirection();
@@ -145,10 +150,11 @@ function redraw(): void {
   display(surface, keys.open() ? keys.scene() : model.scene, { selection, gridStep: input("showGrid").checked ? gridStep() : 0 });
   guides.paint();
   canvas.handles();
+  shapesTool.handles();
 }
 function paintSelection(): void {
   redraw();
-  for (const opt of select("objects").options) opt.selected = selection.has(opt.value);
+  layers.sync();
   const objects = chosen();
   const o = objects.length === 1 ? objects[0]! : null;
   $("count").textContent = selection.size ? `${selection.size} selected` : String(model.slide.elements.length);
@@ -161,7 +167,7 @@ function paintSelection(): void {
   keys.changed();
   button("cropImage").disabled = !crop.target();
   button("motionPath").disabled = !paths.target();
-  if (!o) return;
+  if (!o) { void dataTools.panel(); return; }
   $("cropRow").hidden = o.kind !== "image";
   field("objectName", o.name);
   check("objectLock", o.locked);
@@ -173,7 +179,9 @@ function paintSelection(): void {
   $("shapeRow").hidden = o.kind !== "shape";
   $("colorRow").hidden = !["text", "shape"].includes(o.kind);
   field("objectText", o.payload.paragraphs ? textOf(o.payload) : "");
-  field("shape", o.payload.shape || "rectangle");
+  void shapesTool.panel();
+  void dataTools.panel();
+  styleTool.panel();
   const style = (model.scene.commands.find((c) => c.id === o.id)?.style || o.style) as any;
   field("color", hex(o.kind === "text" ? style.color : style.fill, o.kind === "text" ? "#172c25" : "#427865"));
   field("fontSize", style.font_size || 24);
@@ -223,12 +231,14 @@ function draftOperations(): Op[] {
       if (Math.abs(wanted - was) > 1e-6) ops.push({ op: "rotate_elements", slide_id: s.id, element_ids: [o.id], delta: wanted - was });
     }
     if (drafts.has("objectText")) ops.push({ op: "set_text", element_id: o.id, text: input("objectText").value });
-    if (drafts.has("shape")) updates["payload"] = { ...o.payload, shape: select("shape").value };
     const styling = ["font_family","font_weight","italic","underline","strike","textColor","align","vertical_align","padding",
       "letter_spacing","line_spacing","paragraph_spacing","wrap","text_fit","overflow_mode","stroke","stroke_width","opacity"];
     if (drafts.has("color") || drafts.has("fontSize") || styling.some(k=>drafts.has(k))) {
       const style = { ...o.style };
-      if (drafts.has("color")) style[o.kind === "text" ? "color" : "fill"] = input("color").value;
+      if (drafts.has("color")) {
+        style[o.kind === "text" ? "color" : "fill"] = input("color").value;
+        if (o.kind !== "text") delete style["fill_paint"];       // choosing a plain colour replaces a gradient or pattern
+      }
       if (drafts.has("fontSize")) style.font_size = numeric("fontSize");
       for (const k of styling) if (drafts.has(k)) {
         const el=input(k);
@@ -258,7 +268,8 @@ function edit(operations: Op[] | (() => Op[]) = [], options: { action?: "undo" |
   drafts.clear();
   if (!typed.length && Array.isArray(operations) && !operations.length && !options.action) return chain;
   const slide = model.slide.id;
-  return enqueue(async () => {
+  const began = model.revision, typedWork = typed.length > 0;
+  const landed = enqueue(async () => {
     const ops = keys.capture([...typed, ...(Array.isArray(operations) ? operations : operations())]);
     if (!ops.length && !options.action) return;
     const next = await api.post<State>("/edit", { ...version(), slide, operations: ops, ...options });
@@ -267,6 +278,8 @@ function edit(operations: Op[] | (() => Op[]) = [], options: { action?: "undo" |
     if (!options.action) await growTexts();
     message(next.warnings?.length ? next.warnings.join(" ") : "Edited");
   });
+  if (typedWork) void log.applied("fields:" + slide, began, landed);     // the typed fields are in the document now
+  return landed;
 }
 /** Give each text box that grows with its words the height its text needs, as part of the edit just made. */
 async function growTexts(): Promise<void> {
@@ -285,7 +298,7 @@ async function growTexts(): Promise<void> {
 /** Apply an open crop and close the path tool, before leaving the slide or sending the deck anywhere. */
 function finishTools(): void {
   if (keys.open()) keys.hide();
-  inline?.blur();
+  void session?.finish(true);
   void crop.finish();
   paths.close();
 }
@@ -346,7 +359,7 @@ const ungroup = () => (canUngroup(chosen()) ? edit([{ op: "ungroup_elements", sl
 
 /* ------------------------------------------------------------------ files and the show */
 function downloadCopy(): Promise<void> {
-  inline?.blur();
+  void session?.finish(true);
   void edit();
   return enqueue(async()=>{
     const result=await api.download("/download",version());
@@ -429,10 +442,13 @@ const editor: Editor = {
   select: resetSelection,
   slidePicks: () => slides.picks(),
   templatesChanged: () => tpl.picked(),
+  get draft() { return log; },
 };
-const journal = recovery(editor,(state,note)=>tabs.adopt(state,note),()=>drafts.size>0 || Boolean(inline),state=>tabs.update(state));
+const journal = recovery(editor,(state,note)=>tabs.adopt(state,note),()=>drafts.size>0 || Boolean(inline) || log.count()>0,state=>tabs.update(state),()=>pending+log.count());
+const log = draftLog(editor, { recovered: (note) => { journal.note("Draft recovered"); message(note); }, changed: markDirty, homeOpen: () => homePage.visible() });
 const assets = uploads(editor,finishTools);
-let inline: HTMLTextAreaElement | null = null;
+let inline: HTMLElement | null = null;
+let session: ReturnType<typeof richText> | null = null;     // the box being typed into, so a switch or a save can finish it first
 let fresh = "";   // a text box just made: it goes again if it is left empty
 /** Type into a text box or a shape right where it sits on the slide. */
 function editText() {
@@ -443,55 +459,21 @@ function editText() {
   if (keys.recording()) return message("Exit keyframe editing to change the words.",true);
   const object = surface.querySelector<SVGGElement>('[data-object="'+CSS.escape(item.id)+'"]');
   if (!object) return;
-  const layer = document.createElementNS("http://www.w3.org/2000/svg","foreignObject");
-  const area = document.createElement("textarea"), old = textOf(item.payload), isNew = fresh === item.id;
+  const isNew = fresh === item.id;
   const style = model.scene.commands.find(c=>c.id===item.id)!.style;
-  const grows = item.kind==="text" && style.text_fit==="grow";
   fresh = "";
-  inline=area;
-  area.id="inlineText";
-  area.setAttribute("aria-label",item.kind==="text" ? "Edit text box" : "Edit shape text");
-  area.value=old;
-  area.rows=1;
-  styleText(area,{...style,font_size:style.font_size||24,align:style.align||(item.kind==="shape"?"center":"left"),color:"#172c25"});
-  Object.assign(area.style,{padding:(style.padding??(item.kind==="shape"?6:0))+"px",lineHeight:area.style.lineHeight||"1.15",
-    fontFamily:area.style.fontFamily||"Arial, sans-serif",whiteSpace:style.wrap===false?"pre":"pre-wrap",overflowWrap:"anywhere",
-    overflow:grows?"hidden":"auto",minHeight:"0"});
-  layer.setAttribute("width",String(Math.max(32,item.bounds.width)));
-  layer.setAttribute("height",String(Math.max(32,item.bounds.height)));
-  layer.setAttribute("overflow","visible");
-  layer.append(area);
-  object.append(layer);
-  /** A box that grows with its words is as tall as they are, while they are typed. */
-  const fit=()=>{
-    if (!grows) return;
-    area.style.height="0";
-    const need=Math.max(16,area.scrollHeight);
-    area.style.height="";
-    layer.setAttribute("height",String(need));
-  };
-  area.onpointerdown = e=>e.stopPropagation();
-  area.oncontextmenu = e=>e.stopPropagation();
-  area.oninput=()=>{markDirty();fit();};
-  area.onkeydown=e=>{
-    if (e.key==="Escape" && !e.isComposing) { e.preventDefault(); area.blur(); surface.focus(); }
-  };
-  area.onblur=(e)=>{
-    inline=null;
-    layer.remove();
-    paintSelection();
-    const now = model.slide.elements.find((o) => o.id === item.id);   // the box may have been changed or removed meanwhile
-    if (!now) { journal.paint(); return; }
-    const toField = e.relatedTarget instanceof Element && e.relatedTarget.matches("input, textarea, select");   // typing into the panel instead
-    if (isNew && !toField && !area.value.trim() && !textOf(now.payload).trim()) void edit([{op:"remove_element",element_id:item.id}],{},[]);
-    else if (area.value!==old) void edit([{op:"set_text",element_id:item.id,text:area.value}]);
-    markDirty();
-  };
-  fit();
+  session = richText(editor, {
+    item, object, style, isNew, grows: item.kind==="text" && style.text_fit==="grow", markDirty,
+    onEnd: ({toField}) => { inline=null; session=null; paintSelection(); if (!toField) surface.focus(); markDirty(); },
+  });
+  inline = session.root;
   canvas.handles();   // none while the box is typed into
-  area.focus();
-  area.select();
 }
+const finder = findReplace(editor);
+const shapesTool = shapeTool(editor, coord);
+const dataTools = dataTool(editor, coord);
+const styleTool = stylePanel(editor, $("styleTools"));
+const layers = layersPanel(editor, $("layers"), { search: input("layerSearch"), isolate: button("layerIsolate"), note: $("layerNote") }, setSelection);
 const copies = clipboard(editor);
 const slides = slideList(editor, $("slideList"), copies);
 const audio = sounds(editor);
@@ -511,7 +493,7 @@ const paths = motionPath(editor, {
     $("pathSection").scrollIntoView({ block: "start" });
   },
 });
-const keys = timeline(editor,finishTools,()=>effects.stop(),()=>{guides.paint();canvas.handles();});
+const keys = timeline(editor,finishTools,()=>effects.stop(),()=>{guides.paint();canvas.handles();},()=>void editPath());
 function cropPicture(): Promise<void> {
   if (keys.open()) keys.hide();
   paths.close();
@@ -570,8 +552,9 @@ function mount(next:State,view:View){
 const tabs=documentTabs(editor,{
   capture:tabsView, mount, finish:async()=>{
     const failures=editFailure;
-    inline?.blur();await crop.finish();paths.close();effects.stop();
+    void session?.finish(true);await crop.finish();paths.close();effects.stop();
     await edit();
+    await log.flush();
     return failures===editFailure;
   },
   busy:()=>canvas.busy()||guides.busy(),
@@ -585,6 +568,13 @@ const tabs=documentTabs(editor,{
 });
 ribbon(document.querySelector<HTMLElement>(".app-ribbon")!);
 const tpl = templates(editor, { adopt: (state, note) => tabs.adopt(state, note) });
+const homePage = home(editor, {
+  tabs: { create: () => tabs.create(), adopt: (state, note) => tabs.adopt(state, note), select: (id) => tabs.select(id) },
+  log, openFiles: () => input("fileOpen").click(),
+  templates: () => { left.setOpen(true); $("paneTemplates").click(); },
+});
+$("deckTabs").addEventListener("click", () => homePage.hide(), true);   // choosing a tab leaves Home
+$("fileOpen").addEventListener("change", () => homePage.hide());
 /** Open the format panel at a section and put the cursor in one of its fields. */
 function reveal(section: string, id: string): void {
   right.setOpen(true);
@@ -615,7 +605,8 @@ on("moveMenu", () => {
 on("copyObjects", () => copies.copyObjects());
 on("paste", () => copies.paste());
 on("insertText", () => addObject("text"));
-on("insertShape", () => addObject("shape"));
+on("findText", () => finder.show(true));
+on("insertShape", () => void shapesTool.show());
 on("insertImage", insertImage);
 on("arrange", () => arrange({ axis: select("axis").value, mode: select("alignment").value }));
 on("arrangeMenu", () => openMenu($("arrangeMenu"), [
@@ -663,11 +654,22 @@ input("fileOpen").onchange = () => {
   void tabs.open(files);
 };
 for (const el of document.querySelectorAll<HTMLInputElement>("[data-edit]")) {
-  el.addEventListener("input", () => { drafts.add(el.id); markDirty(); });
+  el.addEventListener("input", () => {
+    drafts.add(el.id); markDirty();
+    const slide = model.slide.id;
+    log.put("fields:" + slide, () => {
+      try {
+        const ops = draftOperations();
+        return ops.length ? { kind: "fields" as const, slide, ops, summary: "Unsaved changes in the format panel (" + [...drafts].slice(0, 3).join(", ") + ")" } : null;
+      } catch { return null; }
+    });
+  });
+  el.addEventListener("compositionstart", () => log.compose(true));
+  el.addEventListener("compositionend", () => log.compose(false));
   el.addEventListener("change", () => { if (drafts.has(el.id)) void edit(); });
 }
 select("slidePick").onchange = () => void switchTo(select("slidePick").value);
-select("objects").onchange = () => setSelection([...select("objects").selectedOptions].map((o) => o.value));
+
 guides.setUp();
 input("showGrid").onchange = () => { if (model) redraw(); };
 input("gridStep").onchange = () => { input("gridStep").value = String(gridStep()); if (model) redraw(); };
@@ -693,6 +695,8 @@ window.addEventListener("keydown", (e) => {
   const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase(), target = e.target as Element;
   if (target.closest("dialog, .menu")) return;
   if (mod && key === "s") { e.preventDefault(); void tabs.save(e.shiftKey); return; }
+  if (homePage.visible()) return;       // Home is a view of the workspace: the editor's shortcuts wait behind it
+  if (mod && (key === "f" || key === "h")) { e.preventDefault(); void finder.show(key === "h"); return; }
   if (e.key === "F5") { e.preventDefault(); void present(e.shiftKey); return; }
   if (target.closest("input, textarea, select")) return;
   if (mod && key === "g") { e.preventDefault(); void (e.shiftKey ? ungroup() : group()); return; }
@@ -738,7 +742,12 @@ async function start(): Promise<void> {
   theme.paint();
   mountIcons(document, config.pictures);
   const warning=await tabs.start();
-  journal.start(model.tab.save);
+  const resumed = new URLSearchParams(location.search).has("resume");        // the show ended: go back to the project that was open
+  if (resumed) window.history.replaceState(null, "", location.pathname);
+  const goHome = config.save.settings.home && !config.save.settings.restore && !tabs.launched() && !resumed;   // a file named at launch opens at once
+  journal.start(model.tab.save, goHome || resumed);    // Home lists what was recovered, so the recovery dialog stays away
+  homePage.setStartup(config.save.settings.home);
+  if (goHome) await homePage.show(); else if (!resumed) void log.offer();
   message(warning||(dirty()?"Changes in memory · Save .spt to keep a copy":"Ready"),Boolean(warning));
   window.dispatchEvent(new CustomEvent("slai:ready"));
 }

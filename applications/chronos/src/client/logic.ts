@@ -12,12 +12,25 @@ export function slotCount(rules: { movesPerTurn?: unknown } | null | undefined):
   const n = rules?.movesPerTurn;
   return typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= MAX_SLOTS ? n : DEFAULT_SLOTS;
 }
-export const KIND_LABEL: Record<Kind, string> = { scout: "Scout", warden: "Warden", strategos: "Strategos" };
-export const KIND_SYMBOL: Record<Kind, string> = { scout: "S", warden: "W", strategos: "C" };
-export const KIND_VALUE: Record<Kind, number> = { scout: 1, warden: 2, strategos: 3 };
+export const KIND_LABEL: Record<Kind, string> = { scout: "Scout", warden: "Warden", strategos: "Strategos", cavalry: "Cavalry" };
+/** Strategos is "C" (the commander) as it always was; the Cavalry is "K". */
+export const KIND_SYMBOL: Record<Kind, string> = { scout: "S", warden: "W", strategos: "C", cavalry: "K" };
+/** Material (what the scoring-potential bound and the turn-limit tiebreak count) and core points (what a piece on the core scores). The Cavalry is worth 2 as material and 0 on the core. */
+export const KIND_VALUE: Record<Kind, number> = { scout: 1, warden: 2, strategos: 3, cavalry: 2 };
+export const SCORE_VALUE: Record<Kind, number> = { scout: 1, warden: 2, strategos: 3, cavalry: 0 };
 export const KIND_REACH: Record<Kind, string> = {
   scout: "Moves up to 2 tiles in a straight line, or 1 diagonally.", warden: "Moves 1 tile, straight.", strategos: "Moves exactly 1 adjacent tile in any of 8 directions. Lose it and you lose the game.",
+  cavalry: "Moves 1 to 3 tiles straight or 1 to 2 tiles diagonally, across friendly pieces but never across an enemy.",
 };
+/** The kinds in the order the server numbers them (``rules.py``: SCOUT, WARDEN, STRATEGOS, CAVALRY). */
+export const KINDS: readonly Kind[] = ["scout", "warden", "strategos", "cavalry"];
+/** How far each kind goes: ``[straight, diagonal]`` (``KIND_RANGES`` in ``rules.py``). */
+export const KIND_RANGE: Record<Kind, readonly [number, number]> = { scout: [2, 1], warden: [1, 0], strategos: [1, 1], cavalry: [3, 2] };
+/** The words of a score for a piece: "scores 2 (4 on the centre)" or, for the Cavalry, that it scores nothing and carries no centre multiplier. */
+export function scoreText(kind: Kind): string {
+  const v = SCORE_VALUE[kind];
+  return v === 0 ? "Worth 2 as material, but 0 core points and no centre multiplier: it blocks and contests the core without scoring it." : `On the core it scores ${v} (${v * 2} on the centre).`;
+}
 
 export interface Tile { row: number; col: number }
 /** Whether the board is turned half a turn so that the person's own pieces are at the bottom (near edge). Player 1 starts on row 0, the top of the unturned board,
@@ -26,21 +39,29 @@ export const viewFlip = (viewer: Side | null): boolean => viewer === 0;
 export const tileOf = (size: number, index: number): Tile => ({ row: Math.floor(index / size), col: index % size });
 export const indexOf = (size: number, row: number, col: number): number => row * size + col;
 export const inside = (size: number, row: number, col: number): boolean => row >= 0 && col >= 0 && row < size && col < size;
-const COLS = "ABCDEFGHIJKLM";
+const COLS = "ABCDEFGHIJKLMNO";
 /** "E5": column letter, then the row counted from Player 1's home row (the top of the board). */
 export const tileName = (size: number, index: number): string => { const t = tileOf(size, index); return `${COLS[t.col] ?? "?"}${t.row + 1}`; };
 
-export interface Reach { to: number; across: number | null }
-/** Tiles ``kind`` can be sent to from ``from``; ``across`` is the tile a two-tile move crosses (an enemy there blocks it when the slot is played). */
+/** A destination and the tiles a move there passes over, in order (empty for a one-tile move). An enemy on any of them blocks the move when the slot is played. */
+export interface Reach { to: number; crossed: number[] }
+/** Tiles ``kind`` can be sent to from ``from``: along each straight line up to the kind's range, and along each diagonal up to its diagonal range. */
 export function reachOf(size: number, kind: Kind, from: number): Reach[] {
   const { row, col } = tileOf(size, from);
+  const [straight, diagonal] = KIND_RANGE[kind];
   const out: Reach[] = [];
-  for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-    if (!inside(size, row + dr, col + dc)) continue;
-    out.push({ to: indexOf(size, row + dr, col + dc), across: null });
-    if (kind === "scout" && inside(size, row + 2 * dr, col + 2 * dc)) out.push({ to: indexOf(size, row + 2 * dr, col + 2 * dc), across: indexOf(size, row + dr, col + dc) });
-  }
-  if (kind !== "warden") for (const [dr, dc] of [[1, 1], [1, -1], [-1, 1], [-1, -1]] as const) if (inside(size, row + dr, col + dc)) out.push({ to: indexOf(size, row + dr, col + dc), across: null });
+  const walk = (dr: number, dc: number, range: number): void => {
+    const crossed: number[] = [];
+    for (let step = 1; step <= range; step++) {
+      const r = row + dr * step;
+      const c = col + dc * step;
+      if (!inside(size, r, c)) return;
+      out.push({ to: indexOf(size, r, c), crossed: crossed.slice() });
+      crossed.push(indexOf(size, r, c));
+    }
+  };
+  for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) walk(dr, dc, straight);
+  for (const [dr, dc] of [[1, 1], [1, -1], [-1, 1], [-1, -1]] as const) walk(dr, dc, diagonal);
   return out;
 }
 
@@ -70,33 +91,46 @@ export function planProblem(plan: PlanMove[], required: Required): string | null
 
 /** The setup of the game that follows a finished one, the same unless ``swap``. ``side`` is the seat that is yours (or, watching SLAI against the scripted opponent,
  *  the SLAI player's); in a game of two SLAI seats there is no seat to swap. */
-export interface Rematch { mode: string; side: Side; npcLevel: string; size: number; movesPerTurn: number; tacticalDelays: boolean }
+export interface Rematch { mode: string; side: Side; npcLevel: string; size: number; movesPerTurn: number; tacticalDelays: boolean; cavalry: boolean }
 export function rematchOf(m: Pick<MatchView, "mode" | "seats" | "viewer" | "rules">, prefs: { side: number; npc_level: string }, swap: boolean): Rematch {
   const slaiSeat = m.seats.findIndex((s) => s.kind === "slai");
   const seated: Side = m.mode === "npc-slai" ? (slaiSeat === 1 ? 1 : 0) : m.viewer ?? (prefs.side === 1 ? 1 : 0);
   const side: Side = m.mode === "slai-slai" || !swap ? seated : seated === 0 ? 1 : 0;
-  return { mode: m.mode, side, npcLevel: m.seats.find((s) => s.kind === "npc")?.level ?? prefs.npc_level, size: m.rules.size, movesPerTurn: m.rules.movesPerTurn, tacticalDelays: m.rules.tacticalDelays ?? false };
+  return { mode: m.mode, side, npcLevel: m.seats.find((s) => s.kind === "npc")?.level ?? prefs.npc_level, size: m.rules.size, movesPerTurn: m.rules.movesPerTurn, tacticalDelays: m.rules.tacticalDelays ?? false, cavalry: m.rules.cavalry ?? false };
 }
 
 /** The kind of one of a side's pieces ("A5", "B5" ...) in an army whose nine kinds are listed by piece number. */
 export function armyKindOf(kinds: Kind[], id: string): Kind | undefined { return kinds[Number(id.slice(1)) - 1]; }
 
+/** "nine" for the historical army, the number otherwise (messages keep their old wording on a nine-piece board). */
+const countWord = (n: number): string => (n === 9 ? "nine" : String(n));
+/** A canonical identifier of ``side``'s piece number 1..``capacity`` ("A1", "B30"; never "A01", "A0" or "A31"). */
+export function ownPieceNumber(id: string, side: Side, capacity: number): number | null {
+  const m = /^([AB])(0|[1-9][0-9]?)$/.exec(id);
+  if (!m || m[1] !== (side === 0 ? "A" : "B")) return null;
+  const n = Number(m[2]);
+  return n >= 1 && n <= capacity ? n : null;
+}
+
+/** Whether ``pieces`` deploy every one of ``side``'s pieces once, on distinct tiles of ``zone`` (which has as many tiles as the army has pieces). */
 export function formationProblem(pieces: PlanMove[], zone: number[], size: number, side: Side): string | null {
-  if (pieces.length !== 9 || new Set(pieces.map((p) => p.piece)).size !== 9) return "Deploy each of your nine pieces exactly once.";
-  if (pieces.some((p) => !new RegExp(`^${side === 0 ? "A" : "B"}[1-9]$`).test(p.piece) || p.action === "delay")) return "Use only your own nine pieces.";
+  const n = zone.length;
+  const word = countWord(n);
+  if (pieces.length !== n || new Set(pieces.map((p) => p.piece)).size !== n) return `Deploy each of your ${word} pieces exactly once.`;
+  if (pieces.some((p) => ownPieceNumber(p.piece, side, n) === null || p.action === "delay")) return `Use only your own ${word} pieces.`;
   if (pieces.some((p) => p.to.length !== 2 || !p.to.every(Number.isInteger) || !inside(size, p.to[0], p.to[1]))) return "Use whole-number board coordinates.";
   const tiles = pieces.map((p) => indexOf(size, p.to[0], p.to[1]));
-  if (new Set(tiles).size !== 9 || tiles.some((t) => !zone.includes(t))) return "Use distinct tiles of the highlighted home rank.";
+  if (new Set(tiles).size !== n || tiles.some((t) => !zone.includes(t))) return `Use distinct tiles of the highlighted home ${n > size ? "ranks" : "rank"}.`;
   return null;
 }
 
 export function repositionDeployment(pieces: PlanMove[], piece: string, tile: number, zone: number[], size: number, side: Side): PlanMove[] {
   const problem = formationProblem(pieces, zone, size, side);
   if (problem) throw new Error(problem);
-  if (!zone.includes(tile)) throw new Error("Deploy inside the highlighted nine-tile home rank.");
+  if (!zone.includes(tile)) throw new Error(`Deploy inside the highlighted ${zone.length === 9 ? "nine-tile " : ""}home rank${zone.length > size ? "s" : ""}.`);
   const next = pieces.map((p) => ({ ...p, to: [...p.to] as [number, number] }));
   const moving = next.find((p) => p.piece === piece);
-  if (!moving) throw new Error("Select one of your nine pieces.");
+  if (!moving) throw new Error(`Select one of your ${countWord(zone.length)} pieces.`);
   const occupant = next.find((p) => indexOf(size, p.to[0], p.to[1]) === tile);
   if (occupant) occupant.to = [...moving.to];
   moving.to = [Math.floor(tile / size), tile % size];
@@ -151,15 +185,18 @@ export class PlanDraft {
 }
 
 // ------------------------------------------------------------------------------------------------------------------------------------ replaying a played turn
-export type Positions = number[];                         // tile of each piece, A1..A9 then B1..B9; -1 when gone
-export const pieceIndex = (id: string): number => (id.startsWith("B") ? 9 : 0) + Number(id.slice(1)) - 1;
-export const pieceId = (index: number): string => `${index < 9 ? "A" : "B"}${(index % 9) + 1}`;
+export type Positions = number[];                         // tile of each piece, A1..A<capacity> then B1..B<capacity>; -1 when gone
+/** A piece's place in ``Positions``: a side's pieces are ``capacity`` apart (nine on the historical boards, 11 / 13 / 30 on a full army). */
+export const pieceIndex = (id: string, capacity = 9): number => (id.startsWith("B") ? capacity : 0) + Number(id.slice(1)) - 1;
+export const pieceId = (index: number, capacity = 9): string => `${index < capacity ? "A" : "B"}${(index % capacity) + 1}`;
+const capacityOf = (positions: Positions): number => positions.length / 2;
 
 /** The positions after one resolved slot, from the positions before it: a move that was made lands; every piece the slot eliminated goes. */
 export function applySlot(before: Positions, slot: SlotRecord): Positions {
   const next = before.slice();
-  for (const m of slot.moves) if (m.outcome === "moved" || m.outcome === "braced" || m.outcome === "clash") next[pieceIndex(m.piece)] = m.to;
-  for (const id of slot.eliminated) next[pieceIndex(id)] = -1;
+  const cap = capacityOf(before);
+  for (const m of slot.moves) if (m.outcome === "moved" || m.outcome === "braced" || m.outcome === "clash") next[pieceIndex(m.piece, cap)] = m.to;
+  for (const id of slot.eliminated) next[pieceIndex(id, cap)] = -1;
   return next;
 }
 /** Every position of a turn: the start, then after each slot. The last equals ``record.after`` unless a Sudden Death turn or a resignation follows. */
@@ -170,7 +207,8 @@ export function replay(record: TurnRecord): Positions[] {
 }
 
 export function piecesFrom(match: MatchView, positions: Positions): Piece[] {
-  return match.board.pieces.map((p) => ({ ...p, tile: positions[pieceIndex(p.id)] ?? -1 }));
+  const cap = capacityOf(positions);
+  return match.board.pieces.map((p) => ({ ...p, tile: positions[pieceIndex(p.id, cap)] ?? -1 }));
 }
 
 export const SIDE_NAME = ["Player 1", "Player 2"] as const;

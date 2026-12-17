@@ -28,8 +28,20 @@ PROFILE = "slai.spt/1.0"
 _STAMP = (1980, 1, 1, 0, 0, 0)
 
 
-FEATURES = frozenset({"custom-guides-v1", "object-morph-v1", "ordered-builds", "slide-links", "extended-transitions", "motion-effects",
+FEATURES = frozenset({"data-objects-v1", "custom-guides-v1", "object-morph-v1", "ordered-builds", "slide-links", "extended-transitions", "motion-effects",
                       "motion-paths", "image-crop", "audio", "extended-easing", "shape-text", "vector-media", "keyframe-styles", "vertex-geometry", "advanced-path", "growing-text", "text-typing", "templates-v1"})
+
+
+def uses_data_objects(element):
+    """Charts, tables, diagrams and connectors of this version: a reader that does not know them must not open the file."""
+    payload = element["payload"]
+    if element["kind"] in ("diagram", "connector"):
+        return True
+    if element["kind"] == "chart":
+        return payload.get("chart_type", "bar") not in ("bar", "line", "pie") or bool(set(payload) - {"chart_type", "categories", "series"})
+    if element["kind"] == "table":
+        return bool(set(payload) - {"rows"}) or any(isinstance(v, dict) and set(v) - {"text"} for row in payload.get("rows", []) for v in row)
+    return False
 
 
 def _requirements(elements, slides, playback, assets, extensions, masters=(), layouts=()):
@@ -40,6 +52,8 @@ def _requirements(elements, slides, playback, assets, extensions, masters=(), la
         features.append("object-morph-v1")
     if any(e["kind"] == "shape" and "paragraphs" in e["payload"] for e in elements.values()):
         features.append("shape-text")
+    if any(uses_data_objects(e) for e in elements.values()):
+        features.append("data-objects-v1")
     if any("geometry" in e["payload"] and e["kind"] in {"shape", "sdrw"} for e in elements.values()):
         features.append("vertex-geometry")
     if any(e["payload"].get("visual") for e in elements.values() if e["kind"] in {"sdrw","image"}) or any(

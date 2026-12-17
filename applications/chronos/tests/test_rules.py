@@ -19,7 +19,7 @@ def empty(rules: Rules | None = None) -> State:
 
 
 def put(state: State, piece: str, r: int, c: int) -> int:
-    p = R.piece_from_id(piece)
+    p = R.piece_from_id(piece, 9)
     state.place(p, T(r, c, state.rules.size))
     return p
 
@@ -34,7 +34,7 @@ class Setup(unittest.TestCase):
         self.assertEqual(s.pos[R.strategos_of(1)], T(8, 4))
 
     def test_larger_boards_keep_the_lineup_centred(self) -> None:
-        s = State.initial(Rules(size=13))
+        s = State.initial(Rules(size=13, capacity=9))      # the historical nine-piece army on the larger board
         self.assertEqual(s.pos[R.strategos_of(0)], 0 * 13 + 6)
         self.assertEqual(s.pos[R.strategos_of(1)], 12 * 13 + 6)
         self.assertTrue(R.in_core(s.rules, 6 * 13 + 6))
@@ -61,7 +61,7 @@ class Plans(unittest.TestCase):
         self.s = State.initial(Rules())
 
     def plan(self, *moves: tuple[str, int, int]) -> list[R.Move]:
-        return [(R.piece_from_id(p), T(r, c)) for p, r, c in moves]
+        return [(R.piece_from_id(p, 9), T(r, c)) for p, r, c in moves]
 
     def test_up_to_five_and_at_least_one(self) -> None:
         ok = self.plan(("A1", 1, 0), ("A2", 1, 1), ("A3", 1, 2), ("A7", 1, 6), ("A8", 1, 7))
@@ -93,9 +93,9 @@ class Plans(unittest.TestCase):
         put(s, "B5", 8, 4)
         self.assertEqual(R.required_moves(s, 0), (3, 3))
         with self.assertRaises(R.RuleError) as e:
-            R.validate_plan(s, 0, [(R.piece_from_id("A1"), T(1, 0))])
+            R.validate_plan(s, 0, [(R.piece_from_id("A1", 9), T(1, 0))])
         self.assertEqual(e.exception.code, "too_few_moves")
-        R.validate_plan(s, 0, [(R.piece_from_id("A1"), T(1, 0)), (R.piece_from_id("A2"), T(1, 1)), (R.piece_from_id("A5"), T(1, 2))])
+        R.validate_plan(s, 0, [(R.piece_from_id("A1", 9), T(1, 0)), (R.piece_from_id("A2", 9), T(1, 1)), (R.piece_from_id("A5", 9), T(1, 2))])
         self.assertEqual(R.required_moves(s, 1), (1, 1))
 
     def test_parse(self) -> None:
@@ -215,7 +215,7 @@ class Strategos(unittest.TestCase):
         s, a5, b5 = self.base()
         scout = put(s, "B1", 3, 2)
         put(s, "A1", 8, 0)
-        res = R.resolve_turn(s, [[(R.piece_from_id("A1"), T(8, 1))], [(scout, T(2, 2))]])
+        res = R.resolve_turn(s, [[(R.piece_from_id("A1", 9), T(8, 1))], [(scout, T(2, 2))]])
         self.assertEqual((res.outcome.kind, res.outcome.winner, res.outcome.reason), ("win", 1, "strategos"))
 
     def test_strategos_moving_into_a_clash_loses(self) -> None:
@@ -312,8 +312,8 @@ class Core(unittest.TestCase):
         s.sudden_death = True
         self.assertIsNone(R.check_end(s))
         self.assertEqual(R.settle_sudden_death(s).kind, "draw")
-        s.kill(R.piece_from_id("B4"))
-        s.place(R.piece_from_id("B4"), T(0, 0))
+        s.kill(R.piece_from_id("B4", 9))
+        s.place(R.piece_from_id("B4", 9), T(0, 0))
         self.assertEqual(R.settle_sudden_death(s).winner, 0)
 
     def test_turn_limit(self) -> None:

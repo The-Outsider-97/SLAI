@@ -5,7 +5,7 @@ import type { Advice, Bootstrap, FormationCatalog, Learning, MatchSummary, Match
 const client = createClient({ slug: "chronos" });
 export { ApiError };
 
-export interface NewGame { mode: string; side: Side; npcLevel: string; size: number; movesPerTurn?: number; tacticalDelays?: boolean }
+export interface NewGame { mode: string; side: Side; npcLevel: string; size: number; movesPerTurn?: number; tacticalDelays?: boolean; cavalry?: boolean }
 
 /** Every server operation Chronos uses, typed. */
 export const api = {
@@ -15,8 +15,8 @@ export const api = {
   match: (id: string) => client.get<{ match: MatchView }>(`/matches/${id}`),
   newGame: (game: NewGame) => client.post<{ match: MatchView }>("/matches", game),
   formations: (id: string) => client.get<FormationCatalog>(`/matches/${id}/formations`),
-  saveFormation: (id: string, side: Side, pieces: PlanMove[], name: string, scouts: number, previous?: string) => client.put<{ saved: FormationCatalog["saved"] }>(`/matches/${id}/formations`, { side, pieces, name, scouts, previous }),
-  deploy: (id: string, side: Side, pieces: PlanMove[], scouts: number) => client.post<{ match: MatchView }>(`/matches/${id}/deployment`, { side, formation: "custom", pieces, scouts, confirmed: true }),
+  saveFormation: (id: string, side: Side, pieces: PlanMove[], name: string, army: [number, number], previous?: string) => client.put<{ saved: FormationCatalog["saved"] }>(`/matches/${id}/formations`, { side, pieces, name, scouts: army[0], cavalry: army[1], previous }),
+  deploy: (id: string, side: Side, pieces: PlanMove[], army: [number, number]) => client.post<{ match: MatchView }>(`/matches/${id}/deployment`, { side, formation: "custom", pieces, scouts: army[0], cavalry: army[1], confirmed: true }),
   select: (id: string) => client.post<{ match: MatchView }>(`/matches/${id}/select`),
   remove: (id: string) => client.del<{ removed: string }>(`/matches/${id}`),
   plan: (id: string, side: Side, plan: PlanMove[]) => client.post<Played>(`/matches/${id}/plan`, { side, plan }),

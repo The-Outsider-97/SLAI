@@ -97,9 +97,12 @@ def formations(app: ChronosApp, req: Request) -> Any:
         if len(persons) != 1:
             raise Conflict("The formation editor is for a person's seat.")
         side = persons[0]
-        return {"predefined": {str(n): [{"key": key, "label": label, "pieces": R.formation_view(m.rules, side, R.formation_tiles(m.rules, side, key, n))}
-                                        for key, label in zip(R.FORMATION_NAMES[:-1], R.FORMATION_LABELS[:-1])] for n in R.ARMY_SCOUTS},
-                "saved": app.store.formations(m.rules, side), "zone": list(R.deployment_zone(m.rules, side))}
+        return {"armies": [{"scouts": s, "cavalry": c, "wardens": m.rules.capacity - 1 - s - c, "label": R.army_label(m.rules.capacity, (s, c)),
+                            "kinds": [R.KIND_NAMES[k] for k in R.army_kinds(m.rules.capacity, s, c)],
+                            "predefined": [{"key": key, "label": label, "pieces": R.formation_view(m.rules, side, R.formation_tiles(m.rules, side, key, (s, c)))}
+                                           for key, label in zip(R.FORMATION_NAMES[:-1], R.FORMATION_LABELS[:-1])]} for s, c in R.army_options(m.rules)],
+                "saved": app.store.formations(m.rules, side), "zone": list(R.deployment_zone(m.rules, side)), "capacity": m.rules.capacity, "rows": m.rules.rows,
+                "cavalry": m.rules.cavalry}
 
 
 @router.route("PUT", "/api/matches/{id}/formations")
@@ -112,7 +115,7 @@ def save_formation(app: ChronosApp, req: Request) -> Any:
             raise Conflict("Custom formations can be edited before deployment.")
         try:
             tiles = R.parse_formation(m.rules, side, body.get("pieces"))
-            app.store.save_formation(body.get("name"), m.rules, side, tiles, scouts=body.get("scouts", R.CLASSIC_SCOUTS), previous=body.get("previous"))
+            app.store.save_formation(body.get("name"), m.rules, side, tiles, army=(body.get("scouts", R.CLASSIC_SCOUTS), body.get("cavalry", 0)), previous=body.get("previous"))
         except R.RuleError as exc:
             raise rule_error(exc) from exc
         return {"saved": app.store.formations(m.rules, side)}

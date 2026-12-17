@@ -186,8 +186,12 @@ class ChronosApp:
             raise BadRequest("'side' and 'size' must be whole numbers.")
         try:
             seats = seats_for(mode, side, level)
+            cavalry = body.get("cavalry", False)
+            if type(cavalry) is not bool:
+                raise R.RuleError("cavalry", "The Cavalry option is true or false.")
             rules = R.Rules(size=size, moves_per_turn=body.get("movesPerTurn", self.settings.moves_per_turn), win_points=self.settings.win_points,
-                            max_turns=self.settings.max_turns, tactical_delays=body.get("tacticalDelays", self.settings.tactical_delays), max_delays=self.settings.max_delays)
+                            max_turns=self.settings.max_turns, tactical_delays=body.get("tacticalDelays", self.settings.tactical_delays), max_delays=self.settings.max_delays,
+                            cavalry=cavalry)                                  # a new match always fields the board's full capacity
             rules.validate_new_match()
             if level not in LEVELS:
                 raise R.RuleError("npc_level", f"NPC level is one of {', '.join(LEVELS)}.")
@@ -208,13 +212,13 @@ class ChronosApp:
                     self._npc(m, s)
                     pick = random.Random(decision_seed(seed, "npc", 0, s, "formation"))
                     key = pick.choice(R.FORMATION_NAMES[:-1])
-                    scouts = pick.choice(R.ARMY_SCOUTS) if self.settings.npc_random_armies else R.CLASSIC_SCOUTS     # the NPC plays Classic unless configured otherwise
-                    m.submit_formation(s, R.formation_tiles(rules, s, key, scouts), scouts)
+                    army = pick.choice(R.army_options(rules)) if self.settings.npc_random_armies else R.CLASSIC_ARMY     # the NPC plays six Scouts, no Cavalry, unless configured otherwise
+                    m.submit_formation(s, R.formation_tiles(rules, s, key, army), army)
                 elif seats[s]["kind"] == "slai" and self.brain is not None:
                     foe = seats[1 - s]
                     opponent = "player" if foe["kind"] == "player" else f"npc:{foe.get('level', 'veteran')}" if foe["kind"] == "npc" else "slai"
-                    scouts, key = self.brain.select_deployment(rules, s, opponent, seed)
-                    m.submit_formation(s, R.formation_tiles(rules, s, key, scouts), scouts)
+                    army, key = self.brain.select_deployment(rules, s, opponent, seed)
+                    m.submit_formation(s, R.formation_tiles(rules, s, key, army), army)
             self._remember(m)
             self.current = m.id
             self.store.save_match(m)
@@ -314,9 +318,9 @@ class ChronosApp:
             raise BadRequest("Explicitly confirm your final formation before deployment.")
         try:
             key = body.get("formation", "custom")
-            scouts = R.validate_scouts(body.get("scouts", R.CLASSIC_SCOUTS))
-            tiles = R.parse_formation(m.rules, side, body.get("pieces")) if key == "custom" else R.formation_tiles(m.rules, side, key, scouts)
-            m.submit_formation(side, tiles, scouts)
+            army = R.validate_army(m.rules, (body.get("scouts", R.CLASSIC_SCOUTS), body.get("cavalry", 0)))
+            tiles = R.parse_formation(m.rules, side, body.get("pieces")) if key == "custom" else R.formation_tiles(m.rules, side, key, army)
+            m.submit_formation(side, tiles, army)
         except R.RuleError as exc:
             raise rule_error(exc) from exc
         self.store.save_match(m)
@@ -355,7 +359,7 @@ class ChronosApp:
             finally:
                 self.brain.learner = saved
                 self.brain.rng.setstate(rng_state)
-            return {"plan": R.plan_view(m.rules.size, plan), "explanation": explanation}
+            return {"plan": R.plan_view(m.rules, plan), "explanation": explanation}
 
     def remove(self, match_id: str) -> None:
         with self.lock:
@@ -385,12 +389,13 @@ class ChronosApp:
         cur = self.current_match()
         return {"app": {"name": TITLE, "version": __version__, "slai": slai.status(self.root)}, "prefs": p, "recovered": self.prefs.recovered, "restored": self.restored,
                 "modes": [{"key": k, "label": MODE_LABELS[k]} for k in MODES], "npcLevels": public_levels(), "sizes": list(R.SIZES), "styles": [{"key": k, "label": v} for k, v in STYLE_LABELS.items()],
-                  "rules": {"version": R.RULES_VERSION, "movesPerTurn": self.settings.moves_per_turn, "winPoints": self.settings.win_points, "maxTurns": self.settings.max_turns, "values": list(R.VALUE),
+                  "boards": [{"size": n, "capacity": R.army_capacity(n), "rows": R.deployment_rows(n), "cavalry": n in R.CAVALRY_SIZES} for n in R.SIZES],
+                  "rules": {"version": R.RULES_VERSION, "movesPerTurn": self.settings.moves_per_turn, "winPoints": self.settings.win_points, "maxTurns": self.settings.max_turns,
+                          "values": list(R.VALUE), "scoreValues": list(R.SCORE_VALUE),
                           "movementLimits": list(R.MATCH_MOVE_LIMITS), "tacticalDelays": self.settings.tactical_delays, "maxDelays": self.settings.max_delays,
                           "formations": [{"key": key, "label": label} for key, label in zip(R.FORMATION_NAMES, R.FORMATION_LABELS)],
-                          "kinds": list(R.KIND_NAMES), "lineup": [R.KIND_NAMES[k] for k in R.LINEUP],
-                          "armies": [{"scouts": n, "wardens": R.PIECES_PER_SIDE - 1 - n, "label": R.army_label(n), "kinds": [R.KIND_NAMES[k] for k in R.army_kinds(n)]} for n in R.ARMY_SCOUTS],
-                          "classicScouts": R.CLASSIC_SCOUTS, "npcRandomArmies": self.settings.npc_random_armies},
+                          "kinds": list(R.KIND_NAMES), "armyLimits": {"scoutsMin": R.ARMY_SCOUTS[0], "scoutsMax": R.ARMY_SCOUTS[-1], "cavalryMax": R.CAVALRY_MAX},
+                          "classicScouts": R.CLASSIC_SCOUTS, "classicArmy": list(R.CLASSIC_ARMY), "npcRandomArmies": self.settings.npc_random_armies},
                 "slai": {"available": self.brain is not None, "learning": self.learner.status(), "agents": self.bridge.status() if self.brain is not None else None},
                 "current": None if cur is None else cur.summary(), "storage": {"dataDir": str(self.settings.data_dir)}, "limits": {"maxAutoTurns": self.settings.max_auto_turns},
                 "models": {"styles": model3d.styles(), "available": model3d.available()}}

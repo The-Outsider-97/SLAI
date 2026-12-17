@@ -7,7 +7,7 @@ import { api } from "./api.js";
 import type { App, Tab } from "./app.js";
 import { newGameDialog } from "./dialogs.js";
 import { planRows, searchRows } from "./search-view.js";
-import { KIND_LABEL, KIND_REACH, KIND_VALUE, SIDE_NAME, describeMove, planProblem, reasonText, tileName } from "./logic.js";
+import { KIND_LABEL, KIND_REACH, KIND_VALUE, SIDE_NAME, describeMove, planProblem, reasonText, scoreText, tileName } from "./logic.js";
 import { BOARD_STYLES } from "./model3d.js";
 import type { AgentStatus, BridgeStatus, Explanation, IndependentCheck, Learning, Side, SlaiStatus } from "./types.js";
 
@@ -86,22 +86,24 @@ export function renderControls(app: App, root: HTMLElement): void {
   // the selected piece
   const sel = app.selected ? m?.board.pieces.find((q) => q.id === app.selected) : undefined;
   if (sel) blocks.push(h("section", { class: "card flat" }, h("h3", { class: "cap-title", text: `${KIND_LABEL[sel.kind]} ${sel.id}` }),
-    h("p", { class: "small", text: `${KIND_REACH[sel.kind]} On the core it scores ${KIND_VALUE[sel.kind]} (${KIND_VALUE[sel.kind] * 2} on the centre).` }),
-    h("p", { class: "small muted", text: "Click a highlighted tile, or drag the piece there. Dashed tiles are two steps away: an enemy in between blocks the move." })));
+    h("p", { class: "small", text: `${KIND_REACH[sel.kind]} ${scoreText(sel.kind)}` }),
+    sel.kind === "cavalry" ? h("p", { class: "small", text: `Material value ${KIND_VALUE[sel.kind]}. A Cavalry on the centre means no side holds it for the tiebreak, and Cavalry do not count towards the fewest-pieces tiebreak.` }) : null,
+    h("p", { class: "small muted", text: "Click a highlighted tile, or drag the piece there. Dashed tiles are further than one step away: an enemy on any tile on the way blocks the move." })));
 
   const actions = h("div", { class: "actions" });
   const add = (...items: Array<HTMLElement | null>): void => { for (const item of items) if (item) actions.append(item); };
   if (m?.phase === "deployment" && app.human) {
     const catalog = app.formationCatalog;
     const select = h("select", { class: "input", attrs: { "aria-label": "Opening formation" } },
-      (catalog?.predefined[String(app.armyScouts)] ?? []).map((p) => h("option", { value: p.key, text: p.label, selected: p.key === app.formationKey })),
+      (app.army?.predefined ?? []).map((p) => h("option", { value: p.key, text: p.label, selected: p.key === app.formationKey })),
       h("option", { value: "custom", text: "Custom", selected: app.formationKey === "custom" }),
-      (catalog?.saved ?? []).map((p) => h("option", { value: `saved:${p.name}`, text: `Saved: ${p.name} (${p.scouts} Scouts)`, selected: `saved:${p.name}` === app.formationKey })));
+      (catalog?.saved ?? []).map((p) => h("option", { value: `saved:${p.name}`, text: `Saved: ${p.name} (${p.scouts} Scouts${p.cavalry ? `, ${p.cavalry} Cavalry` : ""})`, selected: `saved:${p.name}` === app.formationKey })));
     select.addEventListener("change", () => app.chooseFormation(select.value));
-    const classic = app.boot.rules.classicScouts ?? 6;
+    const classic = app.boot.rules.classicArmy ?? [app.boot.rules.classicScouts ?? 6, 0];
     const armySelect = h("select", { class: "input", attrs: { "aria-label": "Starting army" } },
-      (app.boot.rules.armies ?? []).map((a) => h("option", { value: String(a.scouts), text: `${a.label}${a.scouts === classic ? " (Classic)" : ""}`, selected: a.scouts === app.armyScouts })));
-    armySelect.addEventListener("change", () => app.chooseArmy(Number(armySelect.value)));
+      (catalog?.armies ?? []).map((a) => h("option", { value: `${a.scouts}/${a.cavalry}`, text: `${a.label}${a.scouts === classic[0] && a.cavalry === classic[1] ? " (Classic)" : ""}`, selected: a.scouts === app.armyScouts && a.cavalry === app.armyCavalry })));
+    armySelect.addEventListener("change", () => { const [s, c] = armySelect.value.split("/").map(Number); app.chooseArmy(s ?? 6, c ?? 0); });
+    const cap = catalog?.capacity ?? 9;
     const name = h("input", { class: "input", value: app.formationName, attrs: { "aria-label": "Custom formation name", maxlength: "80" } });
     name.addEventListener("input", () => { app.formationName = name.value; });
     const confirm = (): void => {
@@ -110,8 +112,8 @@ export function renderControls(app: App, root: HTMLElement): void {
         actions: [{ label: "Confirm deployment", kind: "primary", run: async () => { await app.confirmDeployment(); return true; } }] });
     };
     blocks.push(h("section", { class: "card flat formation-editor" }, h("h3", { text: "Opening formation" }),
-      h("p", { class: "small", text: "Choose your army (at least 2 Scouts, 1 Warden and the Strategos), then a formation or your own arrangement. Select a piece and another home-rank tile to swap them; dragging and keyboard selection work too. The opponent's army and arrangement stay hidden until both confirm." }),
-      labelled("Army", armySelect, { hint: "Wardens are worth more than Scouts in material and core points, but they reach less far. Classic is 6 Scouts and 2 Wardens." }), labelled("Formation", select), h("p", { class: "small", attrs: { role: "status", "aria-live": "polite" }, text: app.deploymentProblem ?? "Valid deployment: all nine pieces are on the home rank." }),
+      h("p", { class: "small", text: `Choose your army of ${cap} pieces (2 to 7 Scouts, at least 1 Warden, the Strategos${catalog?.cavalry ? " and, in this match, up to 2 Cavalry" : ""}), then a formation or your own arrangement. Select a piece and another home-${(catalog?.rows ?? 1) > 1 ? "area" : "rank"} tile to swap them; dragging and keyboard selection work too. The opponent's army and arrangement stay hidden until both confirm.` }),
+      labelled("Army", armySelect, { hint: "Wardens are worth more than Scouts in material and core points, but they reach less far. Classic is 6 Scouts and the rest Wardens." + (catalog?.cavalry ? " Cavalry are worth 2 as material and 0 on the core, and reach 3 tiles straight or 2 diagonally." : "") }), labelled("Formation", select), h("p", { class: "small", attrs: { role: "status", "aria-live": "polite" }, text: app.deploymentProblem ?? "Valid deployment: all nine pieces are on the home rank." }),
       h("div", { class: "actions" },
         h("button", { class: "btn", type: "button", text: "Reset to Classic formation", disabled: !app.canDeploy, on: { click: () => app.chooseFormation("classic") } }),
         h("button", { class: "btn primary", type: "button", text: "Confirm deployment", disabled: !app.canDeploy || !!app.deploymentProblem, on: { click: confirm } })),
@@ -284,7 +286,7 @@ function learningLoops(body: HTMLElement, s: SlaiStatus | null | undefined, agen
   }
   const d = Object.entries(s?.deployment ?? {});
   if (d.length) body.append(h("section", { class: "card flat" }, h("h3", { class: "cap-title", text: "Deployment (army and formation)" }),
-    kv(d.map(([seat, v]): [string, string] => [`Seat ${Number(seat) + 1}`, `${v.scouts} Scouts · ${v.formation.replace(/_/g, " ")} · prior ${num(v.prior)} · score ${num(v.score)} · ${v.gamesRecorded} games recorded against this opponent`]))));
+    kv(d.map(([seat, v]): [string, string] => [`Seat ${Number(seat) + 1}`, `${v.scouts} Scouts${v.cavalry ? ` · ${v.cavalry} Cavalry` : ""} · ${v.formation.replace(/_/g, " ")} · prior ${num(v.prior)} · score ${num(v.score)} · ${v.gamesRecorded} games recorded against this opponent`]))));
 }
 
 function scoreboardPanel(app: App, body: HTMLElement): void {
@@ -329,7 +331,7 @@ function settingsPanel(app: App, body: HTMLElement): void {
   body.append(
     appearanceControls(appearance, (next) => void app.savePrefs({ theme: next.theme, scale: next.scale, motion: next.motion })),
     labelled("Board", boardSwitches(app), { hint: "3D tilts the board 30 degrees with the opponent on the far, raised edge. Drag with the right button to turn it, scroll to zoom." }),
-    toggle("Show S / W / C on the pieces", "piece_labels", "Scout, Warden or Strategos (C), in both views."),
+    toggle("Show S / W / C / K on the pieces", "piece_labels", "Scout, Warden, Strategos (C) or Cavalry (K), in both views."),
     labelled("SLAI thinking time", think, { hint: "How long it may search before it must answer. Deeper means stronger and slower." }),
     labelled("Turn playback speed (ms per slot)", speed),
     toggle("Show SLAI's reasoning after each turn", "show_reasoning"),

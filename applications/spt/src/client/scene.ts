@@ -1,5 +1,7 @@
 /** Both screens draw the same compiled native scene. Document strings become text nodes, never markup. */
 import { h, s } from "./kit.js";
+import { boundaries, listLabels, safeLink } from "./textmodel.js";
+import { adjustFilter, blendOf, effectFilter, maskPath, paintServer, reflected, strokeAttrs, uid } from "./paint.js";
 
 export interface Bounds { x: number; y: number; width: number; height: number }
 export interface Style { [key: string]: any }
@@ -14,11 +16,25 @@ export interface Command {
     labels?: { paragraphs: unknown[]; style: Style; opacity: number }[] };
   transform: { rotation: number; skew_x: number; skew_y: number; scale_x: number; scale_y: number };
   accessibility: { alt_text?: string | null }; action?: { slide_id?: string } | null;
+  /** Laid out by the server for a chart, diagram or connector: every screen, export and offline copy paints the same items. */
+  drawing?: DrawItem[];
+  /** The numbers behind a chart as rows, for screen readers and the data-table view. */
+  data_table?: string[][];
+  /** A table's sizes and every visible cell with its final look. */
+  table?: { cols: number[]; rows: number[]; cells: TableCell[] };
   /** Art from the slide's template (master or layout): drawn under the slide's own objects and never selectable. */
   master?: boolean;
   /** An object that fills one of the layout's placeholders; `empty` ones show their `prompt` while editing and are left out of shows. */
   placeholder?: { role: string; empty: boolean; prompt?: string };
 }
+export type DrawItem =
+  | { t: "rect"; x: number; y: number; w: number; h: number; r?: number; fill?: string; stroke?: string; sw?: number; op?: number; id?: string }
+  | { t: "circle"; cx: number; cy: number; r: number; fill?: string; stroke?: string; sw?: number }
+  | { t: "path"; d: string; fill?: string; stroke?: string; sw?: number; dash?: string; op?: number; id?: string }
+  | { t: "text"; x: number; y: number; s: string; size: number; anchor: string; fill: string; weight?: number; rotate?: number };
+export interface TableCell { r: number; c: number; rowspan: number; colspan: number; text: string; header: "col" | "row" | null; x: number; y: number; w: number; h: number;
+  fill: string | null; color: string; bold: boolean; italic: boolean; underline: boolean; align: string; valign: string; size: number;
+  border: { all: string | null; bottom: string | null; row_rules: boolean } }
 export interface Scene { canvas: { width: number; height: number }; background: { fill?: string }; commands: Command[] }
 /** The share cut from each side of a picture, and its own width over height. */
 export interface Crop { left: number; top: number; right: number; bottom: number; aspect: number }
@@ -26,7 +42,7 @@ export interface Crop { left: number; top: number; right: number; bottom: number
 export const SLIDE_CSS = ".slide-text,.slide-placeholder{height:100%;width:100%;overflow:hidden;overflow-wrap:anywhere;white-space:pre-wrap;line-height:1.15;font-family:Arial,sans-serif;color:#172c25}" +
   ".slide-caret{display:inline-block;width:0;height:1em;margin-left:.04em;border-left:.08em solid currentColor;vertical-align:text-bottom}" +
   ".slide-placeholder{color:#444;background:#e8e8e8;font-size:15px;padding:5px}.slide-prompt.picture{height:100%;display:flex;align-items:center;justify-content:center;color:#8a8f98;font:15px Arial,sans-serif;text-align:center}.slide-text p{margin:0}" +
-  ".slide-table{border-collapse:collapse;width:100%;font-size:14px;color:#172c25}.slide-table td{border:1px solid #777;padding:3px}";
+  ".slide-table{border-collapse:collapse;font-family:Arial,sans-serif;overflow:hidden}.slide-table td,.slide-table th{padding:3px 6px;overflow:hidden;overflow-wrap:anywhere;line-height:1.2;text-align:left}";
 
 let assetSource = (id: string): string => "/api/images/" + id;
 /** Where pictures come from: the server while editing, embedded data in an export. */
@@ -99,6 +115,37 @@ export function styleText(node: HTMLElement, style: Style = {}): void {
   if (["left", "center", "right", "justify"].includes(style["align"])) node.style.textAlign = style["align"];
 }
 
+/** Paragraph formatting shared by the slide and the editor: direction, spacing, indents, tab width and the list marker (returned, or null). */
+export function paragraphStyle(p: HTMLElement, own: Style, boxStyle: Style, first: boolean, label: string): HTMLElement | null {
+  styleText(p, own);
+  if (own.direction === "rtl" || own.direction === "ltr" || own.direction === "auto") p.dir = own.direction;
+  if (!first) p.style.marginTop = ((boxStyle.paragraph_spacing || 0) + (own.space_before || 0)) + "px";
+  else if (own.space_before) p.style.marginTop = own.space_before + "px";
+  if (own.space_after) p.style.marginBottom = own.space_after + "px";
+  if (Number.isFinite(own.line_spacing)) p.style.lineHeight = String(own.line_spacing);
+  const item = own.list;
+  const left = Number.isFinite(own.indent) ? own.indent : item ? ((item.level || 0) + 1) * 28 : 0;
+  const hang = Number.isFinite(own.first_line) ? own.first_line : item ? -18 : 0;
+  if (left) p.style.paddingInlineStart = left + "px";
+  if (hang) p.style.textIndent = hang + "px";
+  if (Array.isArray(own.tab_stops) && own.tab_stops.length) p.style.tabSize = String(own.tab_stops[0]) + "px";   // the first stop sets the width of every tab
+  if (!label) return null;
+  const marker = h("span", { class: "slide-marker", text: label });
+  Object.assign(marker.style, { display: "inline-block", textIndent: "0", minWidth: Math.max(0, -hang) + "px", paddingInlineEnd: hang < 0 ? "0" : "6px", boxSizing: "border-box" });
+  if (item?.kind === "number") marker.style.fontVariantNumeric = "tabular-nums";
+  return marker;
+}
+
+/** Run formatting beyond `styleText`: highlight and superscript or subscript. */
+export function runStyle(span: HTMLElement, rs: Style = {}): void {
+  styleText(span, rs);
+  if (rs.highlight) span.style.backgroundColor = color(rs.highlight, "transparent");
+  if (rs.script === "super" || rs.script === "sub") {
+    span.style.verticalAlign = rs.script === "super" ? "super" : "sub";
+    span.style.fontSize = Number.isFinite(rs.font_size) ? rs.font_size * .7 + "px" : ".7em";
+  }
+}
+
 /** How many characters of the paragraphs (joined by one line break each) a typing effect shows at `typing.progress`. */
 export function typedLength(paragraphs: string[], typing: NonNullable<Command["typing"]>): number {
   const full = paragraphs.join("\n"), progress = Math.min(1, Math.max(0, typing.progress));
@@ -108,14 +155,23 @@ export function typedLength(paragraphs: string[], typing: NonNullable<Command["t
   else if (typing.unit === "line") {
     let at = 0;
     for (const text of paragraphs) { ends.push(at + text.length); at += text.length + 1; }
-  } else return Math.round(progress * full.length);
+  } else {                // letters: whole characters as people see them, never half an emoji or a letter without its accent
+    const marks = boundaries(full);
+    return marks[Math.round(progress * (marks.length - 1))]!;
+  }
   const count = Math.round(progress * ends.length);
   return count ? ends[count - 1]! : 0;
 }
 
 const fits = new Map<string, number>();
+/** A font that arrives late changes how text breaks, so earlier fitted sizes are no longer right. */
+if (typeof document !== "undefined" && document.fonts) document.fonts.addEventListener("loadingdone", () => fits.clear());
 function textLayer(c: Command, style: Style): SVGElement {
-  const { width, height } = c.bounds, pad = style.padding ?? (c.kind === "shape" ? 6 : 0);
+  // A preset's words stay inside its outline (not in a bubble's tail or a star's points): `text_frame` is that part of the box.
+  const frame = c.kind === "shape" ? (c.payload as any).text_frame : undefined;
+  const whole = c.bounds, box = frame ? { x: frame.x * whole.width, y: frame.y * whole.height, width: frame.width * whole.width, height: frame.height * whole.height }
+    : { x: 0, y: 0, width: whole.width, height: whole.height };
+  const { width, height } = box, pad = style.padding ?? (c.kind === "shape" ? 6 : 0);
   const body = h("div", { class: "slide-text" }), block = h("div");
   styleText(body, style);
   const overflow = style.text_fit === "grow" ? "visible" : style.overflow_mode || "clip";
@@ -123,20 +179,32 @@ function textLayer(c: Command, style: Style): SVGElement {
     overflow: overflow === "clip" ? "hidden" : overflow === "scroll" ? "auto" : "visible",
     whiteSpace: style.wrap === false ? "pre" : "pre-wrap", justifyContent: ({top:"start",middle:"safe center",bottom:"safe end"} as Style)[style.vertical_align || (c.kind === "shape" ? "middle" : "top")] });
   block.style.flex = "none";
+  if (Number.isFinite(style.columns) && style.columns > 1) {
+    block.style.columnCount = String(Math.min(8, Math.floor(style.columns)));
+    block.style.columnGap = (Number.isFinite(style.column_gap) ? style.column_gap : 18) + "px";
+  }
   if (c.kind === "shape" && !style.align) body.style.textAlign = "center";
   const typing = c.typing, paragraphs: any[] = c.payload.paragraphs || [];
   const cut = typing ? typedLength(paragraphs.map((q) => (q.runs || []).map((r: any) => r.text || "").join("")), typing) : Infinity;
   let caret = Boolean(typing?.cursor && typing.progress > 0 && typing.progress < 1), offset = 0;
-  for (const paragraph of paragraphs) {
-    const p = h("p");
-    styleText(p, paragraph.style);
-    if (block.childElementCount) p.style.marginTop = (style.paragraph_spacing || 0)+"px";
+  const labels = listLabels(paragraphs);
+  paragraphs.forEach((paragraph, index) => {
+    const own = paragraph.style || {}, p = h("p");
+    const marker = paragraphStyle(p, own, style, !block.childElementCount, labels[index]);
+    if (marker) p.append(marker);
     for (const run of paragraph.runs || []) {
       const text: string = run.text || "", shown = Math.max(0, Math.min(text.length, cut - offset));
       const part = (value: string, hidden = false) => {
+        const rs = run.style || {};
         const span = h("span", { text: value });
-        styleText(span, run.style);
+        runStyle(span, rs);
         if (hidden) span.style.visibility = "hidden";
+        if (typeof rs.link === "string" && safeLink(rs.link) && !hidden) {
+          const link = h("a", { attrs: { href: rs.link, target: "_blank", rel: "noopener noreferrer" } }, span);
+          if (!rs.color) link.style.color = "#1a56c4";
+          link.style.textDecoration = "underline";
+          return link;
+        }
         return span;
       };
       if (shown === text.length) p.append(part(text));
@@ -151,7 +219,7 @@ function textLayer(c: Command, style: Style): SVGElement {
     offset++;
     if (!p.textContent) p.append(h("br"));
     block.append(p);
-  }
+  });
   body.append(block);
   if (style.text_fit === "auto" && width > 2*pad && height > 2*pad) {
     const key = JSON.stringify([c.payload.paragraphs, width, height, body.style.cssText, style.paragraph_spacing]);
@@ -175,7 +243,7 @@ function textLayer(c: Command, style: Style): SVGElement {
     }
     block.style.zoom = String(ratio);
   }
-  return s("foreignObject", { attrs: { width, height, overflow: overflow === "visible" ? "visible" : "hidden" } }, body);
+  return s("foreignObject", { attrs: { x: box.x, y: box.y, width, height, overflow: overflow === "visible" ? "visible" : "hidden" } }, body);
 }
 
 function textContent(c: Command): SVGElement {
@@ -197,14 +265,16 @@ function content(c: Command): SVGElement {
   const shape = c.geometry || payload.geometry;
   if (c.kind === "text") return textContent(c);
   if (c.kind === "shape" || (c.kind === "sdrw" && shape)) {
-    const paints = { fill: color(style.fill, c.kind === "sdrw" || shape?.closed === false ? "none" : "#427865"),
-      stroke: color(style.stroke, shape?.closed === false || c.kind === "sdrw" ? "#26394a" : "none"), "stroke-width": style.stroke_width ?? 1 };
+    const defs: SVGElement[] = [];
+    const served = c.kind === "shape" && style.fill_paint ? paintServer(style.fill_paint, defs) : undefined;
+    const paints = { fill: served ?? color(style.fill, c.kind === "sdrw" || shape?.closed === false ? "none" : "#427865"),
+      stroke: color(style.stroke, shape?.closed === false || c.kind === "sdrw" ? "#26394a" : "none"), "stroke-width": style.stroke_width ?? 1, ...strokeAttrs(style) };
     const outline = shape ? s("path", { attrs: { d: [shape, ...(c.kind === "shape" ? payload.contours || [] : [])]
         .map(g => outlinePath(g, width, height)).join(" "), "fill-rule":"evenodd", ...paints } })
       : payload.shape === "ellipse" ? s("ellipse", { attrs: { cx: width / 2, cy: height / 2, rx: width / 2, ry: height / 2, ...paints } })
       : payload.shape === "triangle" ? s("polygon", { attrs: { points: [width/2,0,width,height,0,height].join(" "), ...paints } })
       : s("rect", { attrs: { width, height, ...paints, rx: style.corner_radius || 0 } });
-    return payload.paragraphs ? s("g", {}, outline, textContent(c)) : outline;
+    return payload.paragraphs || defs.length ? s("g", {}, ...defs, outline, ...(payload.paragraphs ? [textContent(c)] : [])) : outline;
   }
   if (["image", "sdrw"].includes(c.kind) && /^sha256-[a-f\d]{64}$/.test(payload.asset_id)) {
     const fit: Record<string, string> = { cover: "xMidYMid slice", stretch: "none", contain: "xMidYMid meet" };
@@ -212,21 +282,68 @@ function content(c: Command): SVGElement {
     // A cropped picture is drawn on a 1000 × 1000 sheet, of which a window shows the kept part.
     const node = s("image", { attrs: { width: crop ? 1000 : width, height: crop ? 1000 : height, href: assetSource(payload.asset_id), preserveAspectRatio: crop ? "none" : fit[payload.fit] || "xMidYMid meet" } });
     node.addEventListener("error", () => node.replaceWith(placeholder(c)), { once: true });
-    if (!crop) return node;
-    const box = shownBox(crop, payload.fit || "contain", width, height);
-    const view = [crop.left, crop.top, 1 - crop.left - crop.right, 1 - crop.top - crop.bottom].map((v) => v * 1000).join(" ");
-    return s("svg", { attrs: { width, height, overflow: "hidden" } },
-      s("svg", { attrs: { ...box, viewBox: view, preserveAspectRatio: "none", overflow: "hidden" } }, node));
+    return finishPicture(c, crop ? cropped(node, crop, payload.fit || "contain", width, height) : node, width, height);
   }
-  if (c.kind === "table") {
-    const table = h("table", { class: "slide-table" });
-    for (const row of payload.rows) {
-      const tr = table.insertRow();
-      for (const value of row) tr.insertCell().textContent = typeof value === "object" ? value?.text || "" : String(value);
-    }
-    return foreignBox(width, height, table);
-  }
+  if (c.kind === "table" && c.table) return foreignBox(width, height, tableNode(c));
+  if (c.drawing) return drawn(c);
   return placeholder(c);
+}
+
+function cropped(node: SVGElement, crop: Crop, fit: string, width: number, height: number): SVGElement {
+  const box = shownBox(crop, fit, width, height);
+  const view = [crop.left, crop.top, 1 - crop.left - crop.right, 1 - crop.top - crop.bottom].map((v) => v * 1000).join(" ");
+  return s("svg", { attrs: { width, height, overflow: "hidden" } },
+    s("svg", { attrs: { ...box, viewBox: view, preserveAspectRatio: "none", overflow: "hidden" } }, node));
+}
+
+/** A picture's non-destructive adjustments and mask: the file is never changed, only how it is shown. */
+function finishPicture(c: Command, picture: SVGElement, width: number, height: number): SVGElement {
+  const defs: SVGElement[] = [];
+  const filter = adjustFilter(c.style["adjust"], defs);
+  if (filter) picture.setAttribute("filter", filter);
+  const path = maskPath(c.style["mask"], width, height);
+  if (!defs.length && !path) return picture;
+  const outer = s("g", {}, ...defs);
+  if (path) {
+    const id = uid();
+    outer.append(s("clipPath", { attrs: { id } }, s("path", { attrs: { d: path } })));
+    outer.append(s("g", { attrs: { "clip-path": `url(#${id})` } }, picture));
+  } else outer.append(picture);
+  return outer;
+}
+
+/** A chart, diagram or connector: the server's items as SVG, with a title and description for assistive technology. */
+export function drawn(c: Command): SVGElement {
+  const group = s("g", { attrs: { role: "img", "aria-label": c.accessibility.alt_text || c.kind } }, s("title", { text: c.accessibility.alt_text || c.kind }));
+  for (const item of c.drawing || []) {
+    const paint: Record<string, string | number | undefined> = { fill: item.t === "text" ? item.fill : item.fill || "none",
+      stroke: item.t === "text" ? undefined : item.stroke || "none", "stroke-width": item.t === "text" ? undefined : item.sw ?? 1 };
+    if ("op" in item && item.op !== undefined && item.op !== 1) paint["fill-opacity"] = item.op;
+    if (item.t === "rect") group.append(s("rect", { attrs: { x: item.x, y: item.y, width: item.w, height: item.h, rx: item.r || 0, ...paint, "data-node": item.id } }));
+    else if (item.t === "circle") group.append(s("circle", { attrs: { cx: item.cx, cy: item.cy, r: item.r, ...paint } }));
+    else if (item.t === "path") group.append(s("path", { attrs: { d: item.d, ...paint, "stroke-dasharray": item.dash, "stroke-linejoin": "round", "stroke-linecap": "round", "data-node": item.id } }));
+    else group.append(s("text", { attrs: { x: item.x, y: item.y, "font-size": item.size, "text-anchor": item.anchor, "font-weight": item.weight ?? 400, "font-family": "Arial, sans-serif",
+      fill: item.fill, transform: item.rotate ? `rotate(${item.rotate} ${item.x} ${item.y})` : undefined }, text: item.s }));
+  }
+  if (c.kind === "chart" && c.data_table) group.append(s("desc", { text: c.data_table.map((row) => row.join(", ")).join("; ") }));
+  return group;
+}
+
+/** A table as a real table: header cells carry their scope so a screen reader announces the column or row a cell sits under. */
+export function tableNode(c: Command): HTMLElement {
+  const laid = c.table!;
+  const grid = h("table", { class: "slide-table spt-table", attrs: { "aria-label": c.accessibility.alt_text || "Table" }, css: { "table-layout": "fixed", width: c.bounds.width + "px", height: c.bounds.height + "px" } },
+    h("colgroup", {}, ...laid.cols.map((w) => h("col", { css: { width: w + "px" } }))));
+  const rows: HTMLTableRowElement[] = laid.rows.map((hh) => { const tr = h("tr", { css: { height: hh + "px" } }) as HTMLTableRowElement; grid.append(tr); return tr; });
+  for (const cell of [...laid.cells].sort((a, b) => a.r - b.r || a.c - b.c)) {
+    const node = h(cell.header ? "th" : "td", { text: cell.text, attrs: { rowspan: cell.rowspan > 1 ? cell.rowspan : null, colspan: cell.colspan > 1 ? cell.colspan : null,
+      scope: cell.header === "col" ? (cell.colspan > 1 ? "colgroup" : "col") : cell.header === "row" ? "row" : null, "data-r": cell.r, "data-c": cell.c },
+      css: { "background-color": cell.fill ?? "transparent", color: cell.color, "font-weight": cell.bold ? "700" : "400", "font-style": cell.italic ? "italic" : "normal",
+        "text-decoration": cell.underline ? "underline" : "none", "text-align": cell.align, "vertical-align": cell.valign === "middle" ? "middle" : cell.valign, "font-size": cell.size + "px",
+        border: cell.border.all ? `1px solid ${cell.border.all}` : "0", "border-bottom": cell.border.all ? `1px solid ${cell.border.all}` : cell.border.bottom ? `1.5px solid ${cell.border.bottom}` : cell.border.row_rules ? "1px solid #dde3e8" : "0" } });
+    rows[cell.r]!.append(node);
+  }
+  return grid;
 }
 
 /** An object's content with its opacity, cut to the revealed part. */
@@ -238,7 +355,12 @@ function body(c: Command): SVGElement {
     const [x, width] = part(c.reveal[0], c.bounds.width), [y, height] = part(c.reveal[1], c.bounds.height);
     inner = s("svg", { attrs: { x, y, width, height, viewBox: `${x} ${y} ${width} ${height}`, overflow: "hidden" } }, inner);
   }
-  return s("g", { attrs: { opacity, "data-body": "" } }, inner);
+  const defs: SVGElement[] = [];
+  const filter = effectFilter(c.style, c.bounds.width, c.bounds.height, defs);
+  const shown = filter ? s("g", { attrs: { filter } }, inner) : inner;
+  const mirror = c.style["reflection"] ? reflected(c.style["reflection"], content(c), c.bounds.width, c.bounds.height, defs) : undefined;
+  const blend = blendOf(c.style);
+  return s("g", { attrs: { opacity, "data-body": "" }, css: blend ? { "mix-blend-mode": blend } : undefined }, ...defs, shown, ...(mirror ? [mirror] : []));
 }
 export const place = (c: Command, { x, y }: Bounds): string => {
   const t = c.transform;

@@ -11,7 +11,7 @@ export interface Tab {
   generation:string; revision:number; title:string; name:string; save:SaveState;
   dirty:boolean; presenting:boolean; canReveal:boolean; view:View;
 }
-interface Layout {active:string;tabs:Tab[];recent:string[];warnings:string[]}
+interface Layout {active:string;tabs:Tab[];recent:string[];warnings:string[];launched?:boolean}
 interface Hooks {
   capture():View;
   mount(state:State,view:View):void;
@@ -195,7 +195,7 @@ export function documentTabs(editor:Editor,hooks:Hooks){
       const updated=await api.post<Tab>("/saved",{...guard,name,detached});
       Object.assign(t,updated);errors.delete(sid);
       const state=cached.get(sid);if(state)state.tab=updated;
-      editor.message((dest||t.save.destination?"Saved ":"Download started · ")+name);
+      editor.message((dest||t.save.destination?"File saved · ":"Download started · ")+name);
       return true;
     } catch(e){
       if((e as Error).name!=="AbortError"){
@@ -309,12 +309,14 @@ export function documentTabs(editor:Editor,hooks:Hooks){
     void fetch("/api/workspace",{method:"POST",keepalive:true,headers:{"X-SLAI-Spt":"1","Content-Type":"application/json"},
       body:JSON.stringify({generation:current(),view:hooks.capture()})}).catch(()=>{});
   });
+  let launched=false;
   async function start(){
     const layout=await root.get<Layout>("/workspace");
+    launched=Boolean(layout.launched);
     sync(layout);await mount(layout.active);
     return layout.warnings.join(" ");
   }
-  return {start,record,save,saveAll,dirty,create,open,reopen,adopt,schedule,active:selected,
+  return {start,record,save,saveAll,dirty,create,open,reopen,adopt,schedule,select,launched:()=>launched,active:selected,
     typing(value:boolean){if(value!==typing){typing=value;paint();}},
     update(status:SaveState){
       const t=find(status.generation);

@@ -21,7 +21,7 @@ PATH_PROPERTIES = frozenset({"path_x", "path_y", "path_turn"})
 # typing is the share of a text box's letters, words or lines (the track's `unit`) that show.
 MOTION_PROPERTIES = frozenset({"shift_x", "shift_y", "zoom", "spin", "reveal_x", "reveal_y", "typing"}) | PATH_PROPERTIES
 PROPERTIES = frozenset({"opacity", "x", "y", "width", "height", "rotation", "scale_x",
-                        "scale_y", "visible", "fill_color"}) | MOTION_PROPERTIES | COLORS | DISCRETE | set(RANGES) | {"geometry"}
+                        "scale_y", "visible", "fill_color"}) | MOTION_PROPERTIES | COLORS | DISCRETE | set(RANGES) | {"geometry", "paint"}
 BASIC_EASINGS = frozenset({"linear", "step", "ease", "ease-in", "ease-out", "ease-in-out"})
 # Overshoot, wind-up, bounce and spring; older versions of SPT do not know them.
 EASINGS = BASIC_EASINGS | frozenset(LEG_EASINGS)
@@ -30,6 +30,9 @@ TRIGGERS = frozenset({"absolute", "on-click", "with-previous", "after-previous"}
 
 def _value(value, prop):
     if prop == "geometry": return checked_geometry(value)
+    if prop == "paint":
+        from .spt_paint import check_paint
+        return check_paint(value)
     if prop == "font_family":
         if not isinstance(value,str) or not re.fullmatch(r"[\w .-]{1,80}",value):
             raise ValidationError("Invalid font family.")
@@ -55,7 +58,7 @@ def _value(value, prop):
 
 def validate_track(track, *, object_ids, max_keyframes=100_000):
     allowed = {"id", "target_id", "property", "keyframes", "easing", "delay", "duration",
-               "repeat", "fill", "composition", "trigger", "order", "effect", "sound", "motion", "pivot", "direction", "space", "curve", "crossfade", "relative", "morph", "unit", "cursor"}
+               "repeat", "fill", "composition", "trigger", "order", "effect", "sound", "motion", "pivot", "direction", "space", "curve", "crossfade", "relative", "morph", "unit", "cursor", "muted", "sync"}
     if not isinstance(track, dict) or set(track) - allowed or not {"id", "target_id", "property", "keyframes"} <= set(track):
         raise ValidationError("invalid animation track fields")
     require_id(track["id"], "track id"); require_id(track["target_id"], "animation target")
@@ -94,9 +97,14 @@ def validate_track(track, *, object_ids, max_keyframes=100_000):
     if prop=="geometry" and len(frames)>128: raise ValidationError("At most 128 outline keyframes.")
     previous = -1.0
     clean = []
+    key_ids = set()
     for frame in frames:
-        if not isinstance(frame, dict) or set(frame)-{"easing","curve"} != {"offset","value"}:
+        if not isinstance(frame, dict) or set(frame)-{"easing","curve","id"} != {"offset","value"}:
             raise ValidationError("keyframe requires offset and value")
+        if "id" in frame:
+            require_id(frame["id"], "key id")
+            if frame["id"] in key_ids: raise ValidationError("key ids must be unique within a track")
+            key_ids.add(frame["id"])
         offset = finite(frame["offset"], "keyframe offset", minimum=0, maximum=1)
         if offset <= previous: raise ValidationError("keyframe offsets must be strictly increasing")
         previous = offset
@@ -124,6 +132,10 @@ def validate_track(track, *, object_ids, max_keyframes=100_000):
                 raise ValidationError("This morph crosses itself or collapses between keys.")
     if prop == "visible" and easing != "step":
         raise ValidationError("discrete animation properties require step easing")
+    if type(track.get("muted", False)) is not bool:
+        raise ValidationError("muted is true or false")
+    if "sync" in track and (not isinstance(track["sync"], str) or not 0 < len(track["sync"]) <= 40):
+        raise ValidationError("a synchronized group has a short name")
     if type(track.get("order", 0)) is not int:
         raise ValidationError("animation order must be an integer")
     out = deepcopy(track)
@@ -137,7 +149,7 @@ def validate_track(track, *, object_ids, max_keyframes=100_000):
                 "keyframes": clean})
     if out["fill"] not in {"none", "forwards", "backwards", "both"} or out["composition"] not in {"replace", "add"}:
         raise ValidationError("unsupported animation fill/composition")
-    if out["composition"] == "add" and prop in DISCRETE | COLORS | {"geometry"}:
+    if out["composition"] == "add" and prop in DISCRETE | COLORS | {"geometry", "paint"}:
         raise ValidationError("discrete animation properties cannot be additive")
     return out
 

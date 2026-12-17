@@ -13,6 +13,7 @@
 <body>
   <div class="app-frame">
     <header class="app-top">
+      <button id="homeBtn" class="tbtn" type="button" data-glyph="home" aria-label="Home" title="Home: recovered work, latest and favorite presentations" aria-pressed="false"></button>
       <button id="menu" class="tbtn" type="button" data-glyph="menu" data-ico="sandwich" aria-label="Menu" title="Menu" aria-haspopup="menu"></button>
       <button id="saveDeck" class="tbtn" type="button" data-glyph="save" data-ico="save" aria-label="Save .spt" title="Save .spt (Ctrl+S)"><span id="dirty" class="dirty-dot" hidden></span></button>
       <button id="undo" class="tbtn" type="button" data-glyph="undo" data-ico="undo" aria-label="Undo" title="Undo (Ctrl+Z)"></button>
@@ -30,6 +31,7 @@
     <nav class="app-ribbon" aria-label="Tools">
       <div class="ribbon-tabs" role="tablist">
         <button class="ribbon-tab" type="button" role="tab" aria-controls="tabHome" aria-selected="true">Home</button>
+        <button class="ribbon-tab" type="button" role="tab" aria-controls="tabData">Data</button>
         <button class="ribbon-tab" type="button" role="tab" aria-controls="tabDesign">Design</button>
         <button class="ribbon-tab" type="button" role="tab" aria-controls="tabTransition">Transition</button>
         <button class="ribbon-tab" type="button" role="tab" aria-controls="tabSound">Sound</button>
@@ -56,6 +58,12 @@
         </div>
         <div class="ribbon-group">
           <div class="ribbon-controls">
+            <button class="rbtn" type="button" id="findText" data-glyph="search" title="Find and replace words (Ctrl+F, Ctrl+H)">Find</button>
+          </div>
+          <span class="ribbon-label">Text</span>
+        </div>
+        <div class="ribbon-group">
+          <div class="ribbon-controls">
             <button class="rbtn" type="button" id="copyObjects" data-glyph="copy">Copy</button>
             <button class="rbtn" type="button" id="paste" data-glyph="paste">Paste</button>
             <button class="rbtn" type="button" id="deleteObject" data-glyph="trash">Delete</button>
@@ -72,6 +80,36 @@
             <button class="rbtn" type="button" id="motionPath" data-glyph="chevron-right">Motion path</button>
           </div>
           <span class="ribbon-label">Object</span>
+        </div>
+      </div>
+      <div class="ribbon-panel" id="tabData" role="tabpanel" hidden>
+        <div class="ribbon-group">
+          <div class="ribbon-controls">
+            <button class="rbtn" type="button" id="insertChart" data-glyph="database" title="Insert a column, bar, line, area, pie, donut, scatter, radar or heatmap chart">Chart</button>
+            <button class="rbtn" type="button" id="editChart" data-glyph="edit" title="Change the data and options of the chosen chart" disabled>Chart data</button>
+          </div>
+          <span class="ribbon-label">Chart</span>
+        </div>
+        <div class="ribbon-group">
+          <div class="ribbon-controls">
+            <button class="rbtn" type="button" id="insertTable" data-glyph="grid" title="Insert a table">Table</button>
+            <button class="rbtn" type="button" id="editTable" data-glyph="edit" title="Merge, split, format and fill the chosen table" disabled>Edit table</button>
+          </div>
+          <span class="ribbon-label">Table</span>
+        </div>
+        <div class="ribbon-group">
+          <div class="ribbon-controls">
+            <button class="rbtn" type="button" id="insertDiagram" data-glyph="repeat" title="Insert a hierarchy, process, timeline, cycle, pyramid, matrix or relationship diagram">Diagram</button>
+            <button class="rbtn" type="button" id="editDiagram" data-glyph="edit" title="Change the text and arrangement of the chosen diagram" disabled>Edit diagram</button>
+          </div>
+          <span class="ribbon-label">Diagram</span>
+        </div>
+        <div class="ribbon-group">
+          <div class="ribbon-controls">
+            <button class="rbtn" type="button" id="connectTool" data-glyph="link" aria-pressed="false" title="Join two objects with a line that follows them. Choose two objects first, or click them one after the other.">Connector</button>
+            <span id="connectorHint" class="muted" role="status" hidden></span>
+          </div>
+          <span class="ribbon-label">Connect</span>
         </div>
       </div>
       <div class="ribbon-panel" id="tabDesign" role="tabpanel" hidden>
@@ -287,13 +325,40 @@
             <button id="timeClose" class="push">Close</button>
           </div>
           <div class="row">
-            <label class="record"><input type="checkbox" id="timeRecord"> Edit keyframes</label>
+            <label class="record" title="Off: changes edit the object itself. On: changes at the playhead become keys."><input type="checkbox" id="timeRecord"> Record keys</label><span id="timeMode" class="mode-badge" role="status">Base editing</span>
             <select id="timeProp" aria-label="Property"></select>
             <label>Value <input id="timeKey" type="text"></label><input id="timeColor" type="color" aria-label="Key color" hidden>
             <button id="timeAdd">Set key</button><button id="timeDuplicate">Duplicate</button><button id="timeDelete">Delete key</button>
             <label>Move to (s)<input type="number" id="timeNew" min="0" step="0.01"></label><button id="timeMove">Move key</button>
-            <button id="timeSingle">Play track</button><button type="button" id="timeMorph">Create Morph</button><button id="vertices">Vertices</button>
+            <button id="timeSingle">Play track</button><button type="button" id="timePath" title="Change where the motion path goes">Edit path</button><button type="button" id="timeConvert" title="Turn the motion path into x and y keys. It looks exactly the same; Undo brings the path back.">Path → keys</button><button type="button" id="timeToPath" title="Turn relative x and y keys into a motion path, when they map exactly">Keys → path</button><button type="button" id="timeMorph">Create Morph</button><button id="vertices">Vertices</button>
           </div>
+          <div class="row" id="keyTools" role="group" aria-label="Selected keys">
+            <span id="keyCount" role="status">No keys selected</span>
+            <button type="button" id="keySelectAll" title="Select every key of the selected object (Ctrl+A)">Select all</button><button type="button" id="keyClear">Clear</button>
+            <label>Shift <input type="number" id="keyShift" step=".05" value="0.25"> s</label><button type="button" id="keyShiftApply">Shift keys</button>
+            <label>Stretch × <input type="number" id="keyStretch" step=".05" min=".05" value="1.5"></label><button type="button" id="keyStretchApply" title="Scale the time between the selected keys, from the earliest one. Alt-drag does the same.">Stretch</button>
+            <button type="button" id="keyReverse" title="Mirror the selected keys in time">Reverse</button>
+            <button type="button" id="keyCopy" title="Copy the selected keys (Ctrl+C)">Copy</button><button type="button" id="keyPaste" title="Paste at the playhead on the selected object (Ctrl+V)">Paste</button>
+            <select id="pastePlacement" aria-label="Paste placement"><option value="absolute">Absolute values</option><option value="relative">Relative to the object</option></select>
+            <span class="seg" role="group" aria-label="Segment after the selected keys"><button type="button" id="segHold" title="Hold the value until the next key">Hold</button><button type="button" id="segLinear">Linear</button><button type="button" id="segSmooth">Smooth</button><button type="button" id="segCustom" title="Use the cubic handles under Timing, easing and anchors">Curve</button></span>
+            <label><input type="checkbox" id="keyReplace"> Replace on collision</label><label><input type="checkbox" id="keySync" checked> Move synchronized tracks together</label>
+          </div>
+          <div class="row" id="timeNav" role="group" aria-label="Preview, snapping and reuse">
+            <button type="button" id="keyPrev" title="Playhead to the previous key">⏮ Key</button><button type="button" id="keyNext" title="Playhead to the next key">Key ⏭</button>
+            <label><input type="checkbox" id="loopOn"> Loop</label><label><input type="number" id="loopIn" step=".1" min="0" value="0" aria-label="Loop from"> to <input type="number" id="loopOut" step=".1" min="0" value="3" aria-label="Loop to"> s</label><button type="button" id="loopSel">Use selection</button>
+            <label title="Play only the selected object"><input type="checkbox" id="isolateObj"> Isolate object</label>
+            <span class="seg" role="group" aria-label="Snap to">Snap: <label><input type="checkbox" id="snapKeys" checked> keys</label><label><input type="checkbox" id="snapHead" checked> playhead</label><label><input type="checkbox" id="snapGrid"> grid</label>
+              <select id="gridSize" aria-label="Time grid"><option value=".05">0.05 s</option><option value=".1">0.1 s</option><option value=".25" selected>0.25 s</option><option value=".5">0.5 s</option><option value="1">1 s</option></select></span>
+            <input type="search" id="timeFilter" placeholder="Filter rows" aria-label="Filter rows by object or property">
+          </div>
+          <details id="timeReuse"><summary>Presets and Animation Painter</summary>
+            <div class="row">
+              <select id="presetPick" aria-label="Motion preset"><option>slide-in-left</option><option>slide-in-right</option><option>slide-in-top</option><option>slide-in-bottom</option><option>fade-in</option><option>fade-out</option><option>pop</option><option>pulse</option><option>shake</option><option>swing</option><option>spin</option></select>
+              <span id="presetProps"></span><label>Speed × <input type="number" id="presetSpeed" step=".1" min=".1" max="10" value="1"></label>
+              <button type="button" id="presetApply" title="Add the preset as editable keys on the selected objects, starting at the playhead">Add preset</button>
+              <button type="button" id="painter" title="Select the object to copy from, then Shift-click the others">Paint motion from first selected</button>
+            </div>
+          </details>
           <details id="timeSettings"><summary>Timing, easing and anchors</summary>
             <div class="row">
               <label>Duration <input type="number" id="timeDuration" step=".05" min=".05" max="86400" value="3"></label>
@@ -388,11 +453,25 @@
           <details class="rsec" id="objectsSection" open>
             <summary data-glyph="copy" data-ico="r-layers">Objects <span id="count" class="muted"></span></summary>
             <div class="rbody">
-              <select id="objects" multiple size="4" aria-label="Objects on slide"></select>
+              <div class="layers">
+                <div class="layers-bar">
+                  <input type="search" id="layerSearch" placeholder="Find an object" aria-label="Find an object on this slide" autocomplete="off">
+                  <button type="button" class="btn small" id="layerIsolate" aria-pressed="false" title="Fade everything except the chosen objects while you work">Isolate</button>
+                </div>
+                <div id="layerNote" class="muted" aria-live="polite"></div>
+                <div id="layers" class="layer-tree" role="tree" aria-multiselectable="true" aria-label="Objects on this slide, front first. Alt+Up and Alt+Down move the chosen one."></div>
+              </div>
               <div id="objectForm" class="rbody" hidden>
                 <label class="field">Object name<input id="objectName" data-edit type="text" required></label>
                 <label class="field" id="textRow">Text<textarea id="objectText" data-edit rows="3"></textarea></label>
-                <label class="field" id="shapeRow">Shape<select id="shape" data-edit><option>rectangle</option><option>ellipse</option><option>triangle</option></select></label>
+                <div id="dataRow" class="rbody" hidden>
+                  <div id="dataSummary" class="rbody"></div>
+                  <div id="connectorForm" class="rbody" hidden aria-label="Connector settings"></div>
+                </div>
+                <div id="shapeRow" class="rbody">
+                  <div class="field-row"><button class="btn small" type="button" id="shapeChange">Change shape…</button><button class="btn small" type="button" id="shapeOutline" title="Keep the outline and edit its vertices; it loses its settings">Edit outline</button><button class="btn small" type="button" id="shapeKeep" title="Keep this outline to insert again, in any presentation">Save as my shape</button></div>
+                  <div id="shapeParams" class="rbody" hidden aria-label="Shape settings"></div>
+                </div>
                 <div class="field-row">
                   <label class="field">X (pt)<input id="x" data-edit type="number" step="any" required></label>
                   <label class="field">Y (pt)<input id="y" data-edit type="number" step="any" required></label>
@@ -438,6 +517,7 @@
                   <label class="field">Stroke width<input type="number" min="0" max="1000" step="any" id="stroke_width" data-edit></label>
                 </div>
                 <label class="field">Opacity<input type="number" min="0" max="1" step=".05" id="opacity" data-edit></label>
+                <div id="styleTools" class="style-tools" hidden></div>
                 <div class="row" id="cropRow"><button class="btn small" type="button" id="cropImageField">Crop picture</button></div>
                 <div class="row"><button class="btn small" type="button" id="motionPathField">Motion path…</button></div>
                 <label class="field">Alt text<input id="altText" data-edit type="text"></label>
@@ -489,6 +569,18 @@
         </div>
       </aside>
     </div>
+
+    <section id="home" class="home" aria-label="Home" hidden>
+      <div class="home-bar">
+        <h1>Home</h1>
+        <input id="homeSearch" type="search" placeholder="Search presentations" aria-label="Search presentations" autocomplete="off">
+        <button id="homeNew" class="btn small primary" type="button">New blank</button>
+        <button id="homeTemplates" class="btn small" type="button" title="Start from a template">Templates</button>
+        <button id="homeOpen" class="btn small" type="button" title="Open one or more .spt files">Open…</button>
+        <label class="home-startup"><input id="homeStartup" type="checkbox" checked> Show on start</label>
+      </div>
+      <div id="homeBody" class="home-body"></div>
+    </section>
 
     <footer class="app-status">
       <button type="button" id="uploads" aria-controls="uploadsPanel" aria-expanded="false" class="btn small ghost" data-glyph="upload">Uploads</button>

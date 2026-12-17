@@ -58,6 +58,7 @@ def _schedule(timeline, time_seconds, event_history, reduced_motion, *, automati
     pending = iter(t for t in clicks if t <= now)
     previous_start = previous_end = finished = 0.0
     for track in sorted(timeline["tracks"], key=lambda item: item.get("order", 0)):
+        if track.get("muted"): continue       # a muted track is left out of playback, build order included; it stays in the file
         trigger = track.get("trigger", "absolute")
         if trigger == "on-click": anchor = finished if automatic else next(pending, None)
         elif trigger == "with-previous": anchor = previous_start

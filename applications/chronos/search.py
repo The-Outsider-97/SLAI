@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Sequence
 
 from . import rules as R
-from .heur import Ctx, STYLES, STYLE_MOVES, build_plan, evaluate, random_plan
+from .heur import Ctx, STYLES, STYLE_MOVES, build_plan, evaluate, random_plan, score_move
 from .opponent import OpponentModel
 from .rules import Move, State
 
@@ -159,6 +159,33 @@ def _allowed_label(label: str, styles: Sequence[str]) -> tuple[str, str]:
     return styles[0], f"built as {label}"
 
 
+def with_cavalry(ctx: Ctx, plan: list[Move], style: str) -> list[Move]:
+    """``plan`` with one more (or, when the plan is as long as it may be, a weaker move replaced by) move of the side's best-placed Cavalry; ``[]`` when there is none
+    to add. The result is a legal plan whenever ``plan`` is."""
+    state = ctx.state
+    planned = {p for p, _ in plan}
+    targets = {d for _, d in plan}
+    best: tuple[float, int, int] | None = None
+    for p in ctx.alive:
+        if state.kinds[p] != R.CAVALRY or p in planned:
+            continue
+        for d in ctx.dests[p]:
+            if d not in targets:
+                value = score_move(ctx, style, p, d)
+                if best is None or value > best[0]:
+                    best = (value, p, d)
+    if best is None:
+        return []
+    _, piece, dst = best
+    _, high = R.required_moves(state, ctx.side)
+    if len(plan) < high:
+        return [*plan, (piece, dst)]
+    weakest = min((i for i, (p, _) in enumerate(plan) if state.kinds[p] != R.STRATEGOS), key=lambda i: score_move(ctx, style, plan[i][0], plan[i][1]), default=None)
+    if weakest is None:
+        return []
+    return [*plan[:weakest], (piece, dst), *plan[weakest + 1:]]
+
+
 def make_candidates(ctx: Ctx, styles: Sequence[str], per_style: int, rng: random.Random) -> list[Candidate]:
     """Candidate plans, every one carrying a style from ``styles``. Emergency tactics (an immediate win, a forced first move) are built in their natural style and
     relabelled with ``Candidate.note`` when that style is not allowed; the quiet ``probe`` option exists only when ``probe`` is allowed."""
@@ -185,11 +212,12 @@ def make_candidates(ctx: Ctx, styles: Sequence[str], per_style: int, rng: random
         filler = build_plan(ctx, styles[0], rng, noise=0.0)
         tactical = []
         for piece in ctx.alive:
-            for dst, mid in R.reach(ctx.size, ctx.state.kinds[piece], ctx.state.pos[piece]):
-                blocker = ctx.state.cell[mid] if mid >= 0 else -1
-                target = ctx.state.cell[dst]
-                if (blocker >= 0 and R.owner_of(blocker) != ctx.side) or (target >= 0 and R.owner_of(target) != ctx.side):
-                    priority = (int(blocker >= 0 and ctx.state.kinds[blocker] == R.STRATEGOS) + int(target >= 0 and ctx.state.kinds[target] == R.STRATEGOS),
+            for dst, path in R.reach(ctx.size, ctx.state.kinds[piece], ctx.state.pos[piece]):
+                cap, cell = ctx.state.cap, ctx.state.cell
+                blockers = [cell[t] for t in path if cell[t] >= 0 and cell[t] // cap != ctx.side]
+                target = cell[dst]
+                if blockers or (target >= 0 and target // cap != ctx.side):
+                    priority = (int(any(ctx.state.kinds[b] == R.STRATEGOS for b in blockers)) + int(target >= 0 and ctx.state.kinds[target] == R.STRATEGOS),
                                 R.modifier(ctx.rules, dst))
                     tactical.append((priority, piece, dst))
         for _, piece, dst in sorted(tactical, reverse=True)[:8]:
@@ -231,6 +259,10 @@ def make_candidates(ctx: Ctx, styles: Sequence[str], per_style: int, rng: random
         for piece in ctx.alive:
             for dst in ctx.dests[piece]:
                 add([(piece, dst)] + [mv for mv in base if mv[0] != piece], "core_rush", tactic=True)
+    # The Cavalry scores nothing on the core, so the style heuristics seldom rank its moves first. They still block, contest and strike, so every style also gets a
+    # variant that spends one slot on the Cavalry's best move: the search then judges it by the exact simulation, not by the style's taste.
+    for style in styles:
+        add(with_cavalry(ctx, build_plan(ctx, style, rng, noise=0.0), style), style)
     if "probe" in styles:
         add(random_plan(ctx.state, ctx.side, rng, 1), "probe")                      # a quiet option on the table whenever the caller allows probing
     for _ in range(1, max(1, per_style)) if ctx.rules.tactical_delays else ():

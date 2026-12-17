@@ -133,6 +133,12 @@ def _validate(document, *, mode, limits, max_issues):
                 issues.append(Issue("error", "spt.reference", "a sound refers to a missing audio asset", f"/assets/{asset_id}"))
     if owners.keys() != all_ids:
         issues.append(Issue("error", "spt.reference", "every object must belong to a slide", "/elements"))
+    for eid, element in document["elements"].items():
+        if element["kind"] == "connector":
+            from .spt_connectors import references
+            for target in references(element["payload"]):
+                if owners.get(target) != owners.get(eid) or target == eid:
+                    issues.append(Issue("error", "spt.reference", "a connector joins objects on its own slide", f"/elements/{eid}/payload"))
     parents = {eid: e["parent_id"] for eid, e in document["elements"].items() if e["parent_id"] is not None}
     for eid, parent in parents.items():
         if owners.get(parent) != owners.get(eid):
