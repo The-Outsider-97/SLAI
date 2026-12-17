@@ -18,8 +18,16 @@ EXTENDED_ADDED = 10_000_000
 
 
 def _trainer():
-    import train_lantra
-    return train_lantra
+    try:
+        import train_lantra
+        return train_lantra
+    except ImportError:  # no torch / regex here: stub only the heavy model imports
+        for name in ("src.agents.language.modules.language_tokenizer", "src.agents.language.modules.language_transformer"):
+            module = types.ModuleType(name)
+            module.LanguageTokenizer = module.LanguageTransformer = object
+            sys.modules[name] = module
+        import train_lantra
+        return train_lantra
 
 
 @unittest.skipUnless(ORIGINAL.is_file() and EXTENDED.is_file(), "BPE vocab files not present")

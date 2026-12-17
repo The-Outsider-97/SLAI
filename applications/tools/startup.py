@@ -134,8 +134,6 @@ def input_files(app_dir: Path) -> list[Path]:
     for place in (app_dir / "src", tools / "web" / "src"):
         if place.is_dir():
             files += [f for f in place.rglob("*") if f.is_file() and "node_modules" not in f.parts]
-    if app_dir.name == "spt" and (tools / "web" / "shell").is_dir():
-        files += [f for f in (tools / "web" / "shell").rglob("*") if f.is_file() and "node_modules" not in f.parts]
     files += [f for f in (app_dir / "tsconfig.build.json", tools / "tsconfig.json") if f.is_file()]
     return sorted(files, key=lambda f: f.relative_to(app_dir.parent).as_posix())
 
@@ -143,7 +141,7 @@ def input_files(app_dir: Path) -> list[Path]:
 def client_inputs(app_dir: Path) -> dict[str, str]:
     """Path (relative to ``applications/``, with ``/``) -> SHA-256 of its bytes. ``build/record-build.mjs`` writes the same map to ``dist/build.json``;
     comparing by content means file times (clock differences, unpacked archives) cannot make a fresh build look stale."""
-    return {f.relative_to(app_dir.parent).as_posix(): hashlib.sha256(f.read_bytes().replace(b"\r\n", b"\n")).hexdigest() for f in input_files(app_dir)}
+    return {f.relative_to(app_dir.parent).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest() for f in input_files(app_dir)}
 
 
 def client_changes(app_dir: Path, client_dir: Path) -> list[str] | None:

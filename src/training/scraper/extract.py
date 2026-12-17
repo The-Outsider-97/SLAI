@@ -52,18 +52,12 @@ def extract_xml(data: bytes) -> Extracted:
             title = " ".join("".join(el.itertext()).split())
             break
     block_tags = {"p", "title", "article-title", "abstract", "sec", "para", "section", "li", "div"}
-    skip = {"ref-list", "back", "xref", "table-wrap", "fig", "script", "style",
-            "author-notes", "contrib-group", "aff"}  # author contact details are not article text
+    skip = {"ref-list", "back", "xref", "table-wrap", "fig", "script", "style"}
     out: list[str] = []
-    ocr: list[str] = []  # scanned PMC articles: the whole article as OCR text
 
     def walk(el):
         name = local(el.tag)
         if name in skip:
-            return
-        if name == "preformat" and el.get("preformat-type") == "pmc-ocr-text":
-            parts = re.split(r"\n\s*\n", "".join(el.itertext()))
-            ocr.extend(t for t in (" ".join(p.split()) for p in parts) if t)
             return
         if name in {"title", "article-title"}:
             t = " ".join("".join(el.itertext()).split())
@@ -79,7 +73,7 @@ def extract_xml(data: bytes) -> Extracted:
             walk(child)
 
     walk(root)
-    text = "\n\n".join(ocr or [x for x in out if x])  # OCR text already includes any abstract
+    text = "\n\n".join(x for x in out if x)
     return Extracted(title, text, "xml-etree")
 
 
@@ -289,7 +283,7 @@ class ScanResult:
     reason: str = ""
 
 
-def scan(text: str, *, max_pii_per_10k_words: float = 8.0, min_pii_hits: int = 5) -> ScanResult:
+def scan(text: str, *, max_pii_per_10k_words: float = 8.0) -> ScanResult:
     """Secrets reject the document; dense PII rejects it; a few emails/phones (typical of prose or
     reference works) pass. Injection phrases are counted and (outside quotes) reject only when
     repeated: such text is data and never reaches an agent as an instruction."""
@@ -310,9 +304,8 @@ def scan(text: str, *, max_pii_per_10k_words: float = 8.0, min_pii_hits: int = 5
     # random runs passes Luhn. One or two hits therefore prove nothing; a leaked-ID dataset has many.
     if pii.get("ssn", 0) >= 3 or pii.get("card", 0) >= 3:
         return ScanResult(secrets, pii, inj, True, "government-id/payment-card-like numbers")
-    if sum(pii.values()) >= min_pii_hits and density > max_pii_per_10k_words:  # a few hits prove nothing in a short text
-        kinds = ", ".join(f"{k}={v}" for k, v in sorted(pii.items()))
-        return ScanResult(secrets, pii, inj, True, f"dense personal data ({density:.1f}/10k words; {kinds})")
+    if density > max_pii_per_10k_words:
+        return ScanResult(secrets, pii, inj, True, f"dense personal data ({density:.1f}/10k words)")
     if inj >= 3:
         return ScanResult(secrets, pii, inj, True, "repeated prompt-injection phrasing")
     return ScanResult(secrets, pii, inj, False)

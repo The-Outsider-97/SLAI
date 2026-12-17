@@ -26,7 +26,6 @@ Academic References:
 import inspect
 import pickle
 import random
-import time
 import numpy as np # type: ignore
 import torch # type: ignore
 
@@ -215,13 +214,6 @@ class AdaptiveAgent(BaseAgent):
             self.learning_guidance_prefix = str(self.agent_config.get("learning_guidance_prefix", "learning:guidance"))
             self.consume_learning_guidance = bool(self.agent_config.get("consume_learning_guidance", True))
             self.learning_guidance_min_evidence = int(self.agent_config.get("learning_guidance_min_evidence", 3))
-
-            self.consume_prediction_advisory = bool(self.agent_config.get("consume_prediction_advisory", False))
-            self.prediction_advisory_prefix = str(self.agent_config.get("prediction_advisory_prefix", "prediction:advisory"))
-            self.prediction_advisory_tenant = str(self.agent_config.get("prediction_advisory_tenant", "default"))
-            self.prediction_advisory_targets = dict(self.agent_config.get("prediction_advisory_targets", {}))
-            self.prediction_advisory_max_age_seconds = float(self.agent_config.get("prediction_advisory_max_age_seconds", 86400))
-            self.current_prediction_advisory: Optional[Dict[str, Any]] = None
         except (TypeError, ValueError) as exc:
             raise InvalidConfigurationValueError(
                 "Failed to parse adaptive_agent configuration values.",
@@ -232,7 +224,6 @@ class AdaptiveAgent(BaseAgent):
             ) from exc
 
         ensure_positive(self.learning_guidance_min_evidence, "learning_guidance_min_evidence", component="adaptive_agent")
-        ensure_positive(self.prediction_advisory_max_age_seconds, "prediction_advisory_max_age_seconds", component="adaptive_agent")
         ensure_positive(self.state_dim, "state_dim", component="adaptive_agent")
         ensure_positive(self.num_actions, "num_actions", component="adaptive_agent")
         ensure_positive(self.num_handlers, "num_handlers", component="adaptive_agent")
@@ -633,25 +624,12 @@ class AdaptiveAgent(BaseAgent):
                 },
             }
     
-            self._enqueue_learning_signal(signal)
-
-    def _enqueue_learning_signal(self, signal: Mapping[str, Any]) -> None:
-        """Add one signal to LearningAgent's inbox, which is a list it claims atomically.
-
-        ``SharedMemory.append`` stores a new version of the key, so using it here replaced the list with
-        the latest signal and left the inbox unreadable.
-        """
-        key = self.learning_signal_inbox_key
-        swap = getattr(self.shared_memory, "compare_and_swap", None)
-        if not callable(swap):
-            self.shared_memory.set(key, [*(self.shared_memory.get(key) or []), dict(signal)])
-            return
-        for _ in range(16):
-            current = self.shared_memory.get(key)
-            pending = current if isinstance(current, list) else ([dict(current)] if isinstance(current, Mapping) else [])
-            if swap(key, current, [*pending, dict(signal)]):
-                return
-        logger.warning("Learning signal inbox stayed busy; one outcome signal was dropped")
+            if hasattr(self.shared_memory, "append"):
+                self.shared_memory.append(self.learning_signal_inbox_key, signal)
+            else:
+                pending = list(self.shared_memory.get(self.learning_signal_inbox_key) or [])
+                pending.append(signal)
+                self.shared_memory.set(self.learning_signal_inbox_key, pending)
 
     # ------------------------------------------------------------------
     # Core execution
@@ -719,9 +697,6 @@ class AdaptiveAgent(BaseAgent):
             selected_skills=selected_skills,
             per_skill_rewards=per_skill_rewards,
         )
-        if getattr(self, "current_prediction_advisory", None) is not None:
-            summary["prediction_advisory"] = {key: self.current_prediction_advisory[key]
-                                              for key in ("forecast_id", "reliability", "forecast_current")}
         self.last_episode_summary = summary
         self.task_history.append(summary)
         self._publish_report(summary)
@@ -748,10 +723,6 @@ class AdaptiveAgent(BaseAgent):
 
     def _prepare_task_context(self, task_payload: Mapping[str, Any]) -> None:
         context = dict(task_payload.get("context", {}))
-        self.current_prediction_advisory = self._get_prediction_advisory()
-        if self.current_prediction_advisory is not None:
-            # Kept out of the environment context and goal embedding, which must not vary with publication times.
-            self.current_task_context = {**context, "prediction_advisory": self.current_prediction_advisory}
         context_setter = getattr(self.env, "set_task_context", None)
         
         if callable(context_setter):
@@ -799,13 +770,6 @@ class AdaptiveAgent(BaseAgent):
             selected = int(next(iter(self.skills.keys())))
     
         if not self.consume_learning_guidance:
-            return selected
-
-        # Drifting forecasts mean conditions changed, so evidence gathered earlier is not applied.
-        # The policy's own choice stands either way; an advisory never selects a skill.
-        advisory = getattr(self, "current_prediction_advisory", None)
-        if advisory is not None and advisory.get("reliability") == "degraded":
-            logger.info("Learned skill guidance withheld | task_type=%s reason=degraded_forecasts", self.current_task_type)
             return selected
     
         guidance = self._get_learning_guidance()
@@ -891,27 +855,6 @@ class AdaptiveAgent(BaseAgent):
             return None
     
         return dict(guidance)
-
-    def _get_prediction_advisory(self) -> Optional[Dict[str, Any]]:
-        """A recent Prediction advisory for this task's target, or ``None``."""
-        if not getattr(self, "consume_prediction_advisory", False):
-            return None
-        task_type = str(self.current_task_type or self.default_task_type)
-        target = str(self.prediction_advisory_targets.get(task_type, task_type))
-        key = f"{self.prediction_advisory_prefix}:{self.prediction_advisory_tenant}:{target}"
-        try:
-            advisory = self.shared_memory.get(key)
-            if not isinstance(advisory, Mapping) or advisory.get("schema") != "slai.prediction.advisory.v1":
-                return None
-            if advisory.get("tenant_id") != self.prediction_advisory_tenant or advisory.get("target_id") != target:
-                return None
-            now = time.time()
-            if not -60.0 <= now - float(advisory["published_epoch"]) <= self.prediction_advisory_max_age_seconds:
-                return None
-            return {**advisory, "forecast_current": float(advisory["valid_until_epoch"]) >= now}
-        except Exception as exc:
-            logger.warning("Prediction advisory unavailable | type=%s", type(exc).__name__)
-            return None
 
     def _execute_skill_rollout(
         self,

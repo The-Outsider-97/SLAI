@@ -18,7 +18,6 @@ applications/tools/
   web/
     slai-ui.css                                              the one stylesheet
     src/ dom.ts util.ts api.ts icons.ts theme.ts ui.ts math3d.ts   the client kit (strict TypeScript)
-    shell.css  shell/shell.ts                                SLAI Writer's editor chrome: top bar, ribbon, side panels
   build/build-static.mjs                                     builds any application's client
   tests/  tests_ts/  typings/                                84 Python tests, 42 TypeScript tests
 ```
@@ -49,7 +48,7 @@ applications/tools/
   and `no-store`. Pages therefore contain no inline script or style; code sets styles through `style.setProperty`.
 * Caps request size, answers every error as `{"ok": false, "error": {"code", "message", "hint?", "details?"}}` and every success
   as `{"ok": true, "data": ...}`, and never writes what a person plans or writes to its log.
-* Serves the application's `dist/`, the shared stylesheets at `/tools/slai-ui.css` and `/tools/shell.css`, and images and sounds at `/assets/...`
+* Serves the application's `dist/`, the shared stylesheet at `/tools/slai-ui.css`, and images and sounds at `/assets/...`
   (the application's own `assets/` first, then `applications/assets`).
 * Shuts down cleanly on Ctrl+C, Ctrl+Break or SIGTERM.
 * Reads a raw upload with `req.bytes(limit)` (once, refused above `limit` with 413) and lets a response set several cookies through
@@ -84,18 +83,6 @@ so it can import the kit by relative path, with no bundler):
 | `icons` | `glyph(name)`, an inline-SVG set that follows `currentColor`, `registerGlyph` for an application's own, `assetIcon(url)`. |
 | `theme` | `applyAppearance`, `appearanceControls` (theme, text size 85–140 %, reduce motion) and `normaliseAppearance`. |
 | `ui` | `toast`, `openDialog`, `confirmDialog`, `promptDialog`, `openMenu` (menus opened inside a dialog stay inside it), `copyText`, `saveBlob`. |
-
-### Editor chrome (`web/shell.css`, `web/shell/shell.ts`)
-
-For applications that edit a document and should look like SLAI Writer: a top bar, ribbon tabs with labelled groups, side
-panels that fold to icon rails, a status bar, and the light/dark switch. The page supplies the markup (see
-`applications/spt/src/client/index.html`); `mountIcons`, `themeToggle`, `ribbonTabs` and `sidePanel` add the behaviour. Menus,
-dialogs, toasts and appearance settings stay in `web/src`.
-
-`shell.ts` sits outside `web/src` so that `--check` does not expect it from applications that never import it. An application
-that uses it adds `"../tools/web/shell/**/*.ts"` to the `include` of its `tsconfig.build.json`. To show Writer's design
-pictures, put `applications/slai_writer/assets` in `ServerOptions.asset_dirs`; without that folder the outline glyphs are used.
-The shell is exercised by the browser tests in `tests/presentation_formats/test_spt_studio.py`.
 
 ## Building and testing
 
@@ -143,9 +130,6 @@ Not done, deliberately: both applications work and are tested, and moving them i
 its own. The duplicated pieces are `tools/build-static.mjs` (identical apart from names), `src/client/dom.ts` and `ui.ts`
 (Reader), `src/client/api.ts` (SciCal), the token/cookie/Origin/CSP handling in each Python service, and the appearance
 controls. Each can move to the kit one module at a time, with that application's existing tests as the safety net.
-
-SLAI Writer likewise still has its own copy of the chrome that `web/shell` offers (`shell.ts`, `editor.css`, `dico.ts`). SPT is
-the first application on the shared version.
 
 ## Known limitations
 

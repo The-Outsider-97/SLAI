@@ -164,9 +164,8 @@ export type MenuEntry = MenuItem | "separator";
 
 let closeOpenMenu: (() => void) | null = null;
 
-/** Open a popup menu next to `anchor`. Arrow keys move, Enter/Space choose, Escape or an outside click closes and returns focus.
- *  `at` opens it at a point (a right-click) instead; `anchor` still gets the focus back. */
-export function openMenu(anchor: HTMLElement, entries: MenuEntry[], options: { label?: string; align?: "start" | "end"; at?: { x: number; y: number } } = {}): void {
+/** Open a popup menu next to `anchor`. Arrow keys move, Enter/Space choose, Escape or an outside click closes and returns focus. */
+export function openMenu(anchor: HTMLElement, entries: MenuEntry[], options: { label?: string; align?: "start" | "end" } = {}): void {
   closeOpenMenu?.();
   const menu = h("div", { class: "menu", attrs: { role: "menu", "aria-label": options.label ?? "Actions" } });
   const items: HTMLButtonElement[] = [];
@@ -186,7 +185,7 @@ export function openMenu(anchor: HTMLElement, entries: MenuEntry[], options: { l
     if (closeOpenMenu === close) closeOpenMenu = null;
     if (anchor.isConnected) anchor.focus();
   };
-  const outside = (event: MouseEvent): void => { if (!menu.contains(event.target as Node) && (options.at !== undefined || !anchor.contains(event.target as Node))) close(); };
+  const outside = (event: MouseEvent): void => { if (!menu.contains(event.target as Node) && !anchor.contains(event.target as Node)) close(); };
   const keys = (event: KeyboardEvent): void => {
     const enabled = items.filter((item) => !item.disabled);
     const at = enabled.indexOf(document.activeElement as HTMLButtonElement);
@@ -199,8 +198,7 @@ export function openMenu(anchor: HTMLElement, entries: MenuEntry[], options: { l
   };
   // A modal <dialog> lives in the browser's top layer and covers everything outside it, so a menu opened from inside one must be inside it too.
   (anchor.closest("dialog[open]") ?? document.body).appendChild(menu);
-  const point = options.at;
-  const a = point ? { left: point.x, right: point.x, top: point.y, bottom: point.y - 6 } : anchor.getBoundingClientRect();
+  const a = anchor.getBoundingClientRect();
   const m = menu.getBoundingClientRect();
   const margin = 8;
   let left = options.align === "end" ? a.right - m.width : a.left;

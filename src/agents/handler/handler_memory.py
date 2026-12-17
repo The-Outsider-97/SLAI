@@ -368,14 +368,9 @@ class HandlerMemory:
         context_hash: Optional[str] = None,
         since: Optional[float] = None,
         include_expired: bool = False,
-        decision_only: bool = False,
     ) -> List[Dict[str, Any]]:
-        """Return the latest matching window, in chronological order.
-
-        decision_only detaches just the facts used by Handler's existing retry,
-        strategy and failure-intelligence consumers. Full audit reads stay intact.
-        """
-        return list(reversed(self.query_telemetry(
+        """Return recent telemetry events with optional operational filters."""
+        return self.query_telemetry(
             limit=limit,
             event_type=event_type,
             agent=agent,
@@ -385,9 +380,7 @@ class HandlerMemory:
             context_hash=context_hash,
             since=since,
             include_expired=include_expired,
-            newest_first=True,
-            decision_only=decision_only,
-        )))
+        )
 
     def query_telemetry(
         self,
@@ -402,7 +395,6 @@ class HandlerMemory:
         since: Optional[float] = None,
         include_expired: bool = False,
         newest_first: bool = False,
-        decision_only: bool = False,
     ) -> List[Dict[str, Any]]:
         """Query telemetry without exposing the internal deque."""
         safe_limit = coerce_int(limit, 100, minimum=1, maximum=self.max_query_results)
@@ -437,17 +429,6 @@ class HandlerMemory:
                     continue
                 if context_hash and failure.get("context_hash") != context_hash:
                     continue
-                if decision_only:
-                    # No result bodies, stack traces or diagnostic explanations
-                    # are consumed by these decision algorithms. Project before
-                    # copying, retaining detached values and the full audit log.
-                    event = {
-                        "event_type": event.get("event_type"), "timestamp": event.get("timestamp"),
-                        "context": select_keys(context, ("agent", "route", "task_id")),
-                        "failure": select_keys(failure, ("context_hash", "signature", "category")),
-                        "insight": select_keys(coerce_mapping(event.get("insight")), ("signature", "category")),
-                        "recovery": select_keys(recovery, ("status", "strategy", "attempts")),
-                    }
                 results.append(self._copy_payload(event))
                 if len(results) >= safe_limit:
                     break

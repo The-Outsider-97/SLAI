@@ -50,8 +50,6 @@ from .governance.delegation_guard import check_delegable
 from .runtime_contracts import *
 from checkpointing.checkpoint_manager import CheckpointManager # pyright: ignore[reportMissingImports]
 from logs.logger import get_logger, PrettyPrinter # pyright: ignore[reportMissingImports]
-from src.communication.communication_integration import observe_execution, safe_identifier
-from src.communication.communication_manager import installed_communication
 
 logger = get_logger("SLAI Base Agent")
 printer = PrettyPrinter()
@@ -909,15 +907,10 @@ class BaseAgent(abc.ABC):
             return self._execute_governed(input_data)  # raises the lifecycle error; nothing is authorised for an inactive agent
         # The authorisation scope stays open for the whole execution: side effects (subprocess, network, file, export) inherit
         # it at the effect boundary instead of being evaluated again, and a revocation mid-run is seen at the next effect.
-        # Communication records the request and its outcome (metadata only) when a runtime is installed; otherwise a no-op.
-        with observe_execution(self.name, input_data) as observed:
-            with governed_execution(self.name, input_data) as decision:
-                result = self._execute_governed(input_data)
-                if self._is_failure_result(result):
-                    observed.failed()
-                    return result
-                # Marking and release conditions are enforced inside the scope: the authorisation is still live for them.
-                return gate_after(self.name, input_data, result, decision)
+        with governed_execution(self.name, input_data) as decision:
+            result = self._execute_governed(input_data)
+            # Marking and release conditions are enforced inside the scope: the authorisation is still live for them.
+            return result if self._is_failure_result(result) else gate_after(self.name, input_data, result, decision)
 
     def _execute_governed(self, input_data: Any) -> Any:
         """Execute with accurate outcomes and side-effect-safe retries."""
@@ -1236,13 +1229,95 @@ class BaseAgent(abc.ABC):
 
     @classmethod
     def _is_truthy_error_value(cls, value: Any) -> bool:
-        return cls.FAILURE_TAXONOMY.is_truthy_error_value(value)
+        if value is None or value is False:
+            return False
+        if isinstance(value, str):
+            return bool(value.strip())
+        if isinstance(value, (list, tuple, set, frozenset, dict)):
+            return len(value) > 0
+        if isinstance(value, (int, float)):
+            return value != 0
+        return bool(value)
 
     @classmethod
     def _is_failure_result(cls, value: Any) -> bool:
-        return cls.FAILURE_TAXONOMY.is_failure_result(
-            value, error_predicate=cls._is_truthy_error_value, nested_predicate=cls._is_failure_result
-        )
+        """Taxonomy-driven failure detection.
+
+        The vocabulary lives on ``cls.FAILURE_TAXONOMY`` (see
+        ``base/failure_taxonomy.py``). Subclasses extend it by deriving
+        a new taxonomy from ``DEFAULT_FAILURE_TAXONOMY`` — no override
+        of this method is required.
+        """
+        taxonomy = cls.FAILURE_TAXONOMY
+
+        # 1. None is always failure.
+        if value is None:
+            return True
+
+        # 2. Explicit boolean.
+        if isinstance(value, bool):
+            return value is False
+
+        # 3. String result.
+        if isinstance(value, str):
+            text = value.strip().lower()
+            if not text:
+                return False
+            return any(text.startswith(p) for p in taxonomy.failure_string_prefixes)
+
+        # 4. Mapping result.
+        if isinstance(value, Mapping):
+            # 4a. Primary status.
+            if taxonomy.is_failure_status(value.get("status")):
+                return True
+
+            # 4b. Alternate status-bearing keys.
+            for alt_key in ("state", "result_status", "outcome", "phase"):
+                if taxonomy.is_failure_status(value.get(alt_key)):
+                    return True
+
+            # 4c. HTTP / numeric status codes.
+            for code_key in taxonomy.http_status_keys:
+                if code_key not in value:
+                    continue
+                code = value.get(code_key)
+                if isinstance(code, bool):
+                    continue
+                if isinstance(code, (int, float)) and code >= 400:
+                    return True
+
+            # 4d. Explicit error carriers.
+            for key in taxonomy.error_carrier_keys:
+                if key in value and cls._is_truthy_error_value(value.get(key)):
+                    return True
+
+            # 4e. Success flags set to False.
+            for key in taxonomy.success_flag_keys:
+                if key in value and value.get(key) is False:
+                    return True
+
+            # 4f. Failure flags set to True.
+            for key in taxonomy.failure_flag_keys:
+                if key in value and value.get(key) is True:
+                    return True
+
+            # 4g. Recursive nested result (guarded by success signals).
+            nested = value.get("result")
+            if (
+                isinstance(nested, (Mapping, str))
+                and nested is not value
+                and cls._is_failure_result(nested)
+                and not any(value.get(k) is True for k in taxonomy.success_flag_keys)
+            ):
+                return True
+
+            return False
+
+        # 5. Sequence result (opt-in per taxonomy).
+        if (isinstance(value, (list, tuple)) and taxonomy.treat_sequence_failures_as_failure):
+            return any(cls._is_failure_result(item) for item in value)
+
+        return False
 
     @classmethod
     def _is_success_result(cls, value: Any) -> bool:
@@ -1755,21 +1830,6 @@ class BaseAgent(abc.ABC):
 
     def broadcast(self, key: str, value: Any) -> None:
         self.shared_memory.set(key, value)
-
-    @property
-    def communication(self) -> Any:
-        """This agent's protected endpoint, or None until a CommunicationRuntime is installed."""
-        runtime = installed_communication()
-        if runtime is None:
-            return None
-        return runtime.endpoint(safe_identifier(self.name))
-
-    def send_message(self, recipient: str, kind: str, payload: Dict[str, Any], **fields: Any) -> str:
-        """Send through the protected channel. Fails closed when no channel is installed."""
-        endpoint = self.communication
-        if endpoint is None:
-            raise BaseStateError("No communication runtime is installed.", component=self.name)
-        return endpoint.send(recipient, kind, payload, **fields)
 
     def is_similar(self, task_data_1: Any, task_data_2: Any) -> bool:
         if type(task_data_1) is not type(task_data_2):

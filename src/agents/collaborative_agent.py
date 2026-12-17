@@ -49,13 +49,10 @@ from typing import Any, Deque, Dict, List, Optional, Tuple
 from .base.utils.main_config_loader import get_config_section, load_global_config
 from .base_agent import BaseAgent
 from .collaborative.collaboration_manager import CollaborationManager
-from .base.failure_taxonomy import DEFAULT_FAILURE_TAXONOMY
 from .collaborative.project_coordination import ProjectCoordinationStore
 from .collaborative.policy_engine import PolicyDecision, PolicyEngine
 from .collaborative.task_contracts import TaskContractRegistry
 from .planning.workflow_runtime import AuthorizationContext
-from src.communication.communication_integration import protect_message
-from src.communication.communication_manager import installed_communication
 from .collaborative.utils.collaboration_error import *
 from .collaborative.utils.collaborative_helpers import *
 from logs.logger import get_logger, PrettyPrinter  # pyright: ignore[reportMissingImports]
@@ -236,8 +233,7 @@ class CollaborativeAgentConfig:
     register_default_task_contracts: bool = True
     register_default_policy_rules: bool = True
     delegate_during_coordination: bool = True
-    # Deprecated compatibility field: manager failures never trigger local replay.
-    local_fallback_when_delegation_fails: bool = False
+    local_fallback_when_delegation_fails: bool = True
     deny_critical_risk: bool = True
     review_high_risk: bool = True
     max_concurrent_tasks: int = 100
@@ -660,13 +656,7 @@ class CollaborativeAgent(BaseAgent):
                            auth: AuthorizationContext, **kwargs: Any) -> Dict[str, Any]:
         if self.project_store is None:
             raise RuntimeError("project collaboration store is not configured")
-        auth.require(auth.project_id, "collaboration:message")
-        # The project store stays authoritative for project coordination. Communication records first and hands the
-        # store the Privacy-sanitized content, so a refusal means nothing is delivered. A no-op without a runtime.
-        content = protect_message(auth.actor_id, recipient_id, message_type, payload, session_id=auth.project_id,
-                                  task_id=kwargs.get("task_id"), correlation_id=kwargs.get("correlation_id"),
-                                  dedupe_key=kwargs.get("idempotency_key"))
-        message = self.project_store.send_message(recipient_id, message_type, content, auth=auth, **kwargs)
+        message = self.project_store.send_message(recipient_id, message_type, payload, auth=auth, **kwargs)
         self._inter_agent_hint(auth.project_id, recipient_id, "message", message["message_id"])
         return message
 
@@ -684,17 +674,8 @@ class CollaborativeAgent(BaseAgent):
                               auth: AuthorizationContext, **kwargs: Any) -> Dict[str, Any]:
         if self.project_store is None:
             raise RuntimeError("project collaboration store is not configured")
-        auth.require(auth.project_id, "collaboration:handoff")
-        idempotency_key = kwargs.get("idempotency_key")
-        details = kwargs.get("details")
-        content = protect_message(auth.actor_id, recipient_id, "HANDOFF",
-                                  {"capability": capability, "objective": objective, "details": details or {}},
-                                  session_id=auth.project_id, task_id=task_id,
-                                  dedupe_key=None if idempotency_key is None else f"handoff:{idempotency_key}")
-        if details is not None:
-            kwargs["details"] = content["details"]
         handoff = self.project_store.prepare_handoff(
-            recipient_id, task_id, content["capability"], content["objective"], auth=auth, **kwargs)
+            recipient_id, task_id, capability, objective, auth=auth, **kwargs)
         self._inter_agent_hint(auth.project_id, recipient_id, "handoff", handoff["handoff_id"])
         return handoff
 
@@ -713,17 +694,6 @@ class CollaborativeAgent(BaseAgent):
                                  auth: AuthorizationContext, **kwargs: Any) -> Dict[str, Any]:
         if self.project_store is None:
             raise RuntimeError("project collaboration store is not configured")
-        if installed_communication() is not None:
-            auth.require(auth.project_id, "collaboration:handoff")
-            current = self.project_store.get_handoff(handoff_id, auth=auth)
-            peer = current["sender_id"] if auth.actor_id == current["recipient_id"] else current["recipient_id"]
-            content = protect_message(auth.actor_id, peer, "HANDOFF_" + action.upper(),
-                                      {"handoff_id": handoff_id, "reason": kwargs.get("reason"),
-                                       "result_refs": kwargs.get("result_refs")},
-                                      session_id=auth.project_id, task_id=current["task_id"],
-                                      correlation_id=handoff_id)
-            if kwargs.get("reason") is not None:
-                kwargs["reason"] = content["reason"]
         handoff = self.project_store.transition_handoff(handoff_id, action, auth=auth, **kwargs)
         other = handoff["sender_id"] if auth.actor_id == handoff["recipient_id"] else handoff["recipient_id"]
         self._inter_agent_hint(auth.project_id, other, "handoff", handoff_id)
@@ -989,13 +959,8 @@ class CollaborativeAgent(BaseAgent):
                 [normalize_task_payload(task, allow_none=False) for task in tasks],
                 key=lambda item: (coerce_float(item.get("deadline"), default=float("inf")), -coerce_float(item.get("priority"), default=0.0)),
             )
-            task_ids = [normalize_whitespace(task.get("id") or task.get("task_id") or f"task-{index}")
-                        for index, task in enumerate(sorted_tasks, start=1)]
-            if len(set(task_ids)) != len(task_ids):
-                raise _make_agent_exception("RoutingFailureError",
-                    "Coordination task identifiers must be unique before dispatch.")
             for index, task in enumerate(sorted_tasks, start=1):
-                task_id = task_ids[index - 1]
+                task_id = normalize_whitespace(task.get("id") or task.get("task_id") or f"task-{index}")
                 assignment = self._coordinate_one_task(task_id, task, agent_pool, agent_loads, max_tasks_per_agent, constraints_map)
                 assignments[task_id] = assignment.to_dict()
                 assigned_agent = assignment.agent
@@ -1058,7 +1023,7 @@ class CollaborativeAgent(BaseAgent):
                 return CoordinationAssignment(
                     task_id=task_id,
                     task_type=task_type,
-                    status="delegation_failed" if DEFAULT_FAILURE_TAXONOMY.is_failure_result(delegated) else "delegated",
+                    status="delegated",
                     result=delegated.get("result"),
                     metadata={"delegation": delegated},
                 )
@@ -1119,44 +1084,43 @@ class CollaborativeAgent(BaseAgent):
         delegation_id = generate_uuid("delegation", length=24)
         try:
             result = self.collaboration_manager.run_task(task_type, dict(task), retries=self.runtime_config.default_retries)
-        except Exception as exc:
-            try:
-                record = DelegationRecord(delegation_id=delegation_id, task_type=task_type,
-                    status="error", started_at=started_at, finished_at=epoch_seconds(),
-                    duration_ms=elapsed_ms(start_ms), error=_error_payload(exc, action="manager_delegation")).to_dict()
-                self._delegation_history.append(record)
-                self._update_metric("delegation_failures", 1)
-                self._publish_delegation_history()
-                self._record_event(CollaborativeAgentEventType.DELEGATION_FAILED.value,
-                    f"Delegation failed for task '{task_type}'.", severity="warning", error=exc, metadata=record)
-            except Exception:
-                logger.exception("Delegation failure accounting failed; preserving dispatch failure")
-            # A route error can represent denial or unknown completion. Neither
-            # authorizes local fallback. Absence of a manager still permits the
-            # established local assignment path.
-            raise _make_agent_exception("DelegationFailureError",
-                f"Delegation failed for task type '{task_type}'.",
-                context={"task_type": task_type}, cause=exc) from exc
-
-        failed = DEFAULT_FAILURE_TAXONOMY.is_failure_result(result)
-        status = "failed" if failed else "delegated"
-        record = None
-        try:
-            normalized = normalize_result(result, action="manager_delegation")
-            record = DelegationRecord(delegation_id=delegation_id, task_type=task_type,
-                status="failed" if failed else "success", started_at=started_at,
-                finished_at=epoch_seconds(), duration_ms=elapsed_ms(start_ms),
-                result_fingerprint=stable_hash(normalized, length=16)).to_dict()
+            normalized = normalize_result(result, action="manager_delegation", default_message="Task delegated through CollaborationManager")
+            record = DelegationRecord(
+                delegation_id=delegation_id,
+                task_type=task_type,
+                status="success",
+                started_at=started_at,
+                finished_at=epoch_seconds(),
+                duration_ms=elapsed_ms(start_ms),
+                result_fingerprint=stable_hash(normalized, length=16),
+            ).to_dict()
             self._delegation_history.append(record)
-            self._update_metric("delegation_failures" if failed else "delegated_tasks", 1)
+            self._update_metric("delegated_tasks", 1)
             self._publish_delegation_history()
-            event = (CollaborativeAgentEventType.DELEGATION_FAILED if failed
-                     else CollaborativeAgentEventType.TASK_DELEGATED)
-            self._record_event(event.value, f"Delegation finished for task '{task_type}': {status}.",
-                severity="warning" if failed else "info", metadata=record)
-        except Exception:
-            logger.exception("Delegation telemetry failed after completion; preserving result")
-        return {"status": status, "task_type": task_type, "result": result, "record": record}
+            self._record_event(CollaborativeAgentEventType.TASK_DELEGATED.value, f"Delegated task '{task_type}'.", metadata=record)
+            return {"status": "delegated", "task_type": task_type, "result": result, "record": record}
+        except Exception as exc:
+            record = DelegationRecord(
+                delegation_id=delegation_id,
+                task_type=task_type,
+                status="error",
+                started_at=started_at,
+                finished_at=epoch_seconds(),
+                duration_ms=elapsed_ms(start_ms),
+                error=_error_payload(exc, action="manager_delegation"),
+            ).to_dict()
+            self._delegation_history.append(record)
+            self._update_metric("delegation_failures", 1)
+            self._publish_delegation_history()
+            self._record_event(CollaborativeAgentEventType.DELEGATION_FAILED.value, f"Delegation failed for task '{task_type}'.", severity="warning", error=exc, metadata=record)
+            if self.runtime_config.local_fallback_when_delegation_fails:
+                return None
+            raise _make_agent_exception(
+                "DelegationFailureError",
+                f"Delegation failed for task type '{task_type}'.",
+                context={"task_type": task_type, "task": task},
+                cause=exc,
+            ) from exc
 
     def delegate_task(self, task_type: str, task_data: Mapping[str, Any], *, retries: Optional[int] = None) -> Any:
         if self.collaboration_manager is None:
@@ -1246,10 +1210,6 @@ class CollaborativeAgent(BaseAgent):
         delegated_count = sum(1 for item in assignments.values() if str(item.get("status")) == "delegated")
         rejected_count = sum(1 for item in assignments.values() if str(item.get("status", "")).startswith("rejected"))
         unassigned_count = sum(1 for item in assignments.values() if str(item.get("status")) == "unassigned")
-        completed_count = assigned_count + delegated_count
-        if status == "success" and completed_count < task_count:
-            status = "partial" if completed_count else "failed"
-            self._update_metric("coordination_failures", 1)
         result = CoordinationResult(
             coordination_id=coordination_id,
             status=status,
