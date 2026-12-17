@@ -159,6 +159,16 @@ class ResidualSoftmaxPolicy:
     def policy_id(self) -> str:
         return f"{self.name + '-' if self.name else ''}{ALGORITHM}-{self.parameter_hash[:12]}"
 
+    @property
+    def behavior_fingerprint(self) -> str:
+        """Full identity of inference weights and temperature, independent of baseline updates.
+
+        Masks and priors are retained in each observation. Learning rate and baseline
+        statistics do not change the distribution that generated that observation.
+        """
+        payload = {"parameters": self.parameter_hash, "temperature": float(self.hyper.temperature)}
+        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
     def param_norm(self) -> float:
         return float(math.sqrt(float(np.sum(self.W ** 2)) + float(np.sum(self.b ** 2))))
 
@@ -170,6 +180,8 @@ class ResidualSoftmaxPolicy:
         norm_before = self.param_norm()
         hyper = self.hyper
         n_trans = sum(len(e.transitions) for e in episodes)
+        behavior = self.behavior_fingerprint
+        stale_episodes = stale_transitions = unversioned_transitions = 0
 
         def skipped(reason: str, **extra: Any) -> LearningUpdateResult:
             return LearningUpdateResult(
@@ -177,6 +189,8 @@ class ResidualSoftmaxPolicy:
                 episodes=len(episodes), transitions=n_trans, learning_rate=hyper.learning_rate, param_norm_before=norm_before,
                 param_norm_after=self.param_norm(), parameter_hash_before=hp_before, parameter_hash_after=self.parameter_hash,
                 state_hash_before=hs_before, state_hash_after=self.state_hash, baseline=self.baseline_mean,
+                stale_policy_episodes=stale_episodes, stale_policy_transitions=stale_transitions,
+                unversioned_policy_transitions=unversioned_transitions,
                 elapsed_ms=(time.perf_counter() - t0) * 1000.0, **extra)
 
         if not episodes or n_trans == 0:
@@ -187,6 +201,13 @@ class ResidualSoftmaxPolicy:
         invalid = 0
         for ep in episodes:
             ordered = sorted(ep.transitions, key=lambda t: t.sequence)
+            # A return-to-go must belong to one compatible rollout policy. A current
+            # tail of a mixed-version episode is not a fresh on-policy trajectory.
+            compatible = bool(ordered) and all(t.policy_version == behavior for t in ordered)
+            if not compatible:
+                stale_episodes += 1
+                stale_transitions += len(ordered)
+                unversioned_transitions += sum(not t.policy_version for t in ordered)
             g = 0.0
             ep_returns = [0.0] * len(ordered)
             for i in range(len(ordered) - 1, -1, -1):
@@ -203,7 +224,7 @@ class ResidualSoftmaxPolicy:
                 xs.append(o.features)
                 ms.append(np.ones(self.action_dim, dtype=bool) if o.action_mask is None else o.action_mask)
                 ps.append(np.zeros(self.action_dim) if o.prior_logits is None else o.prior_logits)
-                acts.append(t.action); rets.append(ret); credit.append(t.on_policy)
+                acts.append(t.action); rets.append(ret); credit.append(ep.mode == "train" and compatible and t.creditable_for(behavior))
         if not xs:
             self.consumed_episodes += len(episodes); self.consumed_transitions += n_trans
             return skipped("no_valid_transitions", invalid_values=invalid)
@@ -271,6 +292,8 @@ class ResidualSoftmaxPolicy:
             grad_norm_clipped=grad_clipped, param_norm_before=norm_before, param_norm_after=self.param_norm(), param_delta_norm=delta,
             learning_rate=hyper.learning_rate, mean_return=mean_return, mean_advantage=float(adv[C].mean()), baseline=self.baseline_mean,
             entropy=float(ent[C].mean()), invalid_values=invalid, parameter_hash_before=hp_before, parameter_hash_after=self.parameter_hash,
+            stale_policy_episodes=stale_episodes, stale_policy_transitions=stale_transitions,
+            unversioned_policy_transitions=unversioned_transitions,
             state_hash_before=hs_before, state_hash_after=self.state_hash, inference_uses_update=changed,
             elapsed_ms=(time.perf_counter() - t0) * 1000.0)
 

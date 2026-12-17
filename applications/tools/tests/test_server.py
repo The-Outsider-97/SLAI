@@ -166,6 +166,15 @@ class AuthTests(Base):
             self.assertEqual(self.json("GET", "/api/hello", host=host)[0], 401, host)
         self.assertEqual(self.json("GET", "/api/hello", host=f"localhost:{self.server.port}")[0], 200)
 
+    def test_rejected_post_does_not_leave_its_body_on_the_next_request(self) -> None:
+        for overrides in ({"marker": False}, {"cookie": False}, {"headers": {"Origin": "https://example.org"}}):
+            response, _ = self.request("POST", "/api/echo", {"version": 1}, **overrides)
+            self.assertEqual(response.status, 401)
+            self.assertEqual(response.getheader("Connection"), "close")
+        response, _ = self.request("POST", "/api/echo", {"version": 1})
+        self.assertEqual(response.status, 201)
+        self.assertFalse(response.will_close)
+
     def test_changes_need_the_marker_and_a_local_origin(self) -> None:
         self.assertEqual(self.json("POST", "/api/echo", {"a": 1}, marker=False)[0], 401)
         self.assertEqual(self.json("POST", "/api/echo", {"a": 1}, headers={"Origin": "http://evil.example"})[0], 401)

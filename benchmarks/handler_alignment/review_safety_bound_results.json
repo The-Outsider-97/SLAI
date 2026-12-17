@@ -1,0 +1,204 @@
+{
+  "bounded_normalization_equal": true,
+  "environment": {
+    "logical_cpus": 24,
+    "platform": "Windows-11-10.0.26200-SP0",
+    "processor": "Intel64 Family 6 Model 151 Stepping 2, GenuineIntel",
+    "python": "3.12.10"
+  },
+  "methodology": "Fresh process per variant/workload; 50 warmups; alternating order; synthetic local workloads.",
+  "model_prediction_signature": null,
+  "model_predictions_equal": null,
+  "runs": [
+    {
+      "cpu_one_core_percent": 95.6424489853788,
+      "cpu_seconds": 0.53125,
+      "evidence": {
+        "output_signature": [
+          "task_one",
+          "document_upload",
+          "nested.test-42",
+          "long_field_name_long_field_name_long_field_name..._truncated_63"
+        ],
+        "scope": "explicitly bounded identifier normalization; same configuration loader"
+      },
+      "median_us": 1351.15,
+      "p95_us": 2449.4,
+      "peak_process_bytes": 35450880,
+      "repeat": 0,
+      "resource_invocations": 400,
+      "resource_seconds": 0.5554542001336813,
+      "rss_bytes": 33341440,
+      "samples": 1000,
+      "threads": 4,
+      "throughput_per_second": 720.1313805957933,
+      "variant": "baseline",
+      "versions": {},
+      "wall_seconds": 1.5421158999670297,
+      "workload": "safety_bound"
+    },
+    {
+      "cpu_one_core_percent": 99.81755350414298,
+      "cpu_seconds": 0.5,
+      "evidence": {
+        "output_signature": [
+          "task_one",
+          "document_upload",
+          "nested.test-42",
+          "long_field_name_long_field_name_long_field_name..._truncated_63"
+        ],
+        "scope": "explicitly bounded identifier normalization; same configuration loader"
+      },
+      "median_us": 4.0,
+      "p95_us": 24.0,
+      "peak_process_bytes": 33099776,
+      "repeat": 0,
+      "resource_invocations": 57600,
+      "resource_seconds": 0.5009138998575509,
+      "rss_bytes": 33099776,
+      "samples": 1000,
+      "threads": 4,
+      "throughput_per_second": 114989.82163677271,
+      "variant": "modified",
+      "versions": {},
+      "wall_seconds": 0.009899599943310022,
+      "workload": "safety_bound"
+    },
+    {
+      "cpu_one_core_percent": 96.81905795065217,
+      "cpu_seconds": 0.484375,
+      "evidence": {
+        "output_signature": [
+          "task_one",
+          "document_upload",
+          "nested.test-42",
+          "long_field_name_long_field_name_long_field_name..._truncated_63"
+        ],
+        "scope": "explicitly bounded identifier normalization; same configuration loader"
+      },
+      "median_us": 3.9,
+      "p95_us": 21.5,
+      "peak_process_bytes": 33255424,
+      "repeat": 1,
+      "resource_invocations": 59300,
+      "resource_seconds": 0.500288899987936,
+      "rss_bytes": 33255424,
+      "samples": 1000,
+      "threads": 4,
+      "throughput_per_second": 118531.51249494034,
+      "variant": "modified",
+      "versions": {},
+      "wall_seconds": 0.008434700081124902,
+      "workload": "safety_bound"
+    },
+    {
+      "cpu_one_core_percent": 95.46776438231036,
+      "cpu_seconds": 0.578125,
+      "evidence": {
+        "output_signature": [
+          "task_one",
+          "document_upload",
+          "nested.test-42",
+          "long_field_name_long_field_name_long_field_name..._truncated_63"
+        ],
+        "scope": "explicitly bounded identifier normalization; same configuration loader"
+      },
+      "median_us": 1198.6999999999998,
+      "p95_us": 1633.2,
+      "peak_process_bytes": 33304576,
+      "repeat": 1,
+      "resource_invocations": 500,
+      "resource_seconds": 0.6055709000211209,
+      "rss_bytes": 32813056,
+      "samples": 1000,
+      "threads": 4,
+      "throughput_per_second": 825.6671514145762,
+      "variant": "baseline",
+      "versions": {},
+      "wall_seconds": 1.2392872001510113,
+      "workload": "safety_bound"
+    },
+    {
+      "cpu_one_core_percent": 98.00817761369895,
+      "cpu_seconds": 0.5625,
+      "evidence": {
+        "output_signature": [
+          "task_one",
+          "document_upload",
+          "nested.test-42",
+          "long_field_name_long_field_name_long_field_name..._truncated_63"
+        ],
+        "scope": "explicitly bounded identifier normalization; same configuration loader"
+      },
+      "median_us": 1170.5,
+      "p95_us": 1614.1,
+      "peak_process_bytes": 33394688,
+      "repeat": 2,
+      "resource_invocations": 500,
+      "resource_seconds": 0.5739317000843585,
+      "rss_bytes": 32792576,
+      "samples": 1000,
+      "threads": 4,
+      "throughput_per_second": 871.1838010106574,
+      "variant": "baseline",
+      "versions": {},
+      "wall_seconds": 1.2153737000189722,
+      "workload": "safety_bound"
+    },
+    {
+      "cpu_one_core_percent": 96.75496579905835,
+      "cpu_seconds": 0.484375,
+      "evidence": {
+        "output_signature": [
+          "task_one",
+          "document_upload",
+          "nested.test-42",
+          "long_field_name_long_field_name_long_field_name..._truncated_63"
+        ],
+        "scope": "explicitly bounded identifier normalization; same configuration loader"
+      },
+      "median_us": 3.9,
+      "p95_us": 22.0,
+      "peak_process_bytes": 33214464,
+      "repeat": 2,
+      "resource_invocations": 62100,
+      "resource_seconds": 0.500620299950242,
+      "rss_bytes": 33214464,
+      "samples": 1000,
+      "threads": 4,
+      "throughput_per_second": 124046.1084102508,
+      "variant": "modified",
+      "versions": {},
+      "wall_seconds": 0.008850600104779005,
+      "workload": "safety_bound"
+    }
+  ],
+  "baseline_commit": "c60223451e009e4a7238a87d60d755b1dd3783fe",
+  "scope": "Original safety_helpers component versus candidate, with the hardened candidate configuration loader common to both variants; explicit 64-character bounds only.",
+  "source_sha256": {
+    "baseline_helper": "f182abf58c3d1a80e92c7e7339ca54d84ec9ffbd14e00bc4ca9c4b66f7cf6852",
+    "modified_helper": "379b547d0c883b87834fb3ef22c751e7919d5e1878a9db7108ca2b280e09eec9",
+    "shared_config_loader": "263333b350cc4a530de3601bca1bc1f4570f2155e70b2b46bb95fe63a99d3700"
+  },
+  "summary": {
+    "baseline": {
+      "median_us": 1198.6999999999998,
+      "p95_us": 1633.2,
+      "throughput_per_second": 825.6671514145762,
+      "cpu_one_core_percent": 95.6424489853788,
+      "peak_process_bytes": 33394688
+    },
+    "modified": {
+      "median_us": 3.9,
+      "p95_us": 22.0,
+      "throughput_per_second": 118531.51249494034,
+      "cpu_one_core_percent": 96.81905795065217,
+      "peak_process_bytes": 33214464
+    }
+  },
+  "limitations": [
+    "Synthetic helper microbenchmark; not overall Safety/SLAI throughput or decision quality.",
+    "One host; three repetitions; other test processes may contend; no significance claim.",
+    "Different small-bound truncation behavior is intentional and tested separately."
+  ]
+}

@@ -26,6 +26,20 @@ from threading import RLock
 from typing import Any, Dict, Mapping, Optional, Set, Tuple
 
 
+def is_retry_safe(operation: Any, params: Optional[Mapping[str, Any]] = None) -> bool:
+    """Use capability-owned guarantees; request claims alone cannot enable replay."""
+    owner = getattr(operation, "__self__", None)
+    if owner is None:
+        owner = operation
+    if (getattr(operation, "execution_is_idempotent", False) is True
+            or getattr(owner, "execution_is_idempotent", False) is True):
+        return True
+    key = params.get("idempotency_key") if isinstance(params, Mapping) else None
+    return bool((getattr(operation, "supports_idempotency_keys", False) is True
+                 or getattr(owner, "supports_idempotency_keys", False) is True)
+                and isinstance(key, str) and key.strip())
+
+
 class RuntimeContractViolation(RuntimeError):
     """Raised when a caller attempts an invalid runtime contract operation."""
 

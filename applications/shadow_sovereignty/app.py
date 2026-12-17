@@ -276,10 +276,25 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as exc:
         return _fail(f"{TITLE} could not start: {exc.strerror or exc}. Is another copy already running? Try --port.", 1, args)
     notes = [n for n in (settings.note, app.restored, app.prefs.recovered) if n]
+    host, notice = None, None
+    try:
+        from ..tools.communication import start_for_application
+        from .slai_bridge import HUB
+        host, notice = start_for_application(HUB)
+    except ImportError:
+        pass                                      # SLAI's communication package is not importable: nothing to start
+    except Exception as exc:                      # CommunicationStartupError in required mode: do not serve without it
+        if type(exc).__name__ == "CommunicationStartupError":
+            app.close()
+            return _fail(str(exc), 1, args)
+        raise
+    if notice:
+        notes.append(notice)
+    close = app.close if host is None else (lambda: (host.stop(), app.close()))
     stale = ST.check_client(HERE, client_dir)
     if stale.status == "warn":
         notes.append(f"{stale.detail}. {stale.fix}")
     details = [("Data", str(settings.data_dir)), ("SLAI", str(root) if root else "not found"), ("Config", str(settings.config_path)), ("Agent", "SLAI Spatial Agent")]
     return serve(server, title=TITLE, version=__version__, url=f"http://127.0.0.1:{server.port}/?token={token}", details=details, notes=notes,
-                 open_browser=not args.no_browser, on_close=app.close, slug=SLUG, token=token, ready_line=args.ready_line,
+                 open_browser=not args.no_browser, on_close=close, slug=SLUG, token=token, ready_line=args.ready_line,
                  exit_with_parent=args.exit_on_stdin_close)

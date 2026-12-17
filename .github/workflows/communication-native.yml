@@ -13,6 +13,14 @@ on:
       - 'src/utils/__init__.py'
       - 'tests/test_communication*.py'
       - 'tests/test_sldc.py'
+      - 'src/agents/base_agent.py'
+      - 'src/agents/agent_factory.py'
+      - 'src/agents/autonomous_control_loop.py'
+      - 'src/agents/orchestrator_agent.py'
+      - 'src/agents/collaborative_agent.py'
+      - 'src/agents/privacy/**'
+      - 'applications/tools/**'
+      - 'applications/communication_center/**'
       - 'tests/verify_communication_ntfs.ps1'
       - 'requirements.txt'
       - 'pyproject.toml'
@@ -29,6 +37,14 @@ on:
       - 'src/utils/__init__.py'
       - 'tests/test_communication*.py'
       - 'tests/test_sldc.py'
+      - 'src/agents/base_agent.py'
+      - 'src/agents/agent_factory.py'
+      - 'src/agents/autonomous_control_loop.py'
+      - 'src/agents/orchestrator_agent.py'
+      - 'src/agents/collaborative_agent.py'
+      - 'src/agents/privacy/**'
+      - 'applications/tools/**'
+      - 'applications/communication_center/**'
       - 'tests/verify_communication_ntfs.ps1'
       - 'requirements.txt'
       - 'pyproject.toml'
@@ -61,6 +77,14 @@ jobs:
         run: python -m unittest discover -s tests -p test_communication_unit.py -v
       - name: Communication native regressions
         run: python -m unittest discover -s tests -p test_communication_native.py -v
+      - name: Communication access, lifecycle and audit regressions
+        run: python -m unittest discover -s tests -p test_communication_security.py -v
+      - name: Communication migration regressions
+        run: python -m unittest discover -s tests -p test_communication_migration.py -v
+      - name: Communication operator command line
+        run: python -m unittest discover -s tests -p test_communication_cli.py -v
+      - name: Communication Center backend over HTTP
+        run: python -m unittest discover -s applications/communication_center/tests -t . -p test_app.py -v
       - name: Verify service isolation as a second OS user
         if: runner.os == 'Linux'
         env:
@@ -74,3 +98,57 @@ jobs:
         run: python -m unittest tests.compliance.test_concurrency_adversarial.OversightRace tests.compliance.test_reassessment_and_effects.EffectBoundaryTests -v
       - name: Native SLDC engine regression suite
         run: python -m unittest discover -s tests -p test_sldc.py -v
+
+  integration:
+    name: Agent, Governance and Privacy integration (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      SLAI_COMM_BASELINE: ${{ github.workspace }}/../slai-comm-baseline
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the dependencies the integrated agent paths import
+        run: python -m pip install cryptography pyyaml psutil jsonschema numpy
+      - name: Check out the previous format for the upgrade test
+        run: git worktree add --detach ../slai-comm-baseline dd75cfc350b49012e52aead4a78d2e988554bf28
+      - name: Governance, Privacy and delivery integration
+        run: python -m unittest discover -s tests -p test_communication_integration.py -v
+      - name: BaseAgent, AgentFactory, Orchestrator and application hooks
+        run: python -m unittest discover -s tests -p test_communication_agents.py -v
+      - name: Migration including the project coordination store
+        run: python -m unittest discover -s tests -p test_communication_migration.py -v
+      - name: Upgrade from the previous service format
+        run: python -m unittest discover -s tests -p test_communication_security.py -v
+
+  center:
+    name: Communication Center client and browser workflow
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install test tooling
+        run: |
+          python -m pip install cryptography playwright
+          python -m playwright install --with-deps chromium
+          npm install --global typescript@5
+      - name: Type-check and build the web client
+        run: |
+          tsc -p applications/communication_center/tsconfig.json
+          node applications/tools/build/build-static.mjs applications/communication_center
+      - name: Backend and real-browser workflows
+        run: python -m unittest discover -s applications/communication_center/tests -t . -v

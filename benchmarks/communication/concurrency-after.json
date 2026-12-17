@@ -1,0 +1,158 @@
+{
+ "runs": 3,
+ "results": {
+  "warm_1_writers_200_appends": {
+   "n": 200,
+   "median_ms": {
+    "median": 5.35,
+    "min": 5.117,
+    "max": 6.232
+   },
+   "p95_ms": {
+    "median": 7.185,
+    "min": 6.864,
+    "max": 9.014
+   },
+   "max_ms": {
+    "median": 12.5,
+    "min": 7.6,
+    "max": 20.4
+   },
+   "wall_s": {
+    "median": 1.12,
+    "min": 1.08,
+    "max": 1.29
+   },
+   "per_s": {
+    "median": 178,
+    "min": 155,
+    "max": 185
+   }
+  },
+  "warm_4_writers_200_appends": {
+   "n": 200,
+   "median_ms": {
+    "median": 43.427,
+    "min": 42.115,
+    "max": 47.428
+   },
+   "p95_ms": {
+    "median": 53.851,
+    "min": 51.052,
+    "max": 54.919
+   },
+   "max_ms": {
+    "median": 67.9,
+    "min": 61.9,
+    "max": 72.2
+   },
+   "wall_s": {
+    "median": 2.17,
+    "min": 2.08,
+    "max": 2.36
+   },
+   "per_s": {
+    "median": 92,
+    "min": 85,
+    "max": 96
+   }
+  },
+  "login": {
+   "n": 5,
+   "median_ms": {
+    "median": 380.249,
+    "min": 367.643,
+    "max": 442.158
+   },
+   "p95_ms": {
+    "median": 382.477,
+    "min": 370.131,
+    "max": 484.877
+   },
+   "max_ms": {
+    "median": 467.9,
+    "min": 411.2,
+    "max": 491.2
+   }
+  },
+  "search_first_page_25": {
+   "n": 20,
+   "median_ms": {
+    "median": 31.908,
+    "min": 31.773,
+    "max": 33.662
+   },
+   "p95_ms": {
+    "median": 35.047,
+    "min": 33.619,
+    "max": 38.348
+   },
+   "max_ms": {
+    "median": 36.1,
+    "min": 34.7,
+    "max": 39.2
+   }
+  },
+  "search_session_filter_25": {
+   "n": 20,
+   "median_ms": {
+    "median": 32.764,
+    "min": 32.652,
+    "max": 36.063
+   },
+   "p95_ms": {
+    "median": 48.876,
+    "min": 39.814,
+    "max": 52.737
+   },
+   "max_ms": {
+    "median": 53.0,
+    "min": 39.9,
+    "max": 62.4
+   }
+  },
+  "export_session_~240_records": {
+   "n": 3,
+   "median_ms": {
+    "median": 702.462,
+    "min": 642.763,
+    "max": 729.569
+   },
+   "p95_ms": {
+    "median": 702.462,
+    "min": 642.763,
+    "max": 729.569
+   },
+   "max_ms": {
+    "median": 737.2,
+    "min": 712.6,
+    "max": 743.0
+   }
+  },
+  "cold_open_ms": {
+   "n": 3,
+   "median_ms": {
+    "median": 582.887,
+    "min": 572.431,
+    "max": 679.717
+   },
+   "p95_ms": {
+    "median": 582.887,
+    "min": 572.431,
+    "max": 679.717
+   },
+   "max_ms": {
+    "median": 695.5,
+    "min": 607.5,
+    "max": 770.6
+   }
+  },
+  "verify_deep_ms": {
+   "median": 6178.1,
+   "min": 5793.9,
+   "max": 6484.5
+  },
+  "records": 2405,
+  "ledger_entries": 2463
+ }
+}

@@ -310,3 +310,60 @@ def test_concurrent_recovery_budgets_are_context_local():
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         assert list(pool.map(run, range(16))) == [(1, "ok")] * 16
+
+
+
+def test_recent_handler_telemetry_uses_latest_window_and_is_detached():
+    from src.agents.handler.handler_memory import HandlerMemory
+    memory = HandlerMemory()
+    for i in range(6):
+        memory.append_telemetry({"event_type": "handler_recovery", "timestamp": time.time() + i,
+            "failure": {"context_hash": "same", "category": "network"},
+            "recovery": {"status": "recovered" if i % 2 else "failed", "strategy": "network", "attempts": i,
+                         "result": {"large": ["private-result"] * 10}},
+            "context": {"agent": "probe", "route": "local"}})
+    recent = memory.recent_telemetry(limit=2)
+    assert [row["recovery"]["attempts"] for row in recent] == [4, 5]
+    recent[0]["recovery"]["result"]["large"].append("tampered")
+    assert len(memory.recent_telemetry(limit=2)[0]["recovery"]["result"]["large"]) == 10
+
+
+def test_compact_handler_history_preserves_real_decisions_without_exposing_results():
+    from dataclasses import asdict
+    from src.agents.handler.handler_memory import HandlerMemory
+    from src.agents.handler.adaptive_retry_policy import AdaptiveRetryPolicy
+    from src.agents.handler.strategy_selector import ProbabilisticStrategySelector
+    from src.agents.handler.failure_intelligence import FailureIntelligence
+    memory = HandlerMemory()
+    for i in range(12):
+        memory.append_telemetry({"event_type": "handler_recovery", "timestamp": time.time() - 12 + i,
+            "failure": {"context_hash": "same", "category": "network", "signature": "network-probe"},
+            "insight": {"category": "network", "signature": "network-probe", "unused": ["detail"] * 100},
+            "context": {"agent": "probe", "route": "local", "task_id": str(i)},
+            "recovery": {"status": ("recovered", "degraded", "failed")[i % 3], "strategy": "network", "attempts": i,
+                         "result": {"large": ["private-result"] * 100}}})
+    full = memory.recent_telemetry(limit=12)
+    compact = memory.recent_telemetry(limit=12, decision_only=True)
+    assert len(compact) == len(full) == 12
+    assert "result" not in compact[0]["recovery"] and "result" in full[0]["recovery"]
+    policy, selector, intelligence = AdaptiveRetryPolicy(), ProbabilisticStrategySelector(), FailureIntelligence()
+    assert asdict(policy.fingerprint_stats(fingerprint="same", telemetry_history=compact)) == asdict(
+        policy.fingerprint_stats(fingerprint="same", telemetry_history=full))
+    assert asdict(selector.strategy_stats(strategy="network", category="network", telemetry_history=compact)) == asdict(
+        selector.strategy_stats(strategy="network", category="network", telemetry_history=full))
+    context = {"agent": "probe", "route": "local"}
+    kwargs = {"signature": "network-probe", "context_hash": "same", "category": "network", "context": context}
+    assert asdict(intelligence._history_stats(telemetry_history=compact, **kwargs)) == asdict(
+        intelligence._history_stats(telemetry_history=full, **kwargs))
+    compact[0]["failure"]["context_hash"] = "tampered"
+    assert memory.recent_telemetry(limit=12)[0]["failure"]["context_hash"] == "same"
+
+
+def test_handler_decision_history_does_not_count_profiler_events():
+    handler = HandlerAgent(None, None, config={"honor_retry_delay": False})
+    handler.memory.append_telemetry({"event_type": "handler_recovery", "timestamp": time.time(),
+                                    "failure": {"context_hash": "real"}, "recovery": {"status": "failed"}})
+    for _ in range(300):
+        handler.memory.append_telemetry({"event_type": "hot_path_profile", "timestamp": time.time()})
+    history = handler._telemetry_history(limit=2)
+    assert len(history) == 1 and history[0]["failure"]["context_hash"] == "real"

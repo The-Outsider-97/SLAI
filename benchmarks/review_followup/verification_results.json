@@ -1,0 +1,1013 @@
+{
+  "base_branch": "SLAI-v.2.5",
+  "base_commit": "c60223451e009e4a7238a87d60d755b1dd3783fe",
+  "completed_runs": {
+    "condition_cleanup_before": {
+      "counts": {
+        "errors": 0,
+        "failures": 1,
+        "passed": 0,
+        "skipped": 0,
+        "tests": 1
+      },
+      "failures": [
+        {
+          "classname": "tests.compliance.test_conditions.PreConditionTests",
+          "error_type": "PermissionError",
+          "kind": "failure",
+          "name": "test_satisfaction_expires"
+        }
+      ],
+      "pytest_args": [
+        "-q",
+        "tests/compliance/test_conditions.py::PreConditionTests::test_satisfaction_expires",
+        "--tb=short",
+        "--junitxml=tmp/baseline_conditions_cleanup.xml"
+      ],
+      "raw_xml_sha256": "ad94413c45810c8c1273dafb8e4b2170fe667f515c0ea852c0324df527697883",
+      "wall_seconds": 4.763
+    },
+    "final_safety_and_conditions": {
+      "counts": {
+        "errors": 0,
+        "failures": 0,
+        "passed": 109,
+        "skipped": 0,
+        "tests": 109
+      },
+      "failures": [],
+      "pytest_args": [
+        "-q",
+        "tests/agents/test_safety_training_validation.py",
+        "tests/agents/test_safety_agent_integration.py",
+        "tests/agents/test_evaluation_safety_evidence.py",
+        "tests/test_functions_imports.py",
+        "tests/compliance/test_conditions.py",
+        "--tb=short",
+        "--junitxml=tmp/final_safety_bounds_conditions.xml"
+      ],
+      "raw_xml_sha256": "4d94582425cc247c91b56a4527f5b875239422d38406180cc99f5ba459a1a6f7",
+      "wall_seconds": 149.675
+    },
+    "guard_handler_coordination": {
+      "counts": {
+        "errors": 0,
+        "failures": 0,
+        "passed": 117,
+        "skipped": 0,
+        "tests": 117
+      },
+      "failures": [],
+      "pytest_args": [
+        "-q",
+        "tests/compliance/test_agent_isolation.py",
+        "tests/compliance/test_agent_integration.py",
+        "tests/agents/test_handler_alignment_audit.py",
+        "tests/agents/test_coordination_factory_audit.py",
+        "--tb=short",
+        "--junitxml=tmp/final_guard.xml"
+      ],
+      "raw_xml_sha256": "8f1cfc77f73db1c4903805ac7f9357eb467429c7875863acb555365667aca7e0",
+      "wall_seconds": 34.694
+    },
+    "review_40_after": {
+      "counts": {
+        "errors": 0,
+        "failures": 23,
+        "passed": 17,
+        "skipped": 0,
+        "tests": 40
+      },
+      "failures": [
+        {
+          "classname": "tests.spatial_formats.test_gltf_real_backend",
+          "error_type": "ModuleNotFoundError",
+          "kind": "failure",
+          "name": "test_glb_external_buffer_is_rejected"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "src.utils.spatial_formats.common.errors.DependencyUnavailableError",
+          "kind": "failure",
+          "name": "test_parent_transform_changes_invalidate_referenced_world_geometry"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "src.utils.spatial_formats.common.errors.DependencyUnavailableError",
+          "kind": "failure",
+          "name": "test_non_destructive_modifier_stacks_chain_derived_geometry"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "ModuleNotFoundError",
+          "kind": "failure",
+          "name": "test_sgeo_boolean_operations_have_correct_volume[intersect]"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "ModuleNotFoundError",
+          "kind": "failure",
+          "name": "test_sgeo_boolean_operations_have_correct_volume[subtract]"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "src.utils.spatial_formats.common.errors.DependencyUnavailableError",
+          "kind": "failure",
+          "name": "test_general_boolean_world_transforms_requires_numerical_policy"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "src.utils.spatial_formats.common.errors.DependencyUnavailableError",
+          "kind": "failure",
+          "name": "test_sgeo_split_bend_chamfer_and_diagnostics"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "ModuleNotFoundError",
+          "kind": "failure",
+          "name": "test_bend_preserves_solid_topology_without_version_specific_remesher"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "src.utils.spatial_formats.common.errors.DependencyUnavailableError",
+          "kind": "failure",
+          "name": "test_bend_supports_all_three_local_axes[x]"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "src.utils.spatial_formats.common.errors.DependencyUnavailableError",
+          "kind": "failure",
+          "name": "test_bend_supports_all_three_local_axes[y]"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "src.utils.spatial_formats.common.errors.DependencyUnavailableError",
+          "kind": "failure",
+          "name": "test_bend_supports_all_three_local_axes[z]"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "ModuleNotFoundError",
+          "kind": "failure",
+          "name": "test_split_general_plane_caps_solid_and_reports_numerical_kernel"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "src.utils.spatial_formats.common.errors.DependencyUnavailableError",
+          "kind": "failure",
+          "name": "test_empty_boolean_result_is_reported_without_inventing_geometry"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "src.utils.spatial_formats.common.errors.DependencyUnavailableError",
+          "kind": "failure",
+          "name": "test_curved_regions_respect_sampling_budget"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "src.utils.spatial_formats.common.errors.DependencyUnavailableError",
+          "kind": "failure",
+          "name": "test_sdrw_region_boolean_with_hole_and_roundtrip"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "src.utils.spatial_formats.common.errors.DependencyUnavailableError",
+          "kind": "failure",
+          "name": "test_sdrw_trim_extend_offset_bend_chamfer"
+        },
+        {
+          "classname": "tests.test_lantra_heldout_policy.HeldOutPolicyTests",
+          "error_type": "ModuleNotFoundError",
+          "kind": "failure",
+          "name": "test_teacher_records_are_train_only_and_conflicting_duplicates_resolve"
+        },
+        {
+          "classname": "tests.test_lantra_tokenizer_vocab.TokenizerVocabOptionTests",
+          "error_type": "ModuleNotFoundError",
+          "kind": "failure",
+          "name": "test_vocab_override_is_loaded_and_conflicts_are_rejected"
+        },
+        {
+          "classname": "tests.test_lantra_training_smoke.BatchedTrainerSmoke",
+          "error_type": "ModuleNotFoundError",
+          "kind": "failure",
+          "name": "test_loss_decreases_on_memorisable_batch"
+        },
+        {
+          "classname": "tests.test_lantra_training_smoke.BatchedTrainerSmoke",
+          "error_type": "ModuleNotFoundError",
+          "kind": "failure",
+          "name": "test_padded_batch_matches_single_examples"
+        },
+        {
+          "classname": "tests.test_lantra_training_smoke.BatchedTrainerSmoke",
+          "error_type": "ModuleNotFoundError",
+          "kind": "failure",
+          "name": "test_pairwise_and_example_batches"
+        },
+        {
+          "classname": "tests.test_lantra_training_smoke.BatchedTrainerSmoke",
+          "error_type": "ModuleNotFoundError",
+          "kind": "failure",
+          "name": "test_predictions_and_health_probe"
+        },
+        {
+          "classname": "tests.test_lantra_training_smoke.BatchedTrainerSmoke",
+          "error_type": "ModuleNotFoundError",
+          "kind": "failure",
+          "name": "test_raw_pretraining_pairs_train_a_step"
+        }
+      ],
+      "pytest_args": [
+        "-q",
+        "--tb=short",
+        "--junitxml=tmp/final_review_cases.xml",
+        "tests/agents/test_handler_alignment_audit.py::test_handler_full_recovery_pipeline_and_replay_guard",
+        "tests/agents/test_negotiation_agent.py::FacadeTests::test_only_scoped_summaries_reach_shared_memory",
+        "tests/agents/test_software_agent.py::test_operational_errors_raise_software_errors_and_are_published",
+        "tests/agents/test_software_agent.py::test_results_summaries_proposals_and_events_are_published",
+        "tests/agents/test_software_agent.py::test_shared_diffs_are_bounded_or_withheld_by_configuration",
+        "tests/agents/test_software_agent.py::test_prior_references_are_resolved_from_summaries",
+        "tests/agents/test_verification_proposal_evidence.py::test_published_proposal_is_verified_without_glue_code",
+        "tests/agents/test_verification_proposal_evidence.py::test_new_correctness_findings_refute_the_proposal",
+        "tests/agents/test_verification_proposal_evidence.py::test_policy_comes_from_options_or_an_explicit_policy_object",
+        "tests/agents/test_verification_proposal_evidence.py::test_inline_evidence_is_accepted_and_bad_inputs_are_operational_errors",
+        "tests/compliance/test_registrations.py::RegistrationTests::test_incident_published_to_shared_memory_reaches_the_registry",
+        "tests/domain_models/test_cli.py::test_entry_point_and_imports_have_no_side_effects",
+        "tests/spatial_formats/test_gltf_real_backend.py::test_glb_external_buffer_is_rejected",
+        "tests/spatial_formats/test_modifier_phase1.py::test_parent_transform_changes_invalidate_referenced_world_geometry",
+        "tests/spatial_formats/test_modifier_phase1.py::test_non_destructive_modifier_stacks_chain_derived_geometry",
+        "tests/spatial_formats/test_modifier_phase1.py::test_sgeo_boolean_operations_have_correct_volume[intersect]",
+        "tests/spatial_formats/test_modifier_phase1.py::test_sgeo_boolean_operations_have_correct_volume[subtract]",
+        "tests/spatial_formats/test_modifier_phase1.py::test_general_boolean_world_transforms_requires_numerical_policy",
+        "tests/spatial_formats/test_modifier_phase1.py::test_sgeo_split_bend_chamfer_and_diagnostics",
+        "tests/spatial_formats/test_modifier_phase1.py::test_bend_preserves_solid_topology_without_version_specific_remesher",
+        "tests/spatial_formats/test_modifier_phase1.py::test_bend_supports_all_three_local_axes[x]",
+        "tests/spatial_formats/test_modifier_phase1.py::test_bend_supports_all_three_local_axes[y]",
+        "tests/spatial_formats/test_modifier_phase1.py::test_bend_supports_all_three_local_axes[z]",
+        "tests/spatial_formats/test_modifier_phase1.py::test_split_general_plane_caps_solid_and_reports_numerical_kernel",
+        "tests/spatial_formats/test_modifier_phase1.py::test_empty_boolean_result_is_reported_without_inventing_geometry",
+        "tests/spatial_formats/test_modifier_phase1.py::test_curved_regions_respect_sampling_budget",
+        "tests/spatial_formats/test_modifier_phase1.py::test_sdrw_region_boolean_with_hole_and_roundtrip",
+        "tests/spatial_formats/test_modifier_phase1.py::test_sdrw_trim_extend_offset_bend_chamfer",
+        "tests/test_lantra_heldout_policy.py::HeldOutPolicyTests::test_teacher_records_are_train_only_and_conflicting_duplicates_resolve",
+        "tests/test_lantra_tokenizer_vocab.py::TokenizerVocabOptionTests::test_vocab_override_is_loaded_and_conflicts_are_rejected",
+        "tests/test_lantra_training_smoke.py::DecoderSmoke::test_generate_batch_padding_invariance_and_no_loops",
+        "tests/test_lantra_training_smoke.py::BatchedTrainerSmoke::test_loss_decreases_on_memorisable_batch",
+        "tests/test_lantra_training_smoke.py::BatchedTrainerSmoke::test_padded_batch_matches_single_examples",
+        "tests/test_lantra_training_smoke.py::BatchedTrainerSmoke::test_pairwise_and_example_batches",
+        "tests/test_lantra_training_smoke.py::BatchedTrainerSmoke::test_predictions_and_health_probe",
+        "tests/test_lantra_training_smoke.py::BatchedTrainerSmoke::test_raw_pretraining_pairs_train_a_step",
+        "tests/test_sldc_technical_sheets.py::test_full_transactional_sheet_editing_and_optimistic_conflicts",
+        "tests/test_sldc_technical_sheets.py::test_locked_objects_unicode_and_signature_revision_separation",
+        "tests/test_train_slailm_recovery.py::TrainingRecoveryTests::test_language_forward_uses_consistent_boolean_causal_mask",
+        "tests/test_train_slailm_recovery.py::TrainingRecoveryTests::test_sequence_and_contrastive_training_losses_backpropagate"
+      ],
+      "raw_xml_sha256": "9cf621e5fbf7ff8c6231e7a95004b1aea417640b78e1d7302dd66a9477ba3393",
+      "wall_seconds": 63.367
+    },
+    "review_40_before": {
+      "counts": {
+        "errors": 0,
+        "failures": 28,
+        "passed": 12,
+        "skipped": 0,
+        "tests": 40
+      },
+      "failures": [
+        {
+          "classname": "tests.agents.test_negotiation_agent.FacadeTests",
+          "error_type": "AssertionError",
+          "kind": "failure",
+          "name": "test_only_scoped_summaries_reach_shared_memory"
+        },
+        {
+          "classname": "tests.domain_models.test_cli",
+          "error_type": "assert (2 == 0)\n +  where 2 = CompletedProcess(args=['C",
+          "kind": "failure",
+          "name": "test_entry_point_and_imports_have_no_side_effects"
+        },
+        {
+          "classname": "tests.spatial_formats.test_gltf_real_backend",
+          "error_type": "ModuleNotFoundError",
+          "kind": "failure",
+          "name": "test_glb_external_buffer_is_rejected"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "src.utils.spatial_formats.common.errors.DependencyUnavailableError",
+          "kind": "failure",
+          "name": "test_parent_transform_changes_invalidate_referenced_world_geometry"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "src.utils.spatial_formats.common.errors.DependencyUnavailableError",
+          "kind": "failure",
+          "name": "test_non_destructive_modifier_stacks_chain_derived_geometry"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "ModuleNotFoundError",
+          "kind": "failure",
+          "name": "test_sgeo_boolean_operations_have_correct_volume[intersect]"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "ModuleNotFoundError",
+          "kind": "failure",
+          "name": "test_sgeo_boolean_operations_have_correct_volume[subtract]"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "src.utils.spatial_formats.common.errors.DependencyUnavailableError",
+          "kind": "failure",
+          "name": "test_general_boolean_world_transforms_requires_numerical_policy"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "src.utils.spatial_formats.common.errors.DependencyUnavailableError",
+          "kind": "failure",
+          "name": "test_sgeo_split_bend_chamfer_and_diagnostics"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "ModuleNotFoundError",
+          "kind": "failure",
+          "name": "test_bend_preserves_solid_topology_without_version_specific_remesher"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "src.utils.spatial_formats.common.errors.DependencyUnavailableError",
+          "kind": "failure",
+          "name": "test_bend_supports_all_three_local_axes[x]"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "src.utils.spatial_formats.common.errors.DependencyUnavailableError",
+          "kind": "failure",
+          "name": "test_bend_supports_all_three_local_axes[y]"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "src.utils.spatial_formats.common.errors.DependencyUnavailableError",
+          "kind": "failure",
+          "name": "test_bend_supports_all_three_local_axes[z]"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "ModuleNotFoundError",
+          "kind": "failure",
+          "name": "test_split_general_plane_caps_solid_and_reports_numerical_kernel"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "src.utils.spatial_formats.common.errors.DependencyUnavailableError",
+          "kind": "failure",
+          "name": "test_empty_boolean_result_is_reported_without_inventing_geometry"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "src.utils.spatial_formats.common.errors.DependencyUnavailableError",
+          "kind": "failure",
+          "name": "test_curved_regions_respect_sampling_budget"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "src.utils.spatial_formats.common.errors.DependencyUnavailableError",
+          "kind": "failure",
+          "name": "test_sdrw_region_boolean_with_hole_and_roundtrip"
+        },
+        {
+          "classname": "tests.spatial_formats.test_modifier_phase1",
+          "error_type": "src.utils.spatial_formats.common.errors.DependencyUnavailableError",
+          "kind": "failure",
+          "name": "test_sdrw_trim_extend_offset_bend_chamfer"
+        },
+        {
+          "classname": "tests.test_lantra_heldout_policy.HeldOutPolicyTests",
+          "error_type": "ModuleNotFoundError",
+          "kind": "failure",
+          "name": "test_teacher_records_are_train_only_and_conflicting_duplicates_resolve"
+        },
+        {
+          "classname": "tests.test_lantra_tokenizer_vocab.TokenizerVocabOptionTests",
+          "error_type": "ModuleNotFoundError",
+          "kind": "failure",
+          "name": "test_vocab_override_is_loaded_and_conflicts_are_rejected"
+        },
+        {
+          "classname": "tests.test_lantra_training_smoke.DecoderSmoke",
+          "error_type": "TypeError",
+          "kind": "failure",
+          "name": "test_generate_batch_padding_invariance_and_no_loops"
+        },
+        {
+          "classname": "tests.test_lantra_training_smoke.BatchedTrainerSmoke",
+          "error_type": "TypeError",
+          "kind": "failure",
+          "name": "test_loss_decreases_on_memorisable_batch"
+        },
+        {
+          "classname": "tests.test_lantra_training_smoke.BatchedTrainerSmoke",
+          "error_type": "TypeError",
+          "kind": "failure",
+          "name": "test_padded_batch_matches_single_examples"
+        },
+        {
+          "classname": "tests.test_lantra_training_smoke.BatchedTrainerSmoke",
+          "error_type": "TypeError",
+          "kind": "failure",
+          "name": "test_pairwise_and_example_batches"
+        },
+        {
+          "classname": "tests.test_lantra_training_smoke.BatchedTrainerSmoke",
+          "error_type": "TypeError",
+          "kind": "failure",
+          "name": "test_predictions_and_health_probe"
+        },
+        {
+          "classname": "tests.test_lantra_training_smoke.BatchedTrainerSmoke",
+          "error_type": "TypeError",
+          "kind": "failure",
+          "name": "test_raw_pretraining_pairs_train_a_step"
+        },
+        {
+          "classname": "tests.test_train_slailm_recovery.TrainingRecoveryTests",
+          "error_type": "TypeError",
+          "kind": "failure",
+          "name": "test_language_forward_uses_consistent_boolean_causal_mask"
+        },
+        {
+          "classname": "tests.test_train_slailm_recovery.TrainingRecoveryTests",
+          "error_type": "TypeError",
+          "kind": "failure",
+          "name": "test_sequence_and_contrastive_training_losses_backpropagate"
+        }
+      ],
+      "pytest_args": [
+        "-q",
+        "--tb=short",
+        "--junitxml=tmp/baseline_review_cases.xml",
+        "tests/agents/test_handler_alignment_audit.py::test_handler_full_recovery_pipeline_and_replay_guard",
+        "tests/agents/test_negotiation_agent.py::FacadeTests::test_only_scoped_summaries_reach_shared_memory",
+        "tests/agents/test_software_agent.py::test_operational_errors_raise_software_errors_and_are_published",
+        "tests/agents/test_software_agent.py::test_results_summaries_proposals_and_events_are_published",
+        "tests/agents/test_software_agent.py::test_shared_diffs_are_bounded_or_withheld_by_configuration",
+        "tests/agents/test_software_agent.py::test_prior_references_are_resolved_from_summaries",
+        "tests/agents/test_verification_proposal_evidence.py::test_published_proposal_is_verified_without_glue_code",
+        "tests/agents/test_verification_proposal_evidence.py::test_new_correctness_findings_refute_the_proposal",
+        "tests/agents/test_verification_proposal_evidence.py::test_policy_comes_from_options_or_an_explicit_policy_object",
+        "tests/agents/test_verification_proposal_evidence.py::test_inline_evidence_is_accepted_and_bad_inputs_are_operational_errors",
+        "tests/compliance/test_registrations.py::RegistrationTests::test_incident_published_to_shared_memory_reaches_the_registry",
+        "tests/domain_models/test_cli.py::test_entry_point_and_imports_have_no_side_effects",
+        "tests/spatial_formats/test_gltf_real_backend.py::test_glb_external_buffer_is_rejected",
+        "tests/spatial_formats/test_modifier_phase1.py::test_parent_transform_changes_invalidate_referenced_world_geometry",
+        "tests/spatial_formats/test_modifier_phase1.py::test_non_destructive_modifier_stacks_chain_derived_geometry",
+        "tests/spatial_formats/test_modifier_phase1.py::test_sgeo_boolean_operations_have_correct_volume[intersect]",
+        "tests/spatial_formats/test_modifier_phase1.py::test_sgeo_boolean_operations_have_correct_volume[subtract]",
+        "tests/spatial_formats/test_modifier_phase1.py::test_general_boolean_world_transforms_requires_numerical_policy",
+        "tests/spatial_formats/test_modifier_phase1.py::test_sgeo_split_bend_chamfer_and_diagnostics",
+        "tests/spatial_formats/test_modifier_phase1.py::test_bend_preserves_solid_topology_without_version_specific_remesher",
+        "tests/spatial_formats/test_modifier_phase1.py::test_bend_supports_all_three_local_axes[x]",
+        "tests/spatial_formats/test_modifier_phase1.py::test_bend_supports_all_three_local_axes[y]",
+        "tests/spatial_formats/test_modifier_phase1.py::test_bend_supports_all_three_local_axes[z]",
+        "tests/spatial_formats/test_modifier_phase1.py::test_split_general_plane_caps_solid_and_reports_numerical_kernel",
+        "tests/spatial_formats/test_modifier_phase1.py::test_empty_boolean_result_is_reported_without_inventing_geometry",
+        "tests/spatial_formats/test_modifier_phase1.py::test_curved_regions_respect_sampling_budget",
+        "tests/spatial_formats/test_modifier_phase1.py::test_sdrw_region_boolean_with_hole_and_roundtrip",
+        "tests/spatial_formats/test_modifier_phase1.py::test_sdrw_trim_extend_offset_bend_chamfer",
+        "tests/test_lantra_heldout_policy.py::HeldOutPolicyTests::test_teacher_records_are_train_only_and_conflicting_duplicates_resolve",
+        "tests/test_lantra_tokenizer_vocab.py::TokenizerVocabOptionTests::test_vocab_override_is_loaded_and_conflicts_are_rejected",
+        "tests/test_lantra_training_smoke.py::DecoderSmoke::test_generate_batch_padding_invariance_and_no_loops",
+        "tests/test_lantra_training_smoke.py::BatchedTrainerSmoke::test_loss_decreases_on_memorisable_batch",
+        "tests/test_lantra_training_smoke.py::BatchedTrainerSmoke::test_padded_batch_matches_single_examples",
+        "tests/test_lantra_training_smoke.py::BatchedTrainerSmoke::test_pairwise_and_example_batches",
+        "tests/test_lantra_training_smoke.py::BatchedTrainerSmoke::test_predictions_and_health_probe",
+        "tests/test_lantra_training_smoke.py::BatchedTrainerSmoke::test_raw_pretraining_pairs_train_a_step",
+        "tests/test_sldc_technical_sheets.py::test_full_transactional_sheet_editing_and_optimistic_conflicts",
+        "tests/test_sldc_technical_sheets.py::test_locked_objects_unicode_and_signature_revision_separation",
+        "tests/test_train_slailm_recovery.py::TrainingRecoveryTests::test_language_forward_uses_consistent_boolean_causal_mask",
+        "tests/test_train_slailm_recovery.py::TrainingRecoveryTests::test_sequence_and_contrastive_training_losses_backpropagate"
+      ],
+      "raw_xml_sha256": "f78bd7b1d0016223904a2d74ce982efe75f47f98d8591275a9c0abfd714b1ac4",
+      "wall_seconds": 61.262
+    },
+    "singleton_order_after": {
+      "counts": {
+        "errors": 0,
+        "failures": 0,
+        "passed": 13,
+        "skipped": 0,
+        "tests": 13
+      },
+      "failures": [],
+      "pytest_args": [
+        "-q",
+        "--tb=short",
+        "--junitxml=tmp/fixed_poison_order.xml",
+        "tests/agents/test_experimentation_agent.py::SharedMemoryHygieneTests::test_publication_failure_does_not_fail_the_operation",
+        "tests/agents/test_handler_alignment_audit.py::test_handler_full_recovery_pipeline_and_replay_guard",
+        "tests/agents/test_negotiation_agent.py::FacadeTests::test_only_scoped_summaries_reach_shared_memory",
+        "tests/agents/test_software_agent.py::test_operational_errors_raise_software_errors_and_are_published",
+        "tests/agents/test_software_agent.py::test_results_summaries_proposals_and_events_are_published",
+        "tests/agents/test_software_agent.py::test_shared_diffs_are_bounded_or_withheld_by_configuration",
+        "tests/agents/test_software_agent.py::test_prior_references_are_resolved_from_summaries",
+        "tests/agents/test_verification_proposal_evidence.py::test_published_proposal_is_verified_without_glue_code",
+        "tests/agents/test_verification_proposal_evidence.py::test_new_correctness_findings_refute_the_proposal",
+        "tests/agents/test_verification_proposal_evidence.py::test_policy_comes_from_options_or_an_explicit_policy_object",
+        "tests/agents/test_verification_proposal_evidence.py::test_inline_evidence_is_accepted_and_bad_inputs_are_operational_errors",
+        "tests/compliance/test_registrations.py::RegistrationTests::test_incident_published_to_shared_memory_reaches_the_registry",
+        "tests/domain_models/test_cli.py::test_entry_point_and_imports_have_no_side_effects"
+      ],
+      "raw_xml_sha256": "09cacc62553db253699d81be0a0f2d27cbc1ba51d94049d3734060722a5ff2ea",
+      "wall_seconds": 29.648
+    },
+    "singleton_order_before": {
+      "counts": {
+        "errors": 0,
+        "failures": 11,
+        "passed": 2,
+        "skipped": 0,
+        "tests": 13
+      },
+      "failures": [
+        {
+          "classname": "tests.agents.test_handler_alignment_audit",
+          "error_type": "RuntimeError",
+          "kind": "failure",
+          "name": "test_handler_full_recovery_pipeline_and_replay_guard"
+        },
+        {
+          "classname": "tests.agents.test_negotiation_agent.FacadeTests",
+          "error_type": "TypeError",
+          "kind": "failure",
+          "name": "test_only_scoped_summaries_reach_shared_memory"
+        },
+        {
+          "classname": "tests.agents.test_software_agent",
+          "error_type": "TypeError",
+          "kind": "failure",
+          "name": "test_operational_errors_raise_software_errors_and_are_published"
+        },
+        {
+          "classname": "tests.agents.test_software_agent",
+          "error_type": "TypeError",
+          "kind": "failure",
+          "name": "test_results_summaries_proposals_and_events_are_published"
+        },
+        {
+          "classname": "tests.agents.test_software_agent",
+          "error_type": "TypeError",
+          "kind": "failure",
+          "name": "test_shared_diffs_are_bounded_or_withheld_by_configuration"
+        },
+        {
+          "classname": "tests.agents.test_software_agent",
+          "error_type": "AssertionError",
+          "kind": "failure",
+          "name": "test_prior_references_are_resolved_from_summaries"
+        },
+        {
+          "classname": "tests.agents.test_verification_proposal_evidence",
+          "error_type": "src.agents.verification.utils.verification_errors.MalformedSpecificationError",
+          "kind": "failure",
+          "name": "test_published_proposal_is_verified_without_glue_code"
+        },
+        {
+          "classname": "tests.agents.test_verification_proposal_evidence",
+          "error_type": "src.agents.verification.utils.verification_errors.MalformedSpecificationError",
+          "kind": "failure",
+          "name": "test_new_correctness_findings_refute_the_proposal"
+        },
+        {
+          "classname": "tests.agents.test_verification_proposal_evidence",
+          "error_type": "src.agents.verification.utils.verification_errors.MalformedSpecificationError",
+          "kind": "failure",
+          "name": "test_policy_comes_from_options_or_an_explicit_policy_object"
+        },
+        {
+          "classname": "tests.agents.test_verification_proposal_evidence",
+          "error_type": "TypeError",
+          "kind": "failure",
+          "name": "test_inline_evidence_is_accepted_and_bad_inputs_are_operational_errors"
+        },
+        {
+          "classname": "tests.compliance.test_registrations.RegistrationTests",
+          "error_type": "RuntimeError",
+          "kind": "failure",
+          "name": "test_incident_published_to_shared_memory_reaches_the_registry"
+        }
+      ],
+      "pytest_args": [
+        "-q",
+        "--tb=short",
+        "--junitxml=tmp/baseline_poison_order.xml",
+        "tests/agents/test_experimentation_agent.py::SharedMemoryHygieneTests::test_publication_failure_does_not_fail_the_operation",
+        "tests/agents/test_handler_alignment_audit.py::test_handler_full_recovery_pipeline_and_replay_guard",
+        "tests/agents/test_negotiation_agent.py::FacadeTests::test_only_scoped_summaries_reach_shared_memory",
+        "tests/agents/test_software_agent.py::test_operational_errors_raise_software_errors_and_are_published",
+        "tests/agents/test_software_agent.py::test_results_summaries_proposals_and_events_are_published",
+        "tests/agents/test_software_agent.py::test_shared_diffs_are_bounded_or_withheld_by_configuration",
+        "tests/agents/test_software_agent.py::test_prior_references_are_resolved_from_summaries",
+        "tests/agents/test_verification_proposal_evidence.py::test_published_proposal_is_verified_without_glue_code",
+        "tests/agents/test_verification_proposal_evidence.py::test_new_correctness_findings_refute_the_proposal",
+        "tests/agents/test_verification_proposal_evidence.py::test_policy_comes_from_options_or_an_explicit_policy_object",
+        "tests/agents/test_verification_proposal_evidence.py::test_inline_evidence_is_accepted_and_bad_inputs_are_operational_errors",
+        "tests/compliance/test_registrations.py::RegistrationTests::test_incident_published_to_shared_memory_reaches_the_registry",
+        "tests/domain_models/test_cli.py::test_entry_point_and_imports_have_no_side_effects"
+      ],
+      "raw_xml_sha256": "8c62ba20d012957f8a2c74bf2daae0104ec8b83698159c8ecf636d198b15be5f",
+      "wall_seconds": 27.981
+    },
+    "small_text_bounds_before": {
+      "counts": {
+        "errors": 0,
+        "failures": 3,
+        "passed": 6,
+        "skipped": 0,
+        "tests": 9
+      },
+      "failures": [
+        {
+          "classname": "tests.agents.test_safety_training_validation",
+          "error_type": "AssertionError",
+          "kind": "failure",
+          "name": "test_text_bound_coercion_and_live_defaults_are_preserved[5]"
+        },
+        {
+          "classname": "tests.agents.test_safety_training_validation",
+          "error_type": "AssertionError",
+          "kind": "failure",
+          "name": "test_text_bound_coercion_and_live_defaults_are_preserved[4.9]"
+        },
+        {
+          "classname": "tests.agents.test_safety_training_validation",
+          "error_type": "AssertionError",
+          "kind": "failure",
+          "name": "test_text_bound_coercion_and_live_defaults_are_preserved[True]"
+        }
+      ],
+      "pytest_args": [
+        "-q",
+        "tests/agents/test_safety_training_validation.py",
+        "-k",
+        "text_bound_coercion",
+        "--tb=short",
+        "--junitxml=tmp/baseline_safety_small_bounds.xml"
+      ],
+      "raw_xml_sha256": "af1d8ff70eef57ae41b9bd66ee2974b832b295fa49570f853696c94c6bf90b52",
+      "wall_seconds": 11.492
+    },
+    "targeted_after_core_fixes": {
+      "counts": {
+        "errors": 0,
+        "failures": 1,
+        "passed": 326,
+        "skipped": 0,
+        "tests": 327
+      },
+      "failures": [
+        {
+          "classname": "tests.agents.test_alignment_learned_models_v24",
+          "error_type": "PermissionError",
+          "kind": "failure",
+          "name": "test_train_checkpoint_integrity_and_active_approval"
+        }
+      ],
+      "pytest_args": [
+        "-q",
+        "--tb=short",
+        "-o",
+        "faulthandler_timeout=45",
+        "--junitxml=tmp/final_targeted.xml",
+        "tests/agents/test_experimentation_agent.py::SharedMemoryHygieneTests::test_publication_failure_does_not_fail_the_operation",
+        "tests/compliance/test_agent_isolation.py",
+        "tests/compliance/test_agent_integration.py",
+        "tests/agents/test_coordination_factory_audit.py",
+        "tests/agents/test_handler_alignment_audit.py",
+        "tests/agents/test_software_agent.py",
+        "tests/agents/test_verification_proposal_evidence.py",
+        "tests/compliance/test_registrations.py",
+        "tests/agents/test_negotiation_agent.py",
+        "tests/agents/test_language_spell_checker_resources.py",
+        "tests/test_functions_imports.py",
+        "tests/agents/test_evaluation_agent_core_v24.py",
+        "tests/agents/test_evaluation_subsystem_v24.py",
+        "tests/agents/test_evaluation_test_generator.py",
+        "tests/agents/test_evaluation_safety_evidence.py",
+        "tests/agents/test_safety_training_validation.py",
+        "tests/agents/test_safety_agent_integration.py",
+        "tests/agents/test_alignment_training_audit.py",
+        "tests/agents/test_alignment_learned_models_v24.py",
+        "tests/domain_models/test_cli.py::test_entry_point_and_imports_have_no_side_effects",
+        "tests/test_lantra_training_smoke.py::DecoderSmoke",
+        "tests/test_train_slailm_recovery.py"
+      ],
+      "raw_xml_sha256": "1e5f57cf48e691412cfbfc9c460b16169412741bc4199aa442c1bce28c0ed4f4",
+      "wall_seconds": 338.371
+    }
+  },
+  "controlled_environment_for_final_runs": {
+    "MKL_NUM_THREADS": "1",
+    "OMP_NUM_THREADS": "1",
+    "SLAI_MODEL_OFFLINE": "1",
+    "SLAI_MODEL_SOURCE": "local",
+    "os": "Windows 11 build 26200",
+    "python": "3.12.10",
+    "temp_directory": "task-local directory inside the checkout"
+  },
+  "final_implementation_commit": "bd58149e3b1071b0e3326880497eb1c2e00fbddc",
+  "final_implementation_tree": "efcac4f047737afc5b6ee8f380f9cfda8f5a6e48",
+  "full_suite_diagnostic": {
+    "blocking_stack": [
+      "socket.accept",
+      "socket._fallback_socketpair",
+      "asyncio.proactor_events._make_self_pipe",
+      "asyncio.run",
+      "ReaderAgent._run_coroutine_sync"
+    ],
+    "cases_with_completed_report": 2607,
+    "collected_at_that_phase": 3013,
+    "collected_cases_without_completed_report_at_that_phase": 406,
+    "collection_errors": [
+      "tests/test_vqc_trainer.py: missing train_vqc"
+    ],
+    "compiled_test_fixture": "before SharedMemory fault-injection cleanup and Windows fixture fixes",
+    "completed": false,
+    "elapsed_seconds_at_last_progress_record": 1367.65699999989,
+    "last_started_test": "tests/test_reader_engines.py::ReaderAgentEngineTests::test_detect_validate_compress_decompress_modes",
+    "limitations": [
+      "Partial recorder observations, not a completed pytest summary or final-candidate full-suite result.",
+      "Contains cascades from the subsequently fixed singleton fault injection.",
+      "Other file-access, persistence, communication and Reader failures were observed; not every remaining failure was individually diagnosed."
+    ],
+    "observed_counts": {
+      "error": 1,
+      "failed": 83,
+      "passed": 2499,
+      "skipped": 24
+    },
+    "observed_failures": {
+      "tests/agents/test_alignment_learned_models_v24.py::test_train_checkpoint_integrity_and_active_approval": "failed",
+      "tests/agents/test_handler_alignment_audit.py::test_handler_decision_history_does_not_count_profiler_events": "failed",
+      "tests/agents/test_handler_alignment_audit.py::test_handler_full_recovery_pipeline_and_replay_guard": "failed",
+      "tests/agents/test_language_spell_checker_resources.py::SpellCheckerResourceTests::test_writer_working_directory_loads_real_dictionary": "failed",
+      "tests/agents/test_negotiation_agent.py::FacadeTests::test_only_scoped_summaries_reach_shared_memory": "failed",
+      "tests/agents/test_software_agent.py::test_operational_errors_raise_software_errors_and_are_published": "failed",
+      "tests/agents/test_software_agent.py::test_prior_references_are_resolved_from_summaries": "failed",
+      "tests/agents/test_software_agent.py::test_results_summaries_proposals_and_events_are_published": "failed",
+      "tests/agents/test_software_agent.py::test_shared_diffs_are_bounded_or_withheld_by_configuration": "failed",
+      "tests/agents/test_verification_proposal_evidence.py::test_inline_evidence_is_accepted_and_bad_inputs_are_operational_errors": "failed",
+      "tests/agents/test_verification_proposal_evidence.py::test_new_correctness_findings_refute_the_proposal": "failed",
+      "tests/agents/test_verification_proposal_evidence.py::test_policy_comes_from_options_or_an_explicit_policy_object": "failed",
+      "tests/agents/test_verification_proposal_evidence.py::test_published_proposal_is_verified_without_glue_code": "failed",
+      "tests/compliance/test_conditions.py::PreConditionTests::test_satisfaction_expires": "failed",
+      "tests/compliance/test_registrations.py::RegistrationTests::test_incident_published_to_shared_memory_reaches_the_registry": "failed",
+      "tests/knowledge_assurance/test_assurance.py::CoreStorageTests::test_revision_conflict_preservation_and_history": "failed",
+      "tests/knowledge_assurance_phase_de/test_phase_d.py::AssessmentTests::test_object_revision_causes_stale_without_mutating_outcome": "failed",
+      "tests/knowledge_assurance_phase_de/test_phase_e.py::OperationTests::test_online_backup_consistent_and_validated": "error",
+      "tests/learning/test_external_persistence.py::Persistence::test_all_checkpoints_corrupt_refuses_to_start_instead_of_resetting": "failed",
+      "tests/learning/test_external_persistence.py::Persistence::test_autosave_writes_checkpoints_as_the_policy_changes": "failed",
+      "tests/learning/test_external_persistence.py::Persistence::test_content_that_does_not_match_recorded_hash_is_refused": "failed",
+      "tests/learning/test_external_persistence.py::Persistence::test_evaluation_after_restart_does_not_alter_the_checkpoint_identity": "failed",
+      "tests/learning/test_external_persistence.py::Persistence::test_explicit_corrupt_version_fails_loudly": "failed",
+      "tests/learning/test_external_persistence.py::Persistence::test_incompatible_dimensions_are_refused": "failed",
+      "tests/learning/test_external_persistence.py::Persistence::test_load_evaluate_train_change_save_restart_same_state": "failed",
+      "tests/learning/test_external_persistence.py::Persistence::test_newest_corrupt_checkpoint_is_skipped_visibly": "failed",
+      "tests/learning/test_external_persistence.py::Persistence::test_restore_on_start_false_leaves_a_fresh_learner": "failed",
+      "tests/learning/test_external_persistence.py::Persistence::test_restored_learner_keeps_learning_and_records_lineage": "failed",
+      "tests/learning/test_external_persistence.py::Persistence::test_same_dimensions_but_different_schema_fingerprint_is_refused": "failed",
+      "tests/learning/test_external_persistence.py::Persistence::test_unchanged_state_writes_no_new_checkpoint": "failed",
+      "tests/spatial_formats/test_gltf_real_backend.py::test_glb_external_buffer_is_rejected": "failed",
+      "tests/spatial_formats/test_modifier_phase1.py::test_bend_preserves_solid_topology_without_version_specific_remesher": "failed",
+      "tests/spatial_formats/test_modifier_phase1.py::test_bend_supports_all_three_local_axes[x]": "failed",
+      "tests/spatial_formats/test_modifier_phase1.py::test_bend_supports_all_three_local_axes[y]": "failed",
+      "tests/spatial_formats/test_modifier_phase1.py::test_bend_supports_all_three_local_axes[z]": "failed",
+      "tests/spatial_formats/test_modifier_phase1.py::test_curved_regions_respect_sampling_budget": "failed",
+      "tests/spatial_formats/test_modifier_phase1.py::test_empty_boolean_result_is_reported_without_inventing_geometry": "failed",
+      "tests/spatial_formats/test_modifier_phase1.py::test_general_boolean_world_transforms_requires_numerical_policy": "failed",
+      "tests/spatial_formats/test_modifier_phase1.py::test_non_destructive_modifier_stacks_chain_derived_geometry": "failed",
+      "tests/spatial_formats/test_modifier_phase1.py::test_parent_transform_changes_invalidate_referenced_world_geometry": "failed",
+      "tests/spatial_formats/test_modifier_phase1.py::test_sdrw_region_boolean_with_hole_and_roundtrip": "failed",
+      "tests/spatial_formats/test_modifier_phase1.py::test_sdrw_trim_extend_offset_bend_chamfer": "failed",
+      "tests/spatial_formats/test_modifier_phase1.py::test_sgeo_boolean_operations_have_correct_volume[intersect]": "failed",
+      "tests/spatial_formats/test_modifier_phase1.py::test_sgeo_boolean_operations_have_correct_volume[subtract]": "failed",
+      "tests/spatial_formats/test_modifier_phase1.py::test_sgeo_split_bend_chamfer_and_diagnostics": "failed",
+      "tests/spatial_formats/test_modifier_phase1.py::test_split_general_plane_caps_solid_and_reports_numerical_kernel": "failed",
+      "tests/test_communication_native.py::NativeCommunicationTests::test_restart_at_state_publication_boundary": "failed",
+      "tests/test_communication_native.py::NativeCommunicationTests::test_two_processes_cannot_commit_same_message": "failed",
+      "tests/test_delivery_predictor.py::AgentIntegrationTests::test_active_mode_shortens_the_transport_timeout_after_history_builds": "failed",
+      "tests/test_delivery_predictor.py::AgentIntegrationTests::test_default_agent_runs_in_shadow_and_reports_prediction": "failed",
+      "tests/test_delivery_predictor.py::AgentIntegrationTests::test_off_mode_leaves_results_untouched": "failed",
+      "tests/test_delivery_predictor.py::AgentIntegrationTests::test_predictor_failure_does_not_fail_the_delivery": "failed",
+      "tests/test_lantra_dialogue_teacher.py::BuildTests::test_statistical_filler_is_blocked_at_the_source": "failed",
+      "tests/test_lantra_heldout_policy.py::HeldOutPolicyTests::test_teacher_records_are_train_only_and_conflicting_duplicates_resolve": "failed",
+      "tests/test_lantra_supervised_teacher.py::BuildTests::test_build_certifies_every_source_task": "failed",
+      "tests/test_lantra_tokenizer_vocab.py::TokenizerVocabOptionTests::test_vocab_override_is_loaded_and_conflicts_are_rejected": "failed",
+      "tests/test_lantra_training_smoke.py::BatchedTrainerSmoke::test_loss_decreases_on_memorisable_batch": "failed",
+      "tests/test_lantra_training_smoke.py::BatchedTrainerSmoke::test_padded_batch_matches_single_examples": "failed",
+      "tests/test_lantra_training_smoke.py::BatchedTrainerSmoke::test_pairwise_and_example_batches": "failed",
+      "tests/test_lantra_training_smoke.py::BatchedTrainerSmoke::test_predictions_and_health_probe": "failed",
+      "tests/test_lantra_training_smoke.py::BatchedTrainerSmoke::test_raw_pretraining_pairs_train_a_step": "failed",
+      "tests/test_network_agent_hardening.py::BoundedGrowthTests::test_stream_session_records_are_capped": "failed",
+      "tests/test_network_agent_hardening.py::LoneEndpointAvailabilityTests::test_endpoint_is_reachable_again_right_after_a_timeout": "failed",
+      "tests/test_network_agent_hardening.py::LoneEndpointAvailabilityTests::test_one_failure_does_not_stop_traffic_to_the_only_endpoint": "failed",
+      "tests/test_network_agent_hardening.py::LoneEndpointAvailabilityTests::test_open_circuit_on_lone_endpoint_recovers_after_open_timeout": "failed",
+      "tests/test_network_agent_hardening.py::PolicyParityTests::test_relay_and_receive_apply_the_same_destination_policy": "failed",
+      "tests/test_network_agent_hardening.py::RelayDeliveryTests::test_bookkeeping_failure_after_delivery_does_not_resend": "failed",
+      "tests/test_network_agent_hardening.py::RelayDeliveryTests::test_concurrent_relays_keep_stats_consistent": "failed",
+      "tests/test_network_agent_hardening.py::RelayDeliveryTests::test_history_entries_are_compact": "failed",
+      "tests/test_network_agent_hardening.py::RelayDeliveryTests::test_keyboard_interrupt_releases_idempotency_claim": "failed",
+      "tests/test_network_agent_hardening.py::RelayDeliveryTests::test_relay_after_shutdown_is_refused": "failed",
+      "tests/test_network_agent_hardening.py::RelayDeliveryTests::test_repeated_relays_keep_memory_bounded": "failed",
+      "tests/test_network_agent_hardening.py::RetryBookkeepingTests::test_retried_then_delivered_message_is_recorded_as_completed": "failed",
+      "tests/test_reader_engines.py::CompressionEngineTests::test_optimize_zip_package_is_lossless_and_keeps_odf_mimetype_first": "failed",
+      "tests/test_reader_engines.py::CompressionEngineTests::test_package_formats_round_trip_and_are_deterministic": "failed",
+      "tests/test_reader_engines.py::CompressionEngineTests::test_packaging_a_folder_does_not_swallow_its_own_output": "failed",
+      "tests/test_reader_engines.py::CompressionEngineTests::test_stream_compression_round_trips": "failed",
+      "tests/test_reader_engines.py::ReaderAgentEngineTests::test_capabilities_describe_every_engine_without_creating_the_job_store": "failed",
+      "tests/test_reader_engines.py::SalvageEngineTests::test_json_repair_respects_escapes_and_does_not_trust_a_cut_number": "failed",
+      "tests/test_reader_engines.py::SalvageEngineTests::test_torn_csv_jsonl_and_xml_tails": "failed",
+      "tests/test_reader_engines.py::SalvageEngineTests::test_truncated_compressed_streams_and_tar": "failed",
+      "tests/test_reader_engines.py::SalvageEngineTests::test_truncated_docx_is_rebuilt_and_parses": "failed",
+      "tests/test_reader_engines.py::SalvageEngineTests::test_truncated_json_drops_a_half_written_record_instead_of_returning_it_with_fields_missing": "failed",
+      "tests/test_reader_engines.py::SalvageEngineTests::test_truncated_pdf_yields_pages_or_text_but_never_claims_full": "failed"
+    },
+    "pytest_args": [
+      "-q",
+      "--continue-on-collection-errors",
+      "--tb=short",
+      "-o",
+      "faulthandler_timeout=60"
+    ],
+    "status": "interrupted after Windows event-loop initialization blocked"
+  },
+  "independent_filesystem_probe": {
+    "contents_readable": true,
+    "private_stage": {
+      "error": "PermissionError",
+      "winerror": 5
+    },
+    "renamed_private_directory": {
+      "error": "PermissionError",
+      "winerror": 5
+    }
+  },
+  "initial_implementation_commit": "21cc04c9fd26dbd23f9be00441d96ffaf93bafa3",
+  "interpretation": [
+    "Runs overlap; do not sum their pass counts.",
+    "327-case run preceded the final bounded-text and condition-cleanup extension; those changes have their own final 109-case run.",
+    "A full passing suite and external CI acceptance have not been established.",
+    "Synthetic model-training fixtures establish mechanics, not production quality."
+  ],
+  "latest_collection": {
+    "collected": 3025,
+    "collection_errors": [
+      "tests/test_vqc_trainer.py: missing train_vqc"
+    ],
+    "pytest_args": [
+      "--collect-only",
+      "-q",
+      "--continue-on-collection-errors"
+    ]
+  },
+  "pull_request": "https://github.com/The-Outsider-97/SLAI/pull/125",
+  "remaining_review_40_groups": {
+    "deleted_legacy_lantra_trainer": 7,
+    "geometry_optional_dependencies": 16
+  },
+  "remote_ci": {
+    "billing_cause": "reported by Claude; annotation not accessible through the connector",
+    "commit": "21cc04c9fd26dbd23f9be00441d96ffaf93bafa3",
+    "jobs": [
+      {
+        "conclusion": "failure",
+        "id": 145245346637,
+        "name": "Agent audit regressions",
+        "runner_id": 0,
+        "steps": 0
+      },
+      {
+        "conclusion": "failure",
+        "id": 145245347100,
+        "name": "Foundation CI",
+        "runner_id": 0,
+        "steps": 0
+      },
+      {
+        "conclusion": "failure",
+        "id": 145245346001,
+        "name": "Governance suite (ubuntu-latest, Python 3.12)",
+        "runner_id": 0,
+        "steps": 0
+      },
+      {
+        "conclusion": "failure",
+        "id": 145245346423,
+        "name": "Governance suite (windows-latest, Python 3.12)",
+        "runner_id": 0,
+        "steps": 0
+      },
+      {
+        "conclusion": "failure",
+        "id": 145245346425,
+        "name": "Governance suite (ubuntu-latest, Python 3.13)",
+        "runner_id": 0,
+        "steps": 0
+      },
+      {
+        "conclusion": "failure",
+        "id": 145245346482,
+        "name": "Governance suite (windows-latest, Python 3.10)",
+        "runner_id": 0,
+        "steps": 0
+      },
+      {
+        "conclusion": "failure",
+        "id": 145245346490,
+        "name": "Governance suite (ubuntu-latest, Python 3.10)",
+        "runner_id": 0,
+        "steps": 0
+      },
+      {
+        "conclusion": "failure",
+        "id": 145245346737,
+        "name": "Governance suite (windows-latest, Python 3.13)",
+        "runner_id": 0,
+        "steps": 0
+      },
+      {
+        "conclusion": "failure",
+        "id": 145245345593,
+        "name": "Native SLDC and Communication (windows-latest, Python 3.13)",
+        "runner_id": 0,
+        "steps": 0
+      },
+      {
+        "conclusion": "failure",
+        "id": 145245345820,
+        "name": "Native SLDC and Communication (windows-latest, Python 3.12)",
+        "runner_id": 0,
+        "steps": 0
+      },
+      {
+        "conclusion": "failure",
+        "id": 145245345830,
+        "name": "Native SLDC and Communication (ubuntu-latest, Python 3.13)",
+        "runner_id": 0,
+        "steps": 0
+      },
+      {
+        "conclusion": "failure",
+        "id": 145245345866,
+        "name": "Native SLDC and Communication (windows-latest, Python 3.10)",
+        "runner_id": 0,
+        "steps": 0
+      },
+      {
+        "conclusion": "failure",
+        "id": 145245345878,
+        "name": "Native SLDC and Communication (ubuntu-latest, Python 3.12)",
+        "runner_id": 0,
+        "steps": 0
+      },
+      {
+        "conclusion": "failure",
+        "id": 145245345937,
+        "name": "Native SLDC and Communication (ubuntu-latest, Python 3.10)",
+        "runner_id": 0,
+        "steps": 0
+      }
+    ],
+    "verified": "All 14 recorded jobs had runner_id=0 and zero steps; no code was tested."
+  },
+  "repository": "The-Outsider-97/SLAI",
+  "source_sha256": {
+    "benchmarks/handler_alignment/benchmark.py": "a33dab3ac46894fd6da64fb8f2af665204c2e5c462a5ceb4892c072907b1d39f",
+    "src/agents/collaborative/reliability.py": "2e8b9d468d3bc7d392a4ff4f8f9e24928380241e636e89b18d21854f0ffb34ea",
+    "src/agents/collaborative/task_router.py": "52c232d498e9099afc8154c685a037b0057e6ac0af329f3f0af13207402979d8",
+    "src/agents/collaborative/utils/config_loader.py": "ad6f989b93ec590f0cc9bafe167cfb8c73ffe99f5f6e4a78b2afa6d8318add53",
+    "src/agents/collaborative_agent.py": "d219e1df3ec0ec8cc7f5027298c17db6329c47756fe3a4aa511e63c968e90dd7",
+    "src/agents/evaluators/__init__.py": "522ac443a905f1a98ba33d53a762a7faafbd897d7c9d7f5588852f3c81cba290",
+    "src/agents/governance/delegation_guard.py": "e4877930d1e1758d9c8fdf27dd38ca37e56bd0d1ccafaed319aabcf3eba6508a",
+    "src/agents/handler/handler_memory.py": "a8b672e7e36f2b62b02f747ddcb40e2b0dee2efcabd01d0a6262d42e8e04dd2f",
+    "src/agents/handler_agent.py": "df4c29f8b6b02c0d3cdc19825564aeacca29cd719f9e9d9bf168b1dcb4f22850",
+    "src/agents/orchestrator_agent.py": "b561e0e4d709723ae8c5727b0054d53b7d95631bc41efb47305d3491f346d0f9",
+    "src/agents/safety/__init__.py": "9741a43bcc01176adc15f216e3cffeacf7fac801889476ced0b0fc56afe6567b",
+    "src/agents/safety/utils/config_loader.py": "263333b350cc4a530de3601bca1bc1f4570f2155e70b2b46bb95fe63a99d3700",
+    "src/agents/safety/utils/safety_helpers.py": "379b547d0c883b87834fb3ef22c751e7919d5e1878a9db7108ca2b280e09eec9",
+    "src/functions/__init__.py": "5fc46db03e7dccf0dab8b0f16ebc85b2345f1e4646af613d090575ccbb36db07",
+    "tests/agents/test_coordination_factory_audit.py": "a88387f61be307210dd41e27fceb83444655a969de832039f62e1e61c99cfb64",
+    "tests/agents/test_experimentation_agent.py": "2abd38c9ccc14a6d0f5e693318c009ff11239869e114299cde8a1dc19389f26a",
+    "tests/agents/test_handler_alignment_audit.py": "c756efddf0561f0ede7fe64b2d1f69fae3d4e600d95bb748d2f02e2ee8e6b90f",
+    "tests/agents/test_language_spell_checker_resources.py": "15899a452d545434ee1aa29fcfe57f4badabc56d801946d8efa9bec2fd99a4b6",
+    "tests/agents/test_negotiation_agent.py": "beb6cff3412fae74d4a762eb456570705dee7b3f8b424df2d4fcc1b28cc68800",
+    "tests/agents/test_safety_training_validation.py": "aa159e3f966480a754c2a281d8a1a11a25923967387226cf894f80a1d75439db",
+    "tests/compliance/test_agent_isolation.py": "f272bb07f6c47357e6c7e08913cb224e0b0da7a7a9c9abe9f71a549fff62c883",
+    "tests/compliance/test_conditions.py": "40fcd366a6d24ad4ea99ef5af9b1989b2c52fa36a96f9c3f7283f2489fbc2aed",
+    "tests/test_functions_imports.py": "d899a42fd412eb19c13acc77864a10a2690d966018707da05997ac9a33d4168f",
+    "tests/test_lantra_heldout_policy.py": "41ac166389b4043a59b27b9c12a384f2d051eb57515993a53100c68370ab8a30",
+    "tests/test_lantra_tokenizer_vocab.py": "c5d402bf8eda46b7231b37a2e254bb9f5fddb47bd322edc47fb07981c2ce46d3",
+    "train_domain_models.py": "15c3ef7975a75ae1d1ace92c63599acb80256744f4224763645b22a268b56c44"
+  }
+}

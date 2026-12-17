@@ -62,6 +62,7 @@ from .task_router import TaskRouter
 from .utils.config_loader import get_config_section, load_global_config
 from .utils.collaboration_error import *
 from .utils.collaborative_helpers import *
+from ..base.failure_taxonomy import DEFAULT_FAILURE_TAXONOMY
 from logs.logger import get_logger, PrettyPrinter # pyright: ignore[reportMissingImports]
 
 logger = get_logger("Collaboration Manager")
@@ -391,92 +392,55 @@ class CollaborationManager:
         self._publish_status()
 
     def run_task(self, task_type: str, task_data: Dict[str, Any], retries: int = 1) -> Any:
-        """Run a collaborative task through the configured TaskRouter.
-
-        Manager-level retries wrap router-level fallback. Router/reliability
-        retries remain responsible for per-agent attempts.
-        """
-
+        """Route once; the router/reliability layer owns safe execution retries."""
         if self._shutdown:
             raise _manager_exception(
                 "Collaboration manager has been shut down and cannot run tasks.",
                 context={"task_type": task_type},
             )
-
         envelope = self._build_envelope(task_type, task_data, retries=retries)
         self._check_load_or_raise(envelope)
-
         started_at = epoch_seconds()
         start_ms = monotonic_ms()
         execution_id = generate_uuid("manager_exec", length=24)
-        attempts_allowed = max(1, coerce_int(retries, default=self.runtime_config.default_task_retries, minimum=1))
-        last_error: Optional[BaseException] = None
-        route_output: Any = None
-
         self._record_manager_event(
             CollaborationManagerEventType.TASK_STARTED.value,
-            f"Task '{envelope.task_type}' started.",
-            task=envelope,
-            metadata={"execution_id": execution_id, "attempts_allowed": attempts_allowed},
+            f"Task '{envelope.task_type}' started.", task=envelope,
+            metadata={"execution_id": execution_id, "attempts_allowed": 1},
         )
-
-        for attempt in range(1, attempts_allowed + 1):
+        try:
+            output = self.router.route(envelope.task_type,
+                self._route_payload(envelope, attempt=1, execution_id=execution_id))
+        except Exception as exc:
             try:
-                route_payload = self._route_payload(envelope, attempt=attempt, execution_id=execution_id)
-                route_output = self.router.route(envelope.task_type, route_payload)
-                record = self._build_task_record(
-                    execution_id=execution_id,
-                    envelope=envelope,
-                    status="success",
-                    started_at=started_at,
-                    duration_ms=elapsed_ms(start_ms),
-                    attempts=attempt,
-                    result=route_output,
-                )
+                record = self._build_task_record(execution_id=execution_id, envelope=envelope,
+                    status="failed", started_at=started_at, duration_ms=elapsed_ms(start_ms),
+                    attempts=1, error=exc)
                 self._store_task_record(record)
-                self._record_manager_event(
-                    CollaborationManagerEventType.TASK_SUCCEEDED.value,
-                    f"Task '{envelope.task_type}' completed successfully.",
-                    task=envelope,
-                    metadata={"execution_id": execution_id, "attempt": attempt, "result_fingerprint": record.get("result_fingerprint")},
-                )
+                self._record_manager_event(CollaborationManagerEventType.TASK_FAILED.value,
+                    f"Task '{envelope.task_type}' failed.", task=envelope, error=exc,
+                    metadata={"execution_id": execution_id, "attempts": 1}, severity="error")
                 self._publish_status()
-                return route_output
-            except Exception as exc:  # noqa: BLE001 - manager boundary intentionally normalizes downstream failures.
-                last_error = exc
-                if attempt < attempts_allowed:
-                    self._record_manager_event(
-                        CollaborationManagerEventType.TASK_RETRYING.value,
-                        f"Task '{envelope.task_type}' attempt {attempt} failed; retrying.",
-                        task=envelope,
-                        error=exc,
-                        metadata={"execution_id": execution_id, "attempt": attempt},
-                        severity="warning",
-                    )
-                    continue
-                break
+            except Exception:
+                logger.exception("Manager failure accounting failed; preserving original route exception")
+            raise
 
-        assert last_error is not None
-        record = self._build_task_record(
-            execution_id=execution_id,
-            envelope=envelope,
-            status="failed",
-            started_at=started_at,
-            duration_ms=elapsed_ms(start_ms),
-            attempts=attempts_allowed,
-            error=last_error,
-        )
-        self._store_task_record(record)
-        self._record_manager_event(
-            CollaborationManagerEventType.TASK_FAILED.value,
-            f"Task '{envelope.task_type}' failed after {attempts_allowed} manager attempt(s).",
-            task=envelope,
-            error=last_error,
-            metadata={"execution_id": execution_id, "attempts": attempts_allowed},
-            severity="error",
-        )
-        self._publish_status()
-        raise last_error
+        status = "failed" if DEFAULT_FAILURE_TAXONOMY.is_failure_result(output) else "success"
+        try:
+            record = self._build_task_record(execution_id=execution_id, envelope=envelope,
+                status=status, started_at=started_at, duration_ms=elapsed_ms(start_ms),
+                attempts=1, result=output)
+            self._store_task_record(record)
+            event = (CollaborationManagerEventType.TASK_SUCCEEDED if status == "success"
+                     else CollaborationManagerEventType.TASK_FAILED)
+            self._record_manager_event(event.value, f"Task '{envelope.task_type}' finished: {status}.",
+                task=envelope, metadata={"execution_id": execution_id, "attempt": 1},
+                severity="info" if status == "success" else "warning")
+            self._publish_status()
+        except Exception:
+            # A post-dispatch diagnostic failure cannot justify replaying work.
+            logger.exception("Manager telemetry failed after route completion; operation will not be replayed")
+        return output
 
     def get_system_load(self) -> int:
         """Return active task count from shared-memory agent stats."""
@@ -780,10 +744,13 @@ class CollaborationManager:
 
     def _route_payload(self, envelope: TaskEnvelope, *, attempt: int, execution_id: str) -> Dict[str, Any]:
         payload = dict(envelope.payload)
+        payload["retry_limit"] = min(envelope.retry_limit, normalize_retry_limit(
+            payload.get("retry_limit", envelope.retry_limit)))
         if self.runtime_config.include_task_type_in_payload:
             payload.setdefault("task_type", envelope.task_type)
-            payload.setdefault("task_id", envelope.task_id)
-            payload.setdefault("correlation_id", envelope.correlation_id)
+        # Identity belongs to the envelope, independent of optional type labels.
+        payload["task_id"] = envelope.task_id
+        payload["correlation_id"] = envelope.correlation_id
         payload.setdefault("_manager_attempt", attempt)
         payload.setdefault("_manager_execution_id", execution_id)
         return payload
@@ -826,6 +793,8 @@ class CollaborationManager:
     ) -> Dict[str, Any]:
         finished_at = epoch_seconds()
         route_snapshot = self.router.last_route() if hasattr(self.router, "last_route") and callable(getattr(self.router, "last_route")) else getattr(self.router, "_last_route", None)
+        if isinstance(route_snapshot, Mapping) and route_snapshot.get("task_id") != envelope.task_id:
+            route_snapshot = None
         selected_agent = None
         if isinstance(route_snapshot, Mapping):
             selected_agent = route_snapshot.get("selected_agent")

@@ -3,7 +3,7 @@
 //   node ../tools/build/build-static.mjs            # from applications/<app>
 //   node applications/tools/build/build-static.mjs applications/<app>
 //
-// It compiles the app's TypeScript with the app's tsconfig.build.json into dist/js, then copies src/client/index.html and every
+// It compiles the app's TypeScript with the app's tsconfig.build.json into dist/js, then copies every src/client/*.html and
 // src/client/*.css next to it. Uses the project's own TypeScript when `npm install` has been run, otherwise a `tsc` on the PATH.
 // Icons and sounds are never copied: the server serves them from the application's assets folder and applications/assets.
 // The shared UI kit (applications/tools/web) is compiled together with the app, because the app imports it by relative path
@@ -35,7 +35,7 @@ else execFileSync(process.platform === 'win32' ? 'tsc.cmd' : 'tsc', args, { stdi
 
 const copied = [];
 for (const name of readdirSync(client)) {
-  if (name === 'index.html' || name.endsWith('.css')) { cpSync(join(client, name), join(dist, name)); copied.push(name); }
+  if (name.endsWith('.html') || name.endsWith('.css')) { cpSync(join(client, name), join(dist, name)); copied.push(name); }
 }
 publishStartup(dist);
 recordBuild(root, dist);                                          // dist/build.json: what this build was made from (read by --check)

@@ -1,0 +1,110 @@
+{
+  "stages": {
+    "knowledge": "real (governed repository)",
+    "planning": "real",
+    "search": "real (96 simulations, 8 opponent plans)",
+    "learner": "off",
+    "collaborative": "not needed"
+  },
+  "planLegal": true,
+  "riskDiagnostic": {
+    "verdict": "veto",
+    "how": "real (human_review)"
+  },
+  "agents": {
+    "planning": {
+      "state": "ready",
+      "class": "PlanningAgent",
+      "error": null,
+      "calls": 1,
+      "ok": 1,
+      "failures": 0,
+      "timeouts": 0,
+      "lastError": null
+    },
+    "collaborative": {
+      "state": "ready",
+      "class": "CollaborativeAgent",
+      "error": null,
+      "calls": 1,
+      "ok": 1,
+      "failures": 0,
+      "timeouts": 0,
+      "lastError": null
+    },
+    "evaluation": {
+      "state": "ready",
+      "class": "EvaluationAgent",
+      "error": null,
+      "calls": 0,
+      "ok": 0,
+      "failures": 0,
+      "timeouts": 0,
+      "lastError": null
+    },
+    "observability": {
+      "state": "ready",
+      "class": "ObservabilityAgent",
+      "error": null,
+      "calls": 1,
+      "ok": 0,
+      "failures": 0,
+      "timeouts": 0,
+      "lastError": null
+    }
+  },
+  "backgroundContractCheck": {
+    "syntheticContractCheck": true,
+    "evaluation": {
+      "status": "success",
+      "confidence": 0.65
+    },
+    "observability": {
+      "status": "degraded",
+      "incidentLevel": "critical",
+      "pipelineErrors": []
+    },
+    "agents": {
+      "planning": {
+        "state": "disabled",
+        "class": "",
+        "error": null,
+        "calls": 0,
+        "ok": 0,
+        "failures": 0,
+        "timeouts": 0,
+        "lastError": null
+      },
+      "collaborative": {
+        "state": "disabled",
+        "class": "",
+        "error": null,
+        "calls": 0,
+        "ok": 0,
+        "failures": 0,
+        "timeouts": 0,
+        "lastError": null
+      },
+      "evaluation": {
+        "state": "ready",
+        "class": "EvaluationAgent",
+        "error": null,
+        "calls": 1,
+        "ok": 1,
+        "failures": 0,
+        "timeouts": 0,
+        "lastError": null
+      },
+      "observability": {
+        "state": "ready",
+        "class": "ObservabilityAgent",
+        "error": null,
+        "calls": 1,
+        "ok": 1,
+        "failures": 0,
+        "timeouts": 0,
+        "lastError": null
+      }
+    }
+  }
+}

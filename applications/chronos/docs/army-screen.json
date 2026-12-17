@@ -1,0 +1,462 @@
+{
+  "schema": "chronos.army.screen.v1",
+  "rules": "chronos.rules.v4",
+  "config": {
+    "trials": 24,
+    "seed": 20261301,
+    "size": 9,
+    "maxTurns": 40,
+    "formations": [
+      "classic"
+    ],
+    "policy": "scripted core rush versus core rush/hunt/guard/contest, both seats, every ordered pair of armies"
+  },
+  "summary": {
+    "games": 1728,
+    "score": 0.6866319444444444,
+    "score95": {
+      "clusters": 24,
+      "mean": 0.6866319444444445,
+      "sd": 0.21194843027035778,
+      "se": 0.043263792162186426,
+      "interval": [
+        0.5971191584608808,
+        0.7761447304280082
+      ]
+    },
+    "drawRate": 0.008680555555555556,
+    "meanTurns": 4.970486111111111,
+    "firstCoreTurn": 2.318865740740741,
+    "strategosSurvival": 0.9259259259259259,
+    "delayTurns": 0,
+    "positiveDelayCounterfactuals": 0,
+    "decisionMs": 0.13164880188227418,
+    "cancelledOrderRate": 0.02204575085931018,
+    "reasons": {
+      "core": 1481,
+      "strategos": 169,
+      "tiebreak_centre": 50,
+      "sudden_death": 9,
+      "tiebreak_fewest": 10,
+      "wipeout": 9
+    }
+  },
+  "byArmy": {
+    "2": {
+      "label": "2 Scouts \u00b7 6 Wardens \u00b7 1 Strategos",
+      "material": 17,
+      "versusOtherArmies": {
+        "games": 240,
+        "score": 0.39166666666666666,
+        "score95": {
+          "clusters": 24,
+          "mean": 0.39166666666666666,
+          "sd": 0.3821184276551226,
+          "se": 0.07799959742247156,
+          "interval": [
+            0.230285499599573,
+            0.5530478337337603
+          ]
+        },
+        "drawRate": 0.0,
+        "meanTurns": 4.570833333333334,
+        "firstCoreTurn": 2.566666666666667,
+        "strategosSurvival": 0.8458333333333333,
+        "delayTurns": 0,
+        "positiveDelayCounterfactuals": 0,
+        "decisionMs": 0.10694350312136253,
+        "cancelledOrderRate": 0.017697500456121146,
+        "reasons": {
+          "strategos": 37,
+          "core": 195,
+          "tiebreak_centre": 6,
+          "tiebreak_fewest": 2
+        }
+      },
+      "mirror": {
+        "games": 48,
+        "score": 0.6875,
+        "score95": {
+          "clusters": 24,
+          "mean": 0.6875,
+          "sd": 0.36303371504705945,
+          "se": 0.07410394677435361,
+          "interval": [
+            0.5341789341238624,
+            0.8408210658761376
+          ]
+        },
+        "drawRate": 0.041666666666666664,
+        "meanTurns": 4.895833333333333,
+        "firstCoreTurn": 3.0208333333333335,
+        "strategosSurvival": 0.9791666666666666,
+        "delayTurns": 0,
+        "positiveDelayCounterfactuals": 0,
+        "decisionMs": 0.11040953823029422,
+        "cancelledOrderRate": 0.016595744680851062,
+        "reasons": {
+          "core": 43,
+          "strategos": 2,
+          "tiebreak_centre": 1,
+          "sudden_death": 2
+        }
+      }
+    },
+    "3": {
+      "label": "3 Scouts \u00b7 5 Wardens \u00b7 1 Strategos",
+      "material": 16,
+      "versusOtherArmies": {
+        "games": 240,
+        "score": 0.5041666666666667,
+        "score95": {
+          "clusters": 24,
+          "mean": 0.5041666666666667,
+          "sd": 0.33683845523861466,
+          "se": 0.06875686175682645,
+          "interval": [
+            0.3619087196917927,
+            0.6464246136415406
+          ]
+        },
+        "drawRate": 0.0,
+        "meanTurns": 4.9625,
+        "firstCoreTurn": 2.5625,
+        "strategosSurvival": 0.9041666666666667,
+        "delayTurns": 0,
+        "positiveDelayCounterfactuals": 0,
+        "decisionMs": 0.11767092419436917,
+        "cancelledOrderRate": 0.02432659932659933,
+        "reasons": {
+          "strategos": 26,
+          "core": 205,
+          "tiebreak_centre": 6,
+          "tiebreak_fewest": 3
+        }
+      },
+      "mirror": {
+        "games": 48,
+        "score": 0.7083333333333334,
+        "score95": {
+          "clusters": 24,
+          "mean": 0.7083333333333334,
+          "sd": 0.38069349381344053,
+          "se": 0.07770873402002616,
+          "interval": [
+            0.5475539626458993,
+            0.8691127040207675
+          ]
+        },
+        "drawRate": 0.041666666666666664,
+        "meanTurns": 5.541666666666667,
+        "firstCoreTurn": 3.0,
+        "strategosSurvival": 0.9375,
+        "delayTurns": 0,
+        "positiveDelayCounterfactuals": 0,
+        "decisionMs": 0.11674744197975202,
+        "cancelledOrderRate": 0.02218045112781955,
+        "reasons": {
+          "sudden_death": 2,
+          "core": 41,
+          "tiebreak_fewest": 1,
+          "strategos": 2,
+          "tiebreak_centre": 2
+        }
+      }
+    },
+    "4": {
+      "label": "4 Scouts \u00b7 4 Wardens \u00b7 1 Strategos",
+      "material": 15,
+      "versusOtherArmies": {
+        "games": 240,
+        "score": 0.5958333333333333,
+        "score95": {
+          "clusters": 24,
+          "mean": 0.5958333333333333,
+          "sd": 0.29411498293763577,
+          "se": 0.06003596949204903,
+          "interval": [
+            0.4716189124542839,
+            0.7200477542123828
+          ]
+        },
+        "drawRate": 0.0,
+        "meanTurns": 5.308333333333334,
+        "firstCoreTurn": 2.5625,
+        "strategosSurvival": 0.9166666666666666,
+        "delayTurns": 0,
+        "positiveDelayCounterfactuals": 0,
+        "decisionMs": 0.126310556317462,
+        "cancelledOrderRate": 0.028363175408017745,
+        "reasons": {
+          "core": 204,
+          "strategos": 25,
+          "tiebreak_centre": 10,
+          "sudden_death": 1
+        }
+      },
+      "mirror": {
+        "games": 48,
+        "score": 0.5625,
+        "score95": {
+          "clusters": 24,
+          "mean": 0.5625,
+          "sd": 0.37044333017286896,
+          "se": 0.07561642812840706,
+          "interval": [
+            0.4060496102023258,
+            0.7189503897976742
+          ]
+        },
+        "drawRate": 0.0,
+        "meanTurns": 5.8125,
+        "firstCoreTurn": 3.0,
+        "strategosSurvival": 0.9583333333333334,
+        "delayTurns": 0,
+        "positiveDelayCounterfactuals": 0,
+        "decisionMs": 0.12246580951637404,
+        "cancelledOrderRate": 0.03369175627240143,
+        "reasons": {
+          "core": 41,
+          "tiebreak_centre": 4,
+          "strategos": 3
+        }
+      }
+    },
+    "5": {
+      "label": "5 Scouts \u00b7 3 Wardens \u00b7 1 Strategos",
+      "material": 14,
+      "versusOtherArmies": {
+        "games": 240,
+        "score": 0.8125,
+        "score95": {
+          "clusters": 24,
+          "mean": 0.8125,
+          "sd": 0.19849980834510517,
+          "se": 0.04051860370714682,
+          "interval": [
+            0.7286670089299132,
+            0.8963329910700868
+          ]
+        },
+        "drawRate": 0.0,
+        "meanTurns": 4.408333333333333,
+        "firstCoreTurn": 2.0,
+        "strategosSurvival": 0.95,
+        "delayTurns": 0,
+        "positiveDelayCounterfactuals": 0,
+        "decisionMs": 0.13648183903021005,
+        "cancelledOrderRate": 0.014697406340057636,
+        "reasons": {
+          "core": 219,
+          "strategos": 18,
+          "tiebreak_centre": 3
+        }
+      },
+      "mirror": {
+        "games": 48,
+        "score": 0.8020833333333334,
+        "score95": {
+          "clusters": 24,
+          "mean": 0.8020833333333334,
+          "sd": 0.2756333286887817,
+          "se": 0.0562634176160296,
+          "interval": [
+            0.6856743222857682,
+            0.9184923443808986
+          ]
+        },
+        "drawRate": 0.0625,
+        "meanTurns": 5.6875,
+        "firstCoreTurn": 2.0,
+        "strategosSurvival": 0.9166666666666666,
+        "delayTurns": 0,
+        "positiveDelayCounterfactuals": 0,
+        "decisionMs": 0.1280605032587294,
+        "cancelledOrderRate": 0.022324865280985373,
+        "reasons": {
+          "core": 42,
+          "sudden_death": 2,
+          "wipeout": 1,
+          "strategos": 2,
+          "tiebreak_centre": 1
+        }
+      }
+    },
+    "6": {
+      "label": "6 Scouts \u00b7 2 Wardens \u00b7 1 Strategos",
+      "material": 13,
+      "versusOtherArmies": {
+        "games": 240,
+        "score": 0.8666666666666667,
+        "score95": {
+          "clusters": 24,
+          "mean": 0.8666666666666667,
+          "sd": 0.13405601251996727,
+          "se": 0.02736406896883943,
+          "interval": [
+            0.8100504079701379,
+            0.9232829253631955
+          ]
+        },
+        "drawRate": 0.0,
+        "meanTurns": 5.033333333333333,
+        "firstCoreTurn": 2.0,
+        "strategosSurvival": 0.9583333333333334,
+        "delayTurns": 0,
+        "positiveDelayCounterfactuals": 0,
+        "decisionMs": 0.1481692162656506,
+        "cancelledOrderRate": 0.019952453727288166,
+        "reasons": {
+          "core": 212,
+          "strategos": 23,
+          "tiebreak_centre": 4,
+          "sudden_death": 1
+        }
+      },
+      "mirror": {
+        "games": 48,
+        "score": 0.7604166666666666,
+        "score95": {
+          "clusters": 24,
+          "mean": 0.7604166666666666,
+          "sd": 0.3169073265533449,
+          "se": 0.06468843715043812,
+          "interval": [
+            0.6265762902024101,
+            0.8942570431309231
+          ]
+        },
+        "drawRate": 0.10416666666666667,
+        "meanTurns": 5.958333333333333,
+        "firstCoreTurn": 2.0,
+        "strategosSurvival": 0.8125,
+        "delayTurns": 0,
+        "positiveDelayCounterfactuals": 0,
+        "decisionMs": 0.137483888351572,
+        "cancelledOrderRate": 0.031226199543031227,
+        "reasons": {
+          "core": 35,
+          "tiebreak_fewest": 2,
+          "wipeout": 5,
+          "strategos": 4,
+          "tiebreak_centre": 2
+        }
+      }
+    },
+    "7": {
+      "label": "7 Scouts \u00b7 1 Wardens \u00b7 1 Strategos",
+      "material": 12,
+      "versusOtherArmies": {
+        "games": 240,
+        "score": 0.9166666666666666,
+        "score95": {
+          "clusters": 24,
+          "mean": 0.9166666666666666,
+          "sd": 0.10072203103706698,
+          "se": 0.020559798491465376,
+          "interval": [
+            0.8741284435878247,
+            0.9592048897455085
+          ]
+        },
+        "drawRate": 0.0,
+        "meanTurns": 4.816666666666666,
+        "firstCoreTurn": 2.0,
+        "strategosSurvival": 0.9958333333333333,
+        "delayTurns": 0,
+        "positiveDelayCounterfactuals": 0,
+        "decisionMs": 0.15982633491533563,
+        "cancelledOrderRate": 0.01999646080339763,
+        "reasons": {
+          "strategos": 23,
+          "core": 206,
+          "tiebreak_centre": 9,
+          "tiebreak_fewest": 2
+        }
+      },
+      "mirror": {
+        "games": 48,
+        "score": 0.7604166666666666,
+        "score95": {
+          "clusters": 24,
+          "mean": 0.7604166666666666,
+          "sd": 0.33361627484368883,
+          "se": 0.06809913693792913,
+          "interval": [
+            0.6195195523420913,
+            0.9013137809912419
+          ]
+        },
+        "drawRate": 0.0625,
+        "meanTurns": 5.541666666666667,
+        "firstCoreTurn": 2.0,
+        "strategosSurvival": 0.875,
+        "delayTurns": 0,
+        "positiveDelayCounterfactuals": 0,
+        "decisionMs": 0.1471778172031995,
+        "cancelledOrderRate": 0.030518394648829432,
+        "reasons": {
+          "core": 38,
+          "wipeout": 3,
+          "tiebreak_centre": 2,
+          "strategos": 4,
+          "sudden_death": 1
+        }
+      }
+    }
+  },
+  "scoreMatrix": {
+    "2/2": 0.6875,
+    "2/3": 0.5833333333333334,
+    "2/4": 0.4375,
+    "2/5": 0.2708333333333333,
+    "2/6": 0.3333333333333333,
+    "2/7": 0.3333333333333333,
+    "3/2": 0.8125,
+    "3/3": 0.7083333333333334,
+    "3/4": 0.5833333333333334,
+    "3/5": 0.3333333333333333,
+    "3/6": 0.3958333333333333,
+    "3/7": 0.3958333333333333,
+    "4/2": 0.8958333333333334,
+    "4/3": 0.7708333333333334,
+    "4/4": 0.5625,
+    "4/5": 0.5,
+    "4/6": 0.4166666666666667,
+    "4/7": 0.3958333333333333,
+    "5/2": 0.9791666666666666,
+    "5/3": 0.9375,
+    "5/4": 0.8958333333333334,
+    "5/5": 0.8020833333333334,
+    "5/6": 0.6875,
+    "5/7": 0.5625,
+    "6/2": 0.9791666666666666,
+    "6/3": 0.8958333333333334,
+    "6/4": 0.9375,
+    "6/5": 0.8541666666666666,
+    "6/6": 0.7604166666666666,
+    "6/7": 0.6666666666666666,
+    "7/2": 0.9791666666666666,
+    "7/3": 0.9583333333333334,
+    "7/4": 0.9166666666666666,
+    "7/5": 0.8541666666666666,
+    "7/6": 0.875,
+    "7/7": 0.7604166666666666
+  },
+  "ranking": [
+    7,
+    6,
+    5,
+    4,
+    3,
+    2
+  ],
+  "bestMinusWorstScore": 0.5249999999999999,
+  "verdict": "The scripted players score differently with different armies; the compositions are not balanced against each other for such players.",
+  "wallSeconds": 4.567156056989916,
+  "limits": [
+    "Scripted policies only: not optimal play, not human play, and not SLAI search.",
+    "Intervals cluster by seed; a handful of seeds cannot establish balance.",
+    "The composition rule (at least 2 Scouts, 1 Warden, 1 Strategos) was set by the product, not tuned from this screen."
+  ]
+}
