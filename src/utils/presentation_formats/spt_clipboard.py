@@ -24,7 +24,7 @@ def _slide(data, slide_id):
 
 
 def make_clip(data, assets, slide_id, element_ids=None):
-    """The whole slide, or only `element_ids` on it (with the members of any group among them)."""
+    """The whole slide, or only selected objects. `assets=None` is for same-document duplication only."""
     if isinstance(slide_id, list) and element_ids is None:
         chosen = set(slide_id)
         if not chosen or len(chosen) != len(slide_id) or not chosen <= set(data["slide_order"]):
@@ -67,7 +67,7 @@ def make_clip(data, assets, slide_id, element_ids=None):
         "source_document": data["document_id"],
         "elements": elements,
         "tracks": tracks,
-        "assets": {i: (deepcopy(data["assets"][i]), assets[i]) for i in used},
+        "assets": {i: (deepcopy(data["assets"][i]), assets[i]) for i in used} if assets is not None else {},
     }
     if element_ids is None:
         layout = next((l for l in data["layouts"] if l["id"] == slide["layout_id"]), None)
