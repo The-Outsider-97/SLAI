@@ -7,7 +7,7 @@ from . import spt_data_ops
 from .spt_morph_spec import remap_transition
 
 from .spt_animations import validate_track
-from .spt_clipboard import paste_elements, paste_slide, paste_slides
+from .spt_clipboard import make_clip, paste_elements, paste_slide, paste_slides
 from .spt_effects import effect_tracks
 from .spt_elements import edit_text, new_element, shape_payload, text_payload, validate_action, validate_element
 from . import spt_shapes
@@ -450,6 +450,42 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
             if any(i not in work["slide_order"] for i in section["slide_ids"]): raise ReferenceError("section refers to missing slide")
             if any(s["id"] == section["id"] for s in work["sections"]): raise ConflictError("section id already exists")
             work["sections"].append(section); changed.add(section["id"])
+        elif op == "update_section":
+            section = next((s for s in work["sections"] if s["id"] == operation["section_id"]), None)
+            if section is None: raise ReferenceError("section does not exist")
+            updates = operation.get("updates")
+            if not isinstance(updates, dict) or not updates or set(updates) - {"name", "slide_ids"}:
+                raise ValidationError("section updates are name and/or slide_ids")
+            if "name" in updates:
+                if not isinstance(updates["name"], str) or not updates["name"].strip() or len(updates["name"]) > 250:
+                    raise ValidationError("section name must be 1–250 characters")
+                section["name"] = updates["name"].strip()
+            if "slide_ids" in updates:
+                ids = updates["slide_ids"]
+                if not isinstance(ids, list) or any(not isinstance(i, str) or i not in work["slide_order"] for i in ids) or len(set(ids)) != len(ids):
+                    raise ValidationError("section requires distinct existing slide ids")
+                selected = set(ids)
+                section["slide_ids"] = [i for i in work["slide_order"] if i in selected]
+            changed.add(section["id"])
+        elif op == "duplicate_section":
+            source = next((s for s in work["sections"] if s["id"] == operation["section_id"]), None)
+            if source is None: raise ReferenceError("section does not exist")
+            section_id = operation.get("new_section_id") or new_id()
+            if any(s["id"] == section_id for s in work["sections"]): raise ConflictError("section id already exists")
+            name = operation.get("name", source["name"][:245] + " copy")
+            if not isinstance(name, str) or not name.strip() or len(name) > 250:
+                raise ValidationError("section name must be 1–250 characters")
+            selected = set(source["slide_ids"])
+            ids = [i for i in work["slide_order"] if i in selected]
+            clones = []
+            if ids:
+                index = max(work["slide_order"].index(i) for i in ids) + 1
+                clip = make_clip(work, None, ids)
+                changed.update(paste_slides(work, {**clip, "index": index}))
+                clones = work["slide_order"][index:index + len(ids)]
+            work["sections"].insert(work["sections"].index(source) + 1,
+                                    {"id": section_id, "name": name.strip(), "slide_ids": clones})
+            changed.add(section_id)
         elif op == "remove_section":
             before = len(work["sections"]); work["sections"] = [s for s in work["sections"] if s["id"] != operation["section_id"]]
             if len(work["sections"]) == before: raise ReferenceError("section does not exist")
