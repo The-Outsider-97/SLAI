@@ -1,0 +1,24 @@
+# Chronos settings, read through SLAI's ConfigRepository. Every value is optional; the numbers below are the defaults.
+# Personal choices (theme, text size, the game you start with, how long the SLAI player thinks, whether it learns) are not here: they are saved from Settings.
+app:
+  port: 8772                   # where Chronos listens (127.0.0.1 only; 8766-8771 belong to the other SLAI applications)
+  max_request_bytes: 1048576   # largest JSON request the server accepts
+  games_kept: 40               # finished games kept ready in memory (all are in the database)
+  max_auto_turns: 60           # most turns one "auto-play" request may run (NPC v. SLAI)
+  max_turns: 40                # a game still undecided after this many turns is adjudicated (core points, then centre, then material)
+  moves_per_turn: 5            # shared execution-slot limit: 3, 4, 5 or 6 (set before each match)
+  tactical_delays: false       # at most one explicit non-trailing empty execution slot
+  max_delays: 1                # central delay allowance (0 or 1); movements remain mandatory below the slot limit
+  win_points: 5                # core points that win
+  backups_kept: 8              # automatic database backups to keep
+  npc_random_armies: false     # the scripted NPC plays the Classic army (6 Scouts, 2 Wardens); true = a random army per game
+  seed: 0                      # 0 = a different seed every run; any other number makes the NPC and the SLAI player repeatable
+slai:
+  lookahead_turns: 2           # bounded simultaneous heuristic continuation; 1 disables the extra horizon
+  samples: 28                  # opponent plans sampled per decision
+  per_style: 5                 # candidate plans built per style of play
+  style_bonus: 0.07            # how much the learner's chosen style is favoured in the final choice
+  override_margin: 0.12        # the learner's choice may not be worse than the best plan found by more than this
+  governor: true               # regulate search effort so decisions finish inside the time box (always off when ``app.seed`` is set: repeatable play)
+  learning_min_episodes: 4     # finished games before the learner takes an optimiser step
+  learning_max_episodes: 8

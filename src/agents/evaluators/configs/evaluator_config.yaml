@@ -328,3 +328,31 @@ performance_budget_evaluator:
       max_memory_mb: 1024
       soft_memory_mb: 900
       severity: critical
+
+# Independent re-check of Control, Prediction and other results from raw records.  Gates are fixed
+# here, before any data is seen; a request picks a profile and cannot relax it.
+comparative_evaluator:
+  confidence_level: 0.95
+  bootstrap_repetitions: 2000
+  seed: 0
+  max_cases: 200000
+  claim_tolerance: 1.0e-6
+  profiles:
+    # forecasts against the actual values: not materially worse than the baseline, intervals cover
+    forecast:
+      error: absolute
+      min_cases: 100
+      min_blocks: 8
+      max_error_ratio: 1.0
+      max_error_ratio_upper: 1.05
+      min_coverage: 0.85
+      max_violations: null
+    # closed-loop cost against the setpoint: better than the baseline, no bound violations
+    control:
+      error: squared
+      min_cases: 100
+      min_blocks: 8
+      max_error_ratio: 1.0
+      max_error_ratio_upper: 1.0
+      min_coverage: null
+      max_violations: 0

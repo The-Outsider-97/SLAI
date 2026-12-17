@@ -19,9 +19,9 @@ from typing import Callable, Iterable, Optional
 from . import extract as ex
 from . import sldc_builder as sb
 from .agents import AgentHub, QualityHandoff
-from .connectors import REGISTRY, Candidate, Connector, license_allowed, DEFAULT_ALLOWED
+from .connectors import REGISTRY, Candidate, Connector, Deferred, license_allowed, DEFAULT_ALLOWED
 from .dedup import DedupStore, Fingerprinter
-from .net import Blocked, FetchError, HttpClient
+from .net import Blocked, FetchError, HostUnavailable, HttpClient
 from .state import CollectionDB, SingleWriterLock, ucb_pick
 
 LOGGER = logging.getLogger("slai.scraper")
@@ -35,7 +35,7 @@ DEFAULT_CONFIG: dict = {
     "sources": {
         "gutenberg": {"enabled": True, "languages": ["en"]},
         "arxiv": {"enabled": False},  # export.arxiv.org robots.txt disallows all crawlers; see docs
-        "pmc": {"enabled": True},
+        "pmc": {"enabled": True, "scanned_ocr": True, "ncbi_off_peak_only": True},
         "internet_archive": {"enabled": True},
         "url_list": {"enabled": False, "lists": []},
         "wikimedia": {"enabled": False},
@@ -43,7 +43,8 @@ DEFAULT_CONFIG: dict = {
     "licensing": {"allowed": list(DEFAULT_ALLOWED), "accept_attribution_ledger": False},
     "limits": {"max_documents": 0, "target_words": 0, "max_runtime_s": 0, "min_free_disk_gb": 5.0,
               "max_download_bytes": 50_000_000, "discover_batch": 50},
-    "quality": {"min_words": 200, "languages": ["en"], "min_language_confidence": 0.25, "min_alpha_ratio": 0.6},
+    "quality": {"min_words": 200, "languages": ["en"], "min_language_confidence": 0.25, "min_alpha_ratio": 0.6,
+                "min_pii_hits": 5},
     "dedup": {"near": 0.85, "partial": 0.80, "structural": 0.50},
     "http": {"min_interval": 1.0, "timeout": 30.0, "max_attempts": 4, "respect_robots": True, "allow_http_hosts": []},
     "agents": {"enabled": True, "quality_blocking": False, "sample_every": 10},
@@ -74,12 +75,13 @@ def load_config(path: Optional[str | Path] = None, overrides: Optional[dict] = N
 
 @dataclass
 class Outcome:
-    status: str  # accepted | duplicate | rejected | error | retry
+    status: str  # accepted | duplicate | rejected | error | retry | deferred
     reason: str = ""
     level: str = ""
     words: int = 0
     files: list = field(default_factory=list)
     cross_source: bool = False
+    delay: float = 0.0  # deferred items: seconds to wait; 0 = back the whole source off
 
 
 class Collector:
@@ -108,7 +110,7 @@ class Collector:
                                           max_bytes=cfg["limits"]["max_download_bytes"], allow_http_hosts=h["allow_http_hosts"])
         self.clock, self.sleep = clock, sleep
         self.stop = False
-        self.session = {"accepted": 0, "words": 0, "duplicates": 0, "rejected": 0, "errors": 0, "files": 0, "bytes": 0}
+        self.session = {"accepted": 0, "words": 0, "duplicates": 0, "rejected": 0, "errors": 0, "deferred": 0, "files": 0, "bytes": 0}
         self.requeued = 0
         self.discovery_failures: dict[str, str] = {}
         self.dup_levels: dict[str, int] = {}
@@ -134,6 +136,10 @@ class Collector:
             return Outcome("duplicate", pre.detail, pre.level, cross_source=pre.cross_source)
         try:
             data = connector.fetch(self.client, cand)
+        except Deferred as exc:
+            return Outcome("deferred", str(exc), delay=exc.delay)
+        except HostUnavailable as exc:
+            return Outcome("deferred", str(exc))
         except Blocked as exc:
             return Outcome("rejected", f"blocked: {exc}")
         except FetchError as exc:
@@ -161,7 +167,7 @@ class Collector:
         lang, conf = ex.detect_language(text)
         if lang not in q["languages"] or conf < q["min_language_confidence"]:
             return Outcome("rejected", f"language {lang} ({conf:.2f})")
-        sc = ex.scan(text)
+        sc = ex.scan(text, min_pii_hits=q.get("min_pii_hits", 5))
         if sc.reject:
             return Outcome("rejected", "safety: " + sc.reason)
         blocks = ex.to_blocks(text)
@@ -271,6 +277,7 @@ class Collector:
         now = time.time()
         live = [n for n in self.connectors if stats.get(n, {}).get("backoff_until", 0) <= now]
         live = self.agents.order_sources(ucb_pick(stats, live))
+        discovered = False
         for name in live:
             conn = self.connectors[name]
             item = self.db.next_pending(name)
@@ -280,6 +287,7 @@ class Collector:
                     continue
                 if not self._discover(name, conn, cursor):
                     continue
+                discovered = True
                 item = self.db.next_pending(name)
                 if item is None:
                     continue
@@ -291,7 +299,7 @@ class Collector:
             wake = min(stats[n]["backoff_until"] for n in waiting)
             self.sleep(max(0.0, min(30.0, wake - now)))
             return True
-        return False
+        return discovered  # a page of already-known items is not the end: the next step reads on
 
     def _discover(self, name: str, conn: Connector, cursor: str) -> bool:
         try:
@@ -331,6 +339,11 @@ class Collector:
             delay = self.db.source_error(cand.source, base=15.0)
             self.db.retry_later(qid, delay, out.reason)
             self.session["errors"] += 1
+        elif out.status == "deferred":
+            delay = out.delay or self.db.source_error(cand.source, base=15.0)
+            self.db.defer(qid, delay, out.reason)
+            self.db.bump(cand.source, pulls=-1)  # nothing was learned about this source's yield
+            self.session["deferred"] += 1
         elif out.status == "error":
             self.db.finish(qid, "failed", out.reason)
             self.db.bump(cand.source, errors=1)

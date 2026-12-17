@@ -78,17 +78,24 @@ class CollectionDB:
         if a >= max_attempts:
             self.db.execute("UPDATE queue SET state='failed', reason=?, attempts=?, updated=? WHERE id=?", (reason[:300], a, time.time(), qid))
         else:
-            self.db.execute("UPDATE queue SET attempts=?, reason=?, not_before=?, updated=? WHERE id=?",
+            self.db.execute("UPDATE queue SET state='pending', attempts=?, reason=?, not_before=?, updated=? WHERE id=?",
                             (a, reason[:300], time.time() + delay, time.time(), qid))
+
+    def defer(self, qid: int, delay: float, reason: str) -> None:
+        """Back to the queue for later without using up an attempt: the item is not at fault."""
+        self.db.execute("UPDATE queue SET state='pending', reason=?, not_before=?, updated=? WHERE id=?",
+                        (reason[:300], time.time() + delay, time.time(), qid))
 
     def requeue_interrupted(self) -> int:
         return self.db.execute("UPDATE queue SET state='pending' WHERE state='working'").rowcount
 
-    def requeue_rejected(self, reason_like: str | None = None) -> int:
+    def requeue_rejected(self, reason_like: str | None = None, source: str | None = None) -> int:
         """Put rejected items back in the queue (all, or those whose reason matches a LIKE pattern)."""
         q, a = "UPDATE queue SET state='pending', attempts=0, not_before=0, reason='' WHERE state='rejected'", ()
         if reason_like:
             q, a = q + " AND reason LIKE ?", (reason_like,)
+        if source:
+            q, a = q + " AND source=?", (*a, source)
         return self.db.execute(q, a).rowcount
 
     def mark_working(self, qid: int) -> None:

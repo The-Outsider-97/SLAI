@@ -30,6 +30,7 @@ from .base_agent import BaseAgent
 from .evaluators.adaptive_risk import RiskAdaptation
 from .evaluators.autonomous_evaluator import AutonomousEvaluator
 from .evaluators.behavioral_validator import BehavioralValidator
+from .evaluators.comparative_evaluator import ComparativeEvaluator
 from .evaluators.efficiency_evaluator import EfficiencyEvaluator
 from .evaluators.performance_budget_evaluator import PerformanceBudgetEvaluator
 from .evaluators.performance_evaluator import PerformanceEvaluator
@@ -154,6 +155,7 @@ class EvaluationAgent(BaseAgent):
     # Optional adaptive-risk model; __init__ assigns the real instance. The
     # class-level default keeps partially-constructed agents safe to use.
     risk_model: Optional[Any] = None
+    comparative_evaluator: Optional[ComparativeEvaluator] = None  # built on first use
 
     def __init__(
         self,
@@ -1746,6 +1748,34 @@ class EvaluationAgent(BaseAgent):
                 "status": "unavailable", "model": "TestGenerator",
                 "error_type": type(exc).__name__, "execution": "not_executed",
             }
+
+    def perform_task(self, task_data: Any) -> Any:
+        """Route ``independent_comparison``; every other task keeps the BaseAgent capability dispatch."""
+        if isinstance(task_data, Mapping) and task_data.get("operation") == "independent_comparison":
+            return self._independent_comparison(task_data.get("payload"))
+        return super().perform_task(task_data)
+
+    def evaluate_independently(self, records: Sequence[Mapping[str, Any]], *, profile: str,
+                               claims: Optional[Mapping[str, Any]] = None) -> Any:
+        """Re-check another agent's results from raw records, through the governed execution path."""
+        return self.execute({"operation": "independent_comparison",
+                             "payload": {"records": records, "profile": profile, "claims": claims}})
+
+    def _independent_comparison(self, payload: Any) -> Dict[str, Any]:
+        if not isinstance(payload, Mapping) or set(payload) - {"records", "profile", "claims"}:
+            raise ValidationFailureError("independent_comparison", "malformed request", "records, profile[, claims]")
+        if self.comparative_evaluator is None:
+            self.comparative_evaluator = ComparativeEvaluator()
+        report = self.comparative_evaluator.evaluate(payload.get("records"), profile=payload.get("profile"),
+                                                     claims=payload.get("claims"))
+        # only the verdict and digest are shared; raw records and per-case values stay with the caller
+        try:
+            self.shared_memory.set(f"evaluation_agent.comparison:{report['data_digest'][:24]}",
+                                   {"profile": report["profile"], "verdict": report["verdict"], "cases": report["metrics"]["cases"],
+                                    "data_digest": report["data_digest"], "timestamp": _utc_now_iso()})
+        except Exception as exc:
+            logger.warning("Comparison summary publication failed | type=%s", type(exc).__name__)
+        return {"status": "success", "operation": "independent_comparison", "report": report}
 
     def predict(self, state: Any = None) -> Dict[str, Any]:
         """Return evaluation-health telemetry with an optional lightweight pass."""

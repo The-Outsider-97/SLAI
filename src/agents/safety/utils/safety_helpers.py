@@ -397,13 +397,20 @@ def normalize_whitespace(text: str, *, preserve_newlines: bool = False) -> str:
 
 def truncate_text(text: Any, limit: Optional[int] = None, *, marker: str = "...[truncated:{remaining}]") -> str:
     text = "" if text is None else str(text)
-    limit = coerce_int(limit, coerce_int(get_helper_setting("max_text_length"), DEFAULT_MAX_TEXT_LENGTH), minimum=0)
+    try:
+        # An explicit valid bound does not use a configuration default. Avoid
+        # copying and stat-checking the policy document for every identifier.
+        limit = max(0, int(limit))
+    except (TypeError, ValueError):
+        limit = coerce_int(get_helper_setting("max_text_length"), DEFAULT_MAX_TEXT_LENGTH, minimum=0)
     if limit <= 0:
         return ""
     if len(text) <= limit:
         return text
     suffix = marker.format(remaining=len(text) - limit)
-    keep = max(0, limit - len(suffix))
+    if len(suffix) >= limit:
+        return suffix[:limit]
+    keep = limit - len(suffix)
     return f"{text[:keep]}{suffix}"
 
 

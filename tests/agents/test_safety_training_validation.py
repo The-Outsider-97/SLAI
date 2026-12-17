@@ -157,3 +157,44 @@ def test_empty_injected_memory_retains_its_storage_boundary(component, monkeypat
     records = provided.recall(tag, top_k=10, access_context=context)
     assert any(row["data"] == {"marker": component} for row in records)
     assert other.recall(tag, top_k=10, access_context=other.internal_context("recall", principal="safety_guard")) == []
+
+
+
+def test_explicit_text_bound_needs_no_configuration_read(monkeypatch):
+    from src.agents.safety.utils import safety_helpers as helpers
+    def no_config(*args, **kwargs):
+        raise AssertionError("explicit text bounds must not read configuration")
+    monkeypatch.setattr(helpers, "get_helper_setting", no_config)
+    assert helpers.truncate_text("short", 64) == "short"
+    assert helpers.normalize_identifier(" Task Name ", max_length=64) == "task_name"
+
+
+@pytest.mark.parametrize("limit", [None, "invalid", -3, 0, 5, "30", 64, 4.9, True])
+def test_text_bound_coercion_and_live_defaults_are_preserved(monkeypatch, limit):
+    from src.agents.safety.utils import safety_helpers as helpers
+    text = "long input " * 20
+    setting = [40]
+    monkeypatch.setattr(helpers, "get_helper_setting", lambda *args, **kwargs: setting[0])
+    first = helpers.truncate_text(text, limit)
+    if limit is None or limit == "invalid":
+        assert first == helpers.truncate_text(text, 40)
+        assert len(first) == 40
+    else:
+        assert len(first) == max(0, int(limit))
+    setting[0] = 60
+    second = helpers.truncate_text(text, limit)
+    if limit is None or limit == "invalid":
+        assert second == helpers.truncate_text(text, 60)
+        assert len(second) == 60
+    else:
+        assert second == first  # explicit bounds are independent of defaults
+
+
+@pytest.mark.parametrize("limit", [None, "invalid"])
+def test_required_text_default_propagates_configuration_failure(monkeypatch, limit):
+    from src.agents.safety.utils import safety_helpers as helpers
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("required configuration missing")
+    monkeypatch.setattr(helpers, "get_helper_setting", missing)
+    with pytest.raises(FileNotFoundError):
+        helpers.truncate_text("text", limit)

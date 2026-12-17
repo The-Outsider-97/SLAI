@@ -1,0 +1,203 @@
+[
+  {
+    "config": {
+      "trials": 6,
+      "sizes": [
+        9,
+        11,
+        13
+      ],
+      "levels": [
+        "rookie",
+        "regular",
+        "veteran"
+      ],
+      "seed": 20261301,
+      "samples": 12,
+      "perStyle": 3,
+      "maxTurns": 40
+    },
+    "summary": {
+      "baseline": {
+        "games": 108,
+        "wins": 98,
+        "losses": 10,
+        "draws": 0,
+        "score": 0.9074074074074074,
+        "score95": [
+          0.8378998633039446,
+          0.9489272207148819
+        ],
+        "coreAdvantage": 3.3333333333333335,
+        "strategosSurvival": 1,
+        "illegalPlans": 0,
+        "decisions": 691,
+        "decisionMeanMs": 24.588763095875166,
+        "decisionP95Ms": 32.83989988267422,
+        "simulations": 192432,
+        "simulationsPerSecond": 11325.635062126534,
+        "agentUsage": {}
+      },
+      "updated": {
+        "games": 108,
+        "wins": 95,
+        "losses": 13,
+        "draws": 0,
+        "score": 0.8796296296296297,
+        "score95": [
+          0.8048897418161577,
+          0.928290041019567
+        ],
+        "coreAdvantage": 3.1203703703703702,
+        "strategosSurvival": 1,
+        "illegalPlans": 0,
+        "decisions": 685,
+        "decisionMeanMs": 24.009720001192967,
+        "decisionP95Ms": 31.301800161600113,
+        "simulations": 192213,
+        "simulationsPerSecond": 11687.055063286323,
+        "agentUsage": {}
+      }
+    },
+    "scoreDifference": -0.02777777777777779,
+    "pairedScoreDifference95": [
+      -0.07407407407407403,
+      0.01851851851851849
+    ],
+    "bootstrapCluster": "seed, with all boards, opponents and sides together"
+  },
+  {
+    "config": {
+      "trials": 6,
+      "sizes": [
+        9,
+        11,
+        13
+      ],
+      "levels": [
+        "rookie",
+        "regular",
+        "veteran"
+      ],
+      "seed": 20261301,
+      "samples": 12,
+      "perStyle": 3,
+      "maxTurns": 40
+    },
+    "summary": {
+      "baseline": {
+        "games": 108,
+        "wins": 98,
+        "losses": 10,
+        "draws": 0,
+        "score": 0.9074074074074074,
+        "score95": [
+          0.8378998633039446,
+          0.9489272207148819
+        ],
+        "coreAdvantage": 3.3333333333333335,
+        "strategosSurvival": 1,
+        "illegalPlans": 0,
+        "decisions": 691,
+        "decisionMeanMs": 25.054686832849566,
+        "decisionP95Ms": 34.77040003053844,
+        "simulations": 192432,
+        "simulationsPerSecond": 11115.02048741807,
+        "agentUsage": {}
+      },
+      "updated": {
+        "games": 108,
+        "wins": 100,
+        "losses": 8,
+        "draws": 0,
+        "score": 0.9259259259259259,
+        "score95": [
+          0.8606017449198994,
+          0.9619902065543283
+        ],
+        "coreAdvantage": 3.4074074074074074,
+        "strategosSurvival": 1,
+        "illegalPlans": 0,
+        "decisions": 687,
+        "decisionMeanMs": 25.086297961683968,
+        "decisionP95Ms": 33.635899890214205,
+        "simulations": 185649,
+        "simulationsPerSecond": 10772.073323085695,
+        "agentUsage": {}
+      }
+    },
+    "scoreDifference": 0.01851851851851849,
+    "pairedScoreDifference95": [
+      -0.018518518518518528,
+      0.06481481481481478
+    ],
+    "bootstrapCluster": "seed, with all boards, opponents and sides together"
+  },
+  {
+    "config": {
+      "trials": 12,
+      "sizes": [
+        9,
+        11,
+        13
+      ],
+      "levels": [
+        "rookie",
+        "regular",
+        "veteran"
+      ],
+      "seed": 811791,
+      "samples": 12,
+      "perStyle": 3,
+      "maxTurns": 40
+    },
+    "summary": {
+      "baseline": {
+        "games": 216,
+        "wins": 194,
+        "losses": 22,
+        "draws": 0,
+        "score": 0.8981481481481481,
+        "score95": [
+          0.8506083695035469,
+          0.9317731269921119
+        ],
+        "coreAdvantage": 3.111111111111111,
+        "strategosSurvival": 0.9953703703703703,
+        "illegalPlans": 0,
+        "decisions": 1360,
+        "decisionMeanMs": 24.631983453668106,
+        "decisionP95Ms": 33.99910009466112,
+        "simulations": 377760,
+        "simulationsPerSecond": 11276.587060267339,
+        "agentUsage": {}
+      },
+      "updated": {
+        "games": 216,
+        "wins": 202,
+        "losses": 14,
+        "draws": 0,
+        "score": 0.9351851851851852,
+        "score95": [
+          0.8941587262035944,
+          0.9610024443846839
+        ],
+        "coreAdvantage": 3.1944444444444446,
+        "strategosSurvival": 0.9953703703703703,
+        "illegalPlans": 0,
+        "decisions": 1298,
+        "decisionMeanMs": 24.452532662038557,
+        "decisionP95Ms": 32.500999979674816,
+        "simulations": 356738,
+        "simulationsPerSecond": 11239.599414969596,
+        "agentUsage": {}
+      }
+    },
+    "scoreDifference": 0.03703703703703709,
+    "pairedScoreDifference95": [
+      -1.850371707708594e-17,
+      0.07407407407407406
+    ],
+    "bootstrapCluster": "seed, with all boards, opponents and sides together"
+  }
+]

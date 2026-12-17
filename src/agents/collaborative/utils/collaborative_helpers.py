@@ -1958,20 +1958,43 @@ def update_agent_stats(
     return normalize_agent_stats_map(stats_map)
 
 
-def record_agent_success(memory: MemoryLike, agent_name: Any, *, stats_key: str = DEFAULT_AGENT_STATS_KEY) -> Dict[str, Dict[str, Any]]:
+def _update_shared_agent_stats(memory: MemoryLike, agent_name: Any, *, stats_key: str,
+                               attributes: Optional[Mapping[str, Any]] = None, **deltas: Any) -> Dict[str, Dict[str, Any]]:
+    """Use the shared store's CAS contract to prevent lost concurrent updates.
+
+    Minimal legacy stores retain their best-effort get/set behavior. Cross-process
+    atomicity requires a store implementing compare_and_swap, as SharedMemory does.
+    """
+    cas_available = callable(getattr(memory, "compare_and_swap", None))
+    for _ in range(64 if cas_available else 1):
+        previous = memory_get(memory, stats_key, default=None)
+        stats = update_agent_stats(normalize_agent_stats_map(previous), agent_name, **deltas)
+        if attributes:
+            stats[normalize_agent_name(agent_name)].update(dict(attributes))
+        if cas_available:
+            stored = memory_compare_and_swap(memory, stats_key, previous, stats)
+        else:
+            stored = set_agent_stats(memory, stats, stats_key=stats_key)
+        if stored:
+            return stats
+    raise make_collaboration_exception("SharedMemoryFailureError",
+        "Agent statistics update could not be committed.", context={"stats_key": stats_key})
+
+
+def record_agent_success(memory: MemoryLike, agent_name: Any, *, stats_key: str = DEFAULT_AGENT_STATS_KEY,
+                         attributes: Optional[Mapping[str, Any]] = None) -> Dict[str, Dict[str, Any]]:
     """Increment an agent success count in shared memory."""
 
-    stats = update_agent_stats(get_agent_stats(memory, stats_key=stats_key), agent_name, successes_delta=1)
-    set_agent_stats(memory, stats, stats_key=stats_key)
+    stats = _update_shared_agent_stats(memory, agent_name, stats_key=stats_key, successes_delta=1, attributes=attributes)
     touch_agent_heartbeat(memory, agent_name)
     return stats
 
 
-def record_agent_failure(memory: MemoryLike, agent_name: Any, *, stats_key: str = DEFAULT_AGENT_STATS_KEY) -> Dict[str, Dict[str, Any]]:
+def record_agent_failure(memory: MemoryLike, agent_name: Any, *, stats_key: str = DEFAULT_AGENT_STATS_KEY,
+                         attributes: Optional[Mapping[str, Any]] = None) -> Dict[str, Dict[str, Any]]:
     """Increment an agent failure count in shared memory."""
 
-    stats = update_agent_stats(get_agent_stats(memory, stats_key=stats_key), agent_name, failures_delta=1)
-    set_agent_stats(memory, stats, stats_key=stats_key)
+    stats = _update_shared_agent_stats(memory, agent_name, stats_key=stats_key, failures_delta=1, attributes=attributes)
     touch_agent_heartbeat(memory, agent_name)
     return stats
 
@@ -1979,8 +2002,7 @@ def record_agent_failure(memory: MemoryLike, agent_name: Any, *, stats_key: str 
 def set_agent_active_delta(memory: MemoryLike, agent_name: Any, delta: int, *, stats_key: str = DEFAULT_AGENT_STATS_KEY) -> Dict[str, Dict[str, Any]]:
     """Adjust active task count for an agent in shared memory."""
 
-    stats = update_agent_stats(get_agent_stats(memory, stats_key=stats_key), agent_name, active_tasks_delta=int(delta))
-    set_agent_stats(memory, stats, stats_key=stats_key)
+    stats = _update_shared_agent_stats(memory, agent_name, stats_key=stats_key, active_tasks_delta=int(delta))
     touch_agent_heartbeat(memory, agent_name)
     return stats
 

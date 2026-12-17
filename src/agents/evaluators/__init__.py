@@ -1,36 +1,53 @@
-from .evaluators_memory import *
-from .adaptive_risk import *
-from .autonomous_evaluator import *
-from .behavioral_validator import *
-from .efficiency_evaluator import *
-from .performance_budget_evaluator import *
-from .performance_evaluator import *
-from .resource_utilization_evaluator import *
-from .safety_evaluator import *
-from .statistical_evaluator import *
+"""Public subsystem exports, loaded on demand like src.agents."""
+from importlib import import_module
+
+# Preserve both export order and the original last-module-wins resolution.
+_EXPORTS_BY_MODULE = {'evaluators_memory': ('MemoryEntryMetadata', 'MemoryEntry', 'EvaluatorsMemory'),
+ 'adaptive_risk': ('SAFETY_CASE_SCHEMA',
+                   'HazardBayesianState',
+                   'RiskObservation',
+                   'SchedulerJob',
+                   'BackgroundScheduler',
+                   'RiskAdaptation'),
+ 'autonomous_evaluator': ('AutonomousEvaluator',
+                          'AutonomousEvaluationSummary',
+                          'TaskEvaluationRecord',
+                          'TaskMetrics'),
+ 'behavioral_validator': ('BehavioralTestCase',
+                          'FailureMode',
+                          'TestExecutionRecord',
+                          'BehavioralValidator'),
+ 'efficiency_evaluator': ('EfficiencyHistoryRecord',
+                          'BaselineComparison',
+                          'EfficiencyEvaluationResult',
+                          'EfficiencyEvaluator'),
+ 'performance_budget_evaluator': ('BudgetContract',
+                                  'ContractCheckResult',
+                                  'PerformanceBudgetEvaluator'),
+ 'performance_evaluator': ('_HIGHER_IS_BETTER',
+                           '_LOWER_IS_BETTER',
+                           'BaselineComparison',
+                           'ThresholdAssessment',
+                           'PerformanceEvaluationResult',
+                           'PerformanceEvaluator'),
+ 'resource_utilization_evaluator': ('_METRIC_ORDER',
+                                    'ResourceSnapshot',
+                                    'ResourceEvaluationResult',
+                                    'ResourceUtilizationEvaluator'),
+ 'safety_evaluator': ('SafetyIncidentMetrics', 'SafetyEvaluationResult', 'SafetyEvaluator'),
+ 'statistical_evaluator': ('StatisticalEvaluationResult', 'StatisticalEvaluator')}
+_EXPORT_MODULE = {name: module for module, names in _EXPORTS_BY_MODULE.items() for name in names}
+__all__ = [name for names in _EXPORTS_BY_MODULE.values() for name in names]
 
 
-from .evaluators_memory import __all__ as _evaluators_memory_exports
-from .adaptive_risk import __all__ as _adaptive_risk_exports
-from .autonomous_evaluator import __all__ as _autonomous_evaluator_exports
-from .behavioral_validator import __all__ as _behavioral_validator_exports
-from .efficiency_evaluator import __all__ as _efficiency_evaluator_exports
-from .performance_budget_evaluator import __all__ as _performance_budget_evaluator_exports
-from .performance_evaluator import __all__ as _performance_evaluator_exports
-from .resource_utilization_evaluator import __all__ as _resource_utilization_evaluator_exports
-from .safety_evaluator import __all__ as _safety_evaluator_exports
-from .statistical_evaluator import __all__ as _statistical_evaluator_exports
+def __getattr__(name):
+    module = _EXPORT_MODULE.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(import_module(f".{module}", __name__), name)
+    globals()[name] = value
+    return value
 
 
-__all__ = [
-    *_evaluators_memory_exports,
-    *_adaptive_risk_exports,
-    *_autonomous_evaluator_exports,
-    *_behavioral_validator_exports,
-    *_efficiency_evaluator_exports,
-    *_performance_budget_evaluator_exports,
-    *_performance_evaluator_exports,
-    *_resource_utilization_evaluator_exports,
-    *_safety_evaluator_exports,
-    *_statistical_evaluator_exports,
-] # type: ignore
+def __dir__():
+    return sorted(set(globals()) | set(__all__))

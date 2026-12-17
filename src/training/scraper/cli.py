@@ -56,7 +56,7 @@ def cmd_run(a, dry: bool = False) -> int:
             if time.time() - last[0] >= a.progress_every:
                 last[0] = time.time()
                 print(f"[{s['campaign']}] accepted={s['accepted']} files={s['files']} words={_fmt(s['words'])} "
-                      f"dup={s['duplicates']} rejected={s['rejected']} errors={s['errors']} queue={s['queue']} why_rejected={s['reject_reasons']}", file=sys.stderr, flush=True)
+                      f"dup={s['duplicates']} rejected={s['rejected']} errors={s['errors']} deferred={s['deferred']} queue={s['queue']} why_rejected={s['reject_reasons']}", file=sys.stderr, flush=True)
         if a.index_first:
             index_library(col.dedup, [col.library, col._path(cfg["bin_dir"])])
         reason = col.run(progress=progress)
@@ -213,6 +213,37 @@ def cmd_rejects(a) -> int:
     return 0
 
 
+# Rejections caused by the faults fixed here; nothing else is put back.
+FIXED_REJECTIONS = (
+    ("pmc", "quality: too short (0 words)%"),
+    ("pmc", "safety: dense personal data%"),
+    (None, "blocked: robots.txt could not be read%"),
+    (None, "blocked: scheme 'http' not allowed%"),
+)
+
+
+def cmd_requeue_fixed(a) -> int:
+    from .state import CollectionDB, SingleWriterLock
+    cfg = load_config(a.config, {})
+    sd = Path(a.root) / cfg["state_dir"]
+    if not (sd / "scraper_v24.sqlite3").exists():
+        print("no campaign state yet")
+        return 0
+    lock = SingleWriterLock(sd / "scraper_v24.lock")
+    if not lock.acquire():
+        print("a scraper campaign is running (it holds the lock): stop it first (Ctrl+C), then re-run", file=sys.stderr)
+        return 2
+    db = CollectionDB(sd / "scraper_v24.sqlite3")
+    try:
+        for source, like in FIXED_REJECTIONS:
+            print(f"{db.requeue_rejected(like, source):6d}  {source or 'all sources':12s} {like}")
+        print("queue:", db.queue_summary())
+        return 0
+    finally:
+        db.close()
+        lock.release()
+
+
 def cmd_robots_check(a) -> int:
     """Show exactly what a host's robots.txt says to this scraper (status, body, verdict per URL)."""
     import urllib.parse
@@ -263,6 +294,7 @@ def build_parser() -> argparse.ArgumentParser:
     rd = sub.add_parser("lantra-readiness"); rd.add_argument("--out"); rd.add_argument("--exact", action="store_true", help="instantiate LanguageTransformer (needs torch) to count parameters"); rd.add_argument("--split-manifest"); rd.add_argument("--seed", type=int, default=1337)
     rc_ = sub.add_parser("robots-check"); rc_.add_argument("url")
     sub.add_parser("rejects")
+    sub.add_parser("requeue-fixed", help="put back items rejected by the faults since fixed (stop the scraper first)")
     rcl = sub.add_parser("reclean", help="re-clean files THIS scraper collected (ledger only); dry-run unless --apply")
     rcl.add_argument("--apply", action="store_true"); rcl.add_argument("--campaign"); rcl.add_argument("--limit", type=int, default=0)
     rcl.add_argument("--sources", default="internet_archive", help="comma list, or 'all' (default: internet_archive)")
@@ -275,7 +307,7 @@ def main(argv=None) -> int:
     a = build_parser().parse_args(argv)
     return {"run": lambda: cmd_run(a), "dry-run": lambda: cmd_run(a, dry=True), "audit": lambda: cmd_audit(a),
             "verify": lambda: cmd_verify(a), "status": lambda: cmd_status(a), "sources": lambda: cmd_sources(a),
-            "self-test": lambda: cmd_selftest(a), "agents-check": lambda: cmd_agents_check(a), "robots-check": lambda: cmd_robots_check(a), "rejects": lambda: cmd_rejects(a), "reclean": lambda: cmd_reclean(a), "lantra-readiness": lambda: cmd_readiness(a)}[a.cmd]()
+            "self-test": lambda: cmd_selftest(a), "agents-check": lambda: cmd_agents_check(a), "robots-check": lambda: cmd_robots_check(a), "rejects": lambda: cmd_rejects(a), "requeue-fixed": lambda: cmd_requeue_fixed(a), "reclean": lambda: cmd_reclean(a), "lantra-readiness": lambda: cmd_readiness(a)}[a.cmd]()
 
 
 if __name__ == "__main__":
