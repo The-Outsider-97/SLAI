@@ -38,7 +38,7 @@ class SlideShow:
         self._order = list(self._slides)
         self._music = document.music
         self._visits = 0
-        self._variables = document.session_variables
+        self._variables = document.session_runtime_variables
         self._values = interactions.initial(self._variables)
         self._bindings = interactions.bindings(document._data)
         self._feedback = ""

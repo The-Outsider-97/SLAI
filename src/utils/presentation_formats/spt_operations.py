@@ -373,7 +373,7 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
             changed.add(element["id"])
         elif op == "set_session_variables":
             records = operation.get("variables")
-            spt_interactions.validate_variables(records)
+            spt_interactions.validate_variables(spt_interactions.resolve_records(work, records))
             if records:
                 work["extensions"]["session_variables"] = deepcopy(records)
             else:

@@ -343,6 +343,12 @@ class SPTDocument:
             return deepcopy(variables(self._data))
 
     @property
+    def session_runtime_variables(self):
+        from .spt_interactions import resolve_records
+        with self._lock:
+            return deepcopy(resolve_records(self._data))
+
+    @property
     def datasets(self):
         """The presentation's shared datasets with the objects that show each one (see spt_datasets)."""
         from .spt_datasets import usage

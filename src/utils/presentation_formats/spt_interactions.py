@@ -23,6 +23,45 @@ def variables(document):
     return document["extensions"].get("session_variables", [])
 
 
+def resolve_records(document, records=None):
+    """Snapshot scalar cells through the existing dataset engine. Read-only inputs
+    become literal derived values for both native and HTML execution.
+    """
+    from . import spt_datasets
+    records = variables(document) if records is None else records
+    if not isinstance(records, list) or len(records) > MAX_VARIABLES:
+        raise ValidationError("A deck may contain at most 64 session variables.")
+    store, cache, out = spt_datasets.state(document)["items"], {}, []
+    for record in records:
+        if not isinstance(record, dict):
+            raise ValidationError("Invalid session variable record.")
+        if "source" not in record:
+            out.append(record)
+            continue
+        if "default" in record or "derived" in record:
+            raise ValidationError("A dataset variable cannot also have a default or formula.")
+        source = record["source"]
+        if (not isinstance(source, dict) or set(source) != {"dataset", "column", "row"}
+                or not isinstance(source["column"], str) or type(source["row"]) is not int
+                or source["row"] < 0):
+            raise ValidationError("A dataset variable identifies one dataset, column and zero-based row.")
+        key = require_id(source["dataset"], "dataset id")
+        if key not in store:
+            raise ReferenceError("Session variable refers to a missing dataset.")
+        if key not in cache:
+            cache[key] = spt_datasets.resolved(store[key])
+        columns, rows = cache[key]
+        index = next((i for i, col in enumerate(columns) if col["key"] == source["column"]), None)
+        if index is None or source["row"] >= len(rows):
+            raise ReferenceError("Session variable refers to a missing dataset cell.")
+        value = rows[source["row"]][index]
+        if value is None:
+            raise ValidationError("A session dataset variable cannot contain a missing value.")
+        out.append({**{k: v for k, v in record.items() if k != "source"},
+                    "derived": {"literal": value}})
+    return out
+
+
 def _require_type(expr, types, wanted):
     kind = ex.infer(expr, types)
     if kind is not None and kind != wanted:
@@ -49,7 +88,8 @@ def validate_variables(records):
         key = require_id(v.get("id"), "variable id")
         name, kind = v.get("name"), v.get("type")
         if (key in types or not isinstance(name, str) or not name.strip() or len(name) > 80
-                or name.strip().casefold() in names or kind not in ex.KINDS):
+                or name.strip().casefold() in names or kind not in ex.KINDS
+                or any(0xD800 <= ord(c) <= 0xDFFF for c in name)):
             raise ValidationError("Session variables require unique IDs, names and valid types.")
         if ("default" in v) == ("derived" in v):
             raise ValidationError("A variable requires exactly one default or derived expression.")
@@ -172,7 +212,7 @@ def remap(element, slides, available):
 
 
 def validate_document(document):
-    records = variables(document)
+    records = resolve_records(document)
     types = validate_variables(records)
     bound = {}
     slide_ids = set(document["slide_order"])
@@ -262,7 +302,12 @@ def bind_scene(scene, values):
 
 def describe(document):
     """Read-only graph and variable usage, built from the same native records."""
-    edges, usages = [], {v["id"]: [] for v in variables(document)}
+    edges, usages = [], {v["id"]: {"count": 0, "items": []} for v in variables(document)}
+    def use(key, item):
+        usage = usages[key]
+        usage["count"] += 1
+        if len(usage["items"]) < 100:
+            usage["items"].append(item)
     slides = document["slides"]
     following = None
     for slide in reversed(slides):
@@ -290,9 +335,9 @@ def describe(document):
             def scan(value, label):
                 if isinstance(value, dict):
                     if "var" in value and value["var"] in usages:
-                        usages[value["var"]].append({"slide": sid, "object": eid, "kind": label})
+                        use(value["var"], {"slide": sid, "object": eid, "kind": label})
                     if value.get("op") == "set" and value.get("variable") in usages:
-                        usages[value["variable"]].append({"slide": sid, "object": eid, "kind": "assignment"})
+                        use(value["variable"], {"slide": sid, "object": eid, "kind": "assignment"})
                     for child in value.values():
                         scan(child, label)
                 elif isinstance(value, list):
@@ -309,9 +354,9 @@ def describe(document):
             for arg in node.get("args", []):
                 yield from refs(arg)
         for key in refs(v["derived"]):
-            usages[key].append({"variable": v["id"], "kind": "derived"})
+            use(key, {"variable": v["id"], "kind": "derived"})
     order = {sid: index for index, sid in enumerate(document["slide_order"])}
     edges.sort(key=lambda edge: (order[edge["from"]], edge["kind"], edge.get("object", "")))
     # Bound the response even when many ASTs refer to the same variable.
     return {"start": following, "edges": edges,
-            "usage": {key: {"count": len(rows), "items": rows[:100]} for key, rows in usages.items()}}
+            "usage": usages}

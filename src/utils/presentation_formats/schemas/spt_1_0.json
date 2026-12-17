@@ -350,6 +350,31 @@
               },
               "max": {
                 "type": "number"
+              },
+              "source": {
+                "type": "object",
+                "required": [
+                  "dataset",
+                  "column",
+                  "row"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "dataset": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "column": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "row": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 19999
+                  }
+                }
               }
             }
           }
