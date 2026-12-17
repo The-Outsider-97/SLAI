@@ -168,6 +168,12 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
                 raise ValidationError("invalid slide index")
             work["slides"].insert(index, clone); work["slide_order"].insert(index, clone["id"]); changed.add(clone["id"])
             fit_guides(work, [g for g in work["extensions"].get("guides", []) if g["scope"] == source["id"]], clone["id"])
+            for section in work["sections"]:
+                if source["id"] in section["slide_ids"]:
+                    members = set(section["slide_ids"]) | {clone["id"]}
+                    section["slide_ids"] = [i for i in work["slide_order"] if i in members]
+                    changed.add(section["id"])
+                    break
         elif op == "remove_slide":
             slide = _slide(work, operation["slide_id"])
             if len(work["slides"]) == 1: raise ValidationError("a presentation must contain at least one slide")
