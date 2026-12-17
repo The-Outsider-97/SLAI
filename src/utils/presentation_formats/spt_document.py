@@ -299,6 +299,16 @@ class SPTDocument:
             raise ValidationError("Visual asset does not exist.")
         return preview_bytes(self._assets[asset_id], self._data["assets"][asset_id]["media_type"])
 
+    def model_render_data(self, asset_id):
+        """Read an embedded SGEO asset through the bounded shared view adapter."""
+        from .spt_models import MIME, render_data
+        with self._lock:
+            record = self._data["assets"].get(asset_id)
+            if not record or record["media_type"] != MIME or asset_id not in self._assets:
+                raise ValidationError("This presentation has no such 3D model.")
+            raw = self._assets[asset_id]
+        return deepcopy(render_data(raw))
+
     def audio_asset(self, asset_id):
         """The media type and bytes of a sound in the presentation."""
         with self._lock:
@@ -453,6 +463,10 @@ class SPTDocument:
             options = {"view": {**(view or {}), **metadata}, "visual": True}
         else:
             validate_native_bytes(kind, bytes(raw))
+            if kind == "sgeo" and isinstance(view, dict) and "dynamic3d" in view:
+                from .spt_models import render_data, validate_view
+                validate_view(view["dynamic3d"])
+                render_data(bytes(raw))
         return self._add_asset_element(slide_id, raw,
             lambda asset_id: new_element(kind, bounds, payload={"asset_id": asset_id, **options},
                                          role="image", alt_text=alt_text),

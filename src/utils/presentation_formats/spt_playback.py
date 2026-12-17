@@ -61,6 +61,11 @@ class SlideShow:
         self.sequence = 0
         self._outgoing = None
         self._reverse = None
+        from .spt_models import model_view
+        self._model_configs = {e["id"]: model_view(e) for e in document._data["elements"].values() if model_view(e) is not None}
+        self._model_views = {}
+        self._dynamic_offset = 0.0
+        self._dynamic_started = self.clock()
         self._enter(slide_id)
 
     def _enter(self, slide_id, elapsed=0.0, clicks=()):
@@ -121,6 +126,13 @@ class SlideShow:
     def _elapsed(self):
         return self._offset + (0 if self.paused else max(0.0, self.clock() - self._started))
 
+    def _dynamic_elapsed(self):
+        return self._dynamic_offset + (0 if self.paused or self.blank or self.ended else max(0.0, self.clock()-self._dynamic_started))
+
+    def _reset_dynamic_clock(self):
+        self._dynamic_offset = self._dynamic_elapsed()
+        self._dynamic_started = self.clock()
+
     def _scene(self, elapsed):
         scene = self.document.compile_slide(
             self.slide_id,
@@ -141,6 +153,7 @@ class SlideShow:
             self._scene(elapsed) if target is not None and not self.reduced_motion else None
         )
         if target is None:
+            self._reset_dynamic_clock()
             self.ended = True
         else:
             self._enter(target)
@@ -167,8 +180,10 @@ class SlideShow:
         if expected_sequence is not None and expected_sequence != self.sequence:
             raise ConflictError("Show position changed. Try again.")
         if action == "blank":
+            self._reset_dynamic_clock()
             self.blank = not self.blank
         elif action == "pause":
+            self._reset_dynamic_clock()
             self._reset_clock(self._elapsed())
             self.paused = not self.paused
         elif action == "back":
@@ -191,6 +206,17 @@ class SlideShow:
             if target not in self._slides:
                 raise ReferenceError("slide does not exist")
             self._visit(target)
+        elif action == "model_view":
+            from .spt_models import camera_change
+            if not isinstance(target, dict) or not isinstance(target.get("id"), str):
+                raise ValidationError("Choose a visible 3D model.")
+            eid = target["id"]
+            config = self._model_configs.get(eid)
+            shown = next((c for c in self._scene(self._elapsed())["commands"] if c["id"] == eid and c["style"].get("opacity",1) > 0), None)
+            if self.blank or config is None or shown is None:
+                raise ValidationError("Choose a visible 3D model.")
+            old = self._model_views.get(eid, {k:config[k] for k in ("yaw","pitch","zoom")})
+            self._model_views[eid] = camera_change(config, old, target)
         elif action == "activate":
             commands = self._scene(self._elapsed())["commands"]
             hit = next((c for c in commands if c["id"] == target and "action" in c), None)
@@ -258,6 +284,8 @@ class SlideShow:
         result = {
             "sequence": self.sequence,
             "moving": moving,
+            **({"dynamic_time": self._dynamic_elapsed(), "slide_time": elapsed,
+                "model_views": deepcopy(self._model_views), "reduced_motion": self.reduced_motion} if self._model_configs else {}),
             "slide_id": self.slide_id,
             "blank": self.blank,
             "ended": self.ended,

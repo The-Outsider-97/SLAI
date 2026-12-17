@@ -98,7 +98,7 @@ def reparent(work, slide, ids, parent_id):
 
 # Presentation-wide overlays retain their original slide ownership. The record
 # is a reference policy, never a second element or copy of its assets.
-SUPERIMPOSED_KINDS = frozenset({"text", "shape", "image", "sdrw", "table", "chart", "diagram"})
+SUPERIMPOSED_KINDS = frozenset({"text", "shape", "image", "sdrw", "table", "chart", "diagram", "sgeo"})
 SUPERIMPOSED_LIMIT = 64
 
 
@@ -133,6 +133,10 @@ def validate_superimposed(document):
         if (item["kind"] not in SUPERIMPOSED_KINDS or item["parent_id"] is not None
                 or "placeholder" in item or eid in animated or eid in connected):
             raise ValidationError("A superimposed layer must be a standalone supported object without slide-local tracks, template placeholders or connector references.")
+        if item["kind"] == "sgeo":
+            from .spt_models import model_view
+            if model_view(item) is None or r["mode"] != "direct":
+                raise ValidationError("A 3D layer requires a dynamic native model in direct mode.")
         if r["mode"] not in ("direct", "click_through"):
             raise ValidationError("Layer mode must be direct or click_through.")
         action = item.get("action") or {}

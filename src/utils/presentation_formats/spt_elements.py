@@ -254,4 +254,9 @@ def validate_element(value: dict, *, asset_ids=frozenset()):
     elif (kind in {"sldc", "sdrw", "sgeo"} and asset_id is None
           and not isinstance(payload.get("source_ref"), dict)):
         raise ValidationError("native embed requires immutable asset or source_ref")
+    if kind == "sgeo" and isinstance(payload.get("view"), dict) and "dynamic3d" in payload["view"]:
+        from .spt_models import validate_view
+        validate_view(payload["view"]["dynamic3d"])
+        if asset_id is None or value.get("action"):
+            raise ValidationError("Interactive 3D models require an embedded asset and use camera gestures, not object links.")
     return deepcopy(value)

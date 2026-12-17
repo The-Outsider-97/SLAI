@@ -95,6 +95,9 @@ def _validate(document, *, mode, limits, max_issues):
             mime = document["assets"].get(key,{}).get("media_type")
             if mime not in MIMES.values() or (mime == SDRW) != (element["kind"] == "sdrw"):
                 issues.append(Issue("error",ValidationError.code,"Visual asset and object type disagree.",f"/elements/{eid}"))
+        from .spt_models import model_view, MIME
+        if model_view(element) is not None and document["assets"].get(element["payload"].get("asset_id"), {}).get("media_type") != MIME:
+            issues.append(Issue("error", ValidationError.code, "3D model requires a native SGEO asset.", f"/elements/{eid}"))
         action = element.get("action")
         target = action.get("slide_id") if isinstance(action, dict) else None
         if isinstance(target, str) and target not in slide_map:

@@ -28,7 +28,7 @@ PROFILE = "slai.spt/1.0"
 _STAMP = (1980, 1, 1, 0, 0, 0)
 
 
-FEATURES = frozenset({"data-objects-v1", "custom-guides-v1", "object-morph-v1", "ordered-builds", "slide-links", "history-return-v1", "declarative-interactions-v1", "automatic-interactions-v1", "superimposed-layers-v1", "extended-transitions", "motion-effects",
+FEATURES = frozenset({"data-objects-v1", "custom-guides-v1", "object-morph-v1", "ordered-builds", "slide-links", "history-return-v1", "declarative-interactions-v1", "automatic-interactions-v1", "superimposed-layers-v1", "dynamic-model-view-v1", "extended-transitions", "motion-effects",
                       "motion-paths", "image-crop", "audio", "extended-easing", "shape-text", "vector-media", "keyframe-styles", "vertex-geometry", "advanced-path", "growing-text", "text-typing", "templates-v1"})
 
 
@@ -54,6 +54,9 @@ def _requirements(elements, slides, playback, assets, extensions, masters=(), la
         features.append("shape-text")
     if isinstance(extensions, dict) and extensions.get("superimposed_layers"):
         features.append("superimposed-layers-v1")
+    from .spt_models import model_view
+    if any(model_view(e) is not None for e in elements.values()):
+        features.append("dynamic-model-view-v1")
     if any(uses_data_objects(e) for e in elements.values()):
         features.append("data-objects-v1")
     if any("geometry" in e["payload"] and e["kind"] in {"shape", "sdrw"} for e in elements.values()):
@@ -242,6 +245,8 @@ def _load(raw, *, limits):
     except (KeyError, TypeError) as exc: raise SchemaError("slide order references missing slide parts") from exc
     assets = {}
     visual_ids = {e["payload"].get("asset_id") for e in elements.values() if e["payload"].get("visual")}
+    from .spt_models import model_view, render_data
+    model_ids = {e["payload"].get("asset_id") for e in elements.values() if model_view(e) is not None}
     for asset_id, record in metadata.get("assets", {}).items():
         path = record.get("path")
         if path not in blobs: raise IntegrityError("asset part is missing")
@@ -267,6 +272,8 @@ def _load(raw, *, limits):
             suffix=next((ext for ext,mime in MIMES.items() if mime==record["media_type"]),None)
             if not suffix: raise SchemaError("Invalid visual media type.")
             inspect_visual("asset"+suffix,data)
+        if asset_id in model_ids:
+            render_data(data)
         assets[asset_id] = data
     if blobs: raise SchemaError("unclaimed SPT package parts", context={"paths": sorted(blobs)})
     metadata.update({"slides": slides, "elements": elements})
