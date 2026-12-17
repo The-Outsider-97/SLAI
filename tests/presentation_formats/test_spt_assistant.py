@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from applications.spt.assistant import Assistant, deck_texts, make_hub
+from applications.spt.assistant import Assistant, writer_present, deck_texts, make_hub
 from applications.spt.outline import slides_from_text
 from applications.spt.server import make_server
 from src.utils.spt import SPTDocument
@@ -23,7 +23,7 @@ def test_markdown_outline_keeps_every_sentence():
     assert not truncated
     assert [s["title"] for s in slides] == ["Roof", "Findings"]
     assert slides[1]["lines"] == ["• First point", "• Second point", "The north roof leaks."]
-    assert slides[1]["notes"] == [long.strip()]
+    assert slides[1]["notes"] == ["- [Second](http://x) point", long.strip()]  # a link address is kept; emphasis marks are not
 
 
 def test_plain_text_headings_and_long_sections_become_several_slides():
@@ -48,7 +48,10 @@ class FakeProvenance:
         return self.ledger
 
     def record_audit_event(self, ledger, *, event_id, kind, actor, subject, revision, payload):
-        ledger.rows.append({"ts": 1.0, "kind": kind, "actor": actor, "subject": subject, "payload": payload})
+        record = {"ts": 1.0, "event_id": event_id, "kind": kind, "actor": actor, "subject": subject, "revision": revision,
+                  "payload": payload}
+        ledger.rows.append(record)
+        return {"record": record, "mirrored": True}
 
     def verify_audit(self, ledger):
         return {"ok": True}
@@ -131,7 +134,7 @@ def test_a_document_becomes_slides_in_one_undo_step_and_is_recorded(tmp_path):
             api + "assistant/outline/apply",
             json={**guard, "slide": slide, "outline_id": read["id"], "picks": [0, 1]},
         ).json()["data"]
-        assert state["audit"] == {"recorded": True}
+        assert {k: state["audit"][k] for k in ("recorded", "mirrored", "local")} == {"recorded": True, "mirrored": True, "local": "applied"}
         assert [s["title"] for s in state["slides"]] == ["One", "Two"]  # the untouched first slide gave way
         assert state["slide"]["source_refs"][0]["name"] == "plan.md"
         history = client.get(api + "assistant/history").json()["data"]
@@ -154,6 +157,7 @@ def test_stale_outline_apply_and_unsupported_files_are_refused(tmp_path):
         assert doc.revision == guard["revision"]
 
 
+@pytest.mark.skipif(not writer_present(), reason="needs SLAI Writer's checking layer (applications/slai_writer), which is not in this checkout")
 def test_corrections_apply_to_title_text_and_notes_only_as_offered(tmp_path):
     doc = SPTDocument.new()
     slide = doc.query_slides()[0]["id"]
