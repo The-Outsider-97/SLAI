@@ -144,6 +144,9 @@ def validate_action(action):
         raise ValidationError("an object action must be a record")
     if set(action) == {"slide_id"}:
         require_id(action["slide_id"], "action slide id")
+    elif action.get("kind") == "sequence":
+        from .spt_interactions import validate_sequence
+        validate_sequence(action)
     elif set(action) != {"kind"} or action["kind"] != "return":
         raise ValidationError("unsupported object action")
 
@@ -151,7 +154,7 @@ def validate_action(action):
 def validate_element(value: dict, *, asset_ids=frozenset()):
     required = {"id", "kind", "name", "bounds", "transform", "parent_id", "z_index", "style",
                 "visible", "locked", "accessibility", "payload"}
-    if not isinstance(value, dict) or set(value) - {"action", "lineage", "placeholder", "edit_hidden"} != required:
+    if not isinstance(value, dict) or set(value) - {"action", "lineage", "placeholder", "edit_hidden", "session_binding"} != required:
         raise ValidationError("invalid presentation element fields")
     if "edit_hidden" in value and type(value["edit_hidden"]) is not bool:
         raise ValidationError("edit_hidden is true or false")
@@ -182,6 +185,9 @@ def validate_element(value: dict, *, asset_ids=frozenset()):
         raise ValidationError("element refers to a missing asset")
     payload = value["payload"]
     kind = value["kind"]
+    if "session_binding" in value:
+        from .spt_interactions import validate_binding
+        validate_binding(value["session_binding"], value)
     if kind == "shape" and "contours" in payload:
         from .spt_interpolation import checked_geometry
         if not isinstance(payload["contours"], list) or not 1 <= len(payload["contours"]) <= 32 or "geometry" not in payload:

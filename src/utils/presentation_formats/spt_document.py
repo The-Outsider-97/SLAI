@@ -332,6 +332,12 @@ class SPTDocument:
             return type(self)(data, self._assets)
 
     @property
+    def session_variables(self):
+        from .spt_interactions import variables
+        with self._lock:
+            return deepcopy(variables(self._data))
+
+    @property
     def datasets(self):
         """The presentation's shared datasets with the objects that show each one (see spt_datasets)."""
         from .spt_datasets import usage

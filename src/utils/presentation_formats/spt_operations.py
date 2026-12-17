@@ -23,7 +23,7 @@ from .spt_sound import sound_refs, validate_sound
 from .spt_transitions import validate_transition
 from .spt_turn import extent, turn
 from .spt_types import ApplyResult
-from . import spt_datasets
+from . import spt_datasets, spt_interactions
 from .utils.spt_errors import ConflictError, ReferenceError, ValidationError
 from .utils.spt_helpers import finite, json_safe, new_id
 
@@ -152,6 +152,7 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
                 copied = work["elements"][copied_id]
                 if copied.get("action", {}).get("slide_id") == source["id"]:
                     copied["action"]["slide_id"] = clone["id"]
+                spt_interactions.remap(copied, {source["id"]: clone["id"]}, set(work["slide_order"]) | {clone["id"]})
             clone["object_ids"] = [mapping[i] for i in source["object_ids"]]
             clone["reading_order"] = [mapping[i] for i in source["reading_order"]]
             for track in clone["timeline"]["tracks"]:
@@ -169,7 +170,7 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
             if len(work["slides"]) == 1: raise ValidationError("a presentation must contain at least one slide")
             if operation.get("unlink"):  # drop links that would otherwise point at nothing
                 for item in work["elements"].values():
-                    if item.get("action", {}).get("slide_id") == slide["id"]:
+                    if slide["id"] in spt_interactions.targets(item.get("action")):
                         del item["action"]; changed.add(item["id"])
             for section in work["sections"]:
                 if slide["id"] in section["slide_ids"]:
@@ -368,6 +369,26 @@ def apply_operations(document, operations, *, expected_revision=None, operation_
                 validate_action(action)
                 if "slide_id" in action: _slide(work, action["slide_id"])
                 element["action"] = deepcopy(action)
+            changed.add(element["id"])
+        elif op == "set_session_variables":
+            records = operation.get("variables")
+            spt_interactions.validate_variables(records)
+            if records:
+                work["extensions"]["session_variables"] = deepcopy(records)
+            else:
+                work["extensions"].pop("session_variables", None)
+            changed.add(work["document_id"])
+        elif op == "set_session_binding":
+            element = work["elements"].get(operation["element_id"])
+            if element is None: raise ReferenceError("element does not exist")
+            if element["locked"]: raise ConflictError("element is locked")
+            if "binding" not in operation: raise ValidationError("session binding is required")
+            binding = operation["binding"]
+            if binding is None:
+                element.pop("session_binding", None)
+            else:
+                spt_interactions.validate_binding(binding, element)
+                element["session_binding"] = deepcopy(binding)
             changed.add(element["id"])
         elif op == "resize_canvas":
             for key in ("width", "height"):

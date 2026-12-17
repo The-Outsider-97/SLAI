@@ -24,8 +24,12 @@ def slide_to_svg(document, slide_id, *, strict=False, reduced_motion=True, asset
         findings.append(ConversionFinding(slide_id, "transition", "omitted", "single-slide SVG has no slide transition"))
     for eid in slide["object_ids"]:
         if "action" in document["elements"][eid]:
-            feature = "history-return" if document["elements"][eid]["action"].get("kind") == "return" else "slide-link"
+            kind = document["elements"][eid]["action"].get("kind")
+            feature = {"return": "history-return", "sequence": "declarative-interaction"}.get(kind, "slide-link")
             findings.append(ConversionFinding(eid, feature, "omitted", "a standalone SVG has no deck navigation"))
+    for eid in slide["object_ids"]:
+        if "session_binding" in document["elements"][eid]:
+            findings.append(ConversionFinding(eid, "session-binding", "static", "Authored fallback shown; session values are not transferred."))
     bg = scene["background"].get("fill", document["theme"]["colors"].get("background", "#ffffff"))
     if not isinstance(bg,str) or not re.fullmatch(r"#[a-fA-F0-9]{3,8}",bg):
         bg="#ffffff"

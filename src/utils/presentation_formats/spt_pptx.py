@@ -595,6 +595,10 @@ def to_pptx(data, assets):
             link = ""
             action = command.get("action") or {}
             target = action.get("slide_id")
+            if action.get("kind") == "sequence":
+                note(command["id"], "declarative-interaction", "omitted", "Conditional and ordered session actions are not transferred.")
+            if "session_binding" in command:
+                note(command["id"], "session-binding", "static", "Authored fallback shown; session values are not transferred.")
             if action.get("kind") == "return":
                 note(command["id"], "history-return", "omitted", "SPT visit history and cue restoration are not transferred.")
             if target in numbers:

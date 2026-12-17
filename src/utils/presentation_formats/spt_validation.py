@@ -107,6 +107,8 @@ def _validate(document, *, mode, limits, max_issues):
     if isinstance(document["extensions"], dict) and "datasets" in document["extensions"]:
         from .spt_datasets import validate_store
         run("datasets", lambda: validate_store(document["extensions"]["datasets"]), "/extensions/datasets")
+    from .spt_interactions import validate_document as validate_interactions
+    run("interactions", lambda: validate_interactions(document), "/extensions/session_variables")
     music = document["playback"].get("music")
     if music is not None:
         run("music", lambda: validate_sound(music, loop=True), "/playback/music")
