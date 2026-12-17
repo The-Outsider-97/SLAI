@@ -213,7 +213,7 @@ def test_ending_a_show_returns_to_the_project_not_to_home(browser):
         expect(page.locator("#home")).to_be_hidden()               # the editor, with the deck that was open
         expect(page.locator(".deck-item.active")).to_have_count(1)
         assert "resume" not in page.url
-        assert page.locator("dialog[open]").count() == 0           # no recovery offer for work that was never lost
+        expect(page.locator("dialog[open]")).to_have_count(0)       # no recovery offer for work that was never lost (the start-up screen may still be fading out, so this waits; a recovery offer would stay and fail)
         page.reload()                                              # a later start is a start: Home again
         expect(page.locator("#home")).to_be_visible()
 
