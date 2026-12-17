@@ -372,3 +372,12 @@ Limits include 64 edges per timeline, 64 active pairs per route, 256 stored link
 - [SVG paths](https://www.w3.org/TR/SVG2/paths.html), [fill rules](https://www.w3.org/TR/SVG11/painting.html) and [CSS Color 4](https://www.w3.org/TR/css-color-4/) inform path construction, nested contours and premultiplied color interpolation.
 - [OpenType glyphs](https://learn.microsoft.com/en-us/typography/opentype/spec/glyf), [OS/2 embedding flags](https://learn.microsoft.com/en-us/typography/opentype/spec/os2), [fontTools pens](https://fonttools.readthedocs.io/en/latest/pens/basePen.html) and [HarfBuzz clusters](https://harfbuzz.github.io/working-with-harfbuzz-clusters.html) inform glyph decomposition, permission checks and shaping.
 - [PowerPoint Morph](https://support.microsoft.com/en-us/powerpoint/morph-transition-tips-and-tricks) and the [MS-PPTX Morph extension](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-pptx/68d26d78-f7f5-47ab-835d-4e6c82ff39f0) describe transition options. The exporter cannot map arbitrary SPT links, poses and click chains to those options.
+
+
+### Declarative visit-history return
+
+An object's existing fixed link record `{"slide_id":"<uuid>"}` remains unchanged. The additional record `{"kind":"return"}` requests navigation to the preceding actual slide visit, restoring that visit's cue history and elapsed time. It does not undo current-slide cues. Use the native `set_object_action` operation with an action record or null to remove it. Unknown or mixed action records are invalid, and normal transaction, reference, and locking checks still apply.
+
+Documents containing return records declare the required feature `history-return-v1`; readers lacking it must reject the document explicitly. History is session state, bounded by the existing playback history limit, and never written back into the authored document. Return records have no fixed slide reference to remap when copied. Activating one with no previous visit raises a validation error. SVG and PPTX exports report the dynamic action as omitted. There is no expression evaluator, agent dependency, network access or executable payload associated with this action.
+
+Regression coverage is defined in `tests/presentation_formats/test_spt_history_return.py`. Run with the paired SPT branch before release; full qualification is outstanding.

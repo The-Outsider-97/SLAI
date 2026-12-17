@@ -95,7 +95,9 @@ def _validate(document, *, mode, limits, max_issues):
             mime = document["assets"].get(key,{}).get("media_type")
             if mime not in MIMES.values() or (mime == SDRW) != (element["kind"] == "sdrw"):
                 issues.append(Issue("error",ValidationError.code,"Visual asset and object type disagree.",f"/elements/{eid}"))
-        if isinstance(element.get("action"), dict) and element["action"].get("slide_id") not in slide_map:
+        action = element.get("action")
+        target = action.get("slide_id") if isinstance(action, dict) else None
+        if isinstance(target, str) and target not in slide_map:
             issues.append(Issue("error", "spt.reference", "An object links to a missing slide. Remove or change its slide link first.", f"/elements/{eid}/action"))
     if isinstance(document["extensions"], dict) and "margins" in document["extensions"]:
         run("margins", lambda: validate_margins(document["extensions"]["margins"], document["canvas"]), "/extensions/margins")

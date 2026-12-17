@@ -593,7 +593,10 @@ def to_pptx(data, assets):
                     if type(run_style.get("font_size")) in (int, float):
                         run_style["font_size"] *= scale
             link = ""
-            target = (command.get("action") or {}).get("slide_id")
+            action = command.get("action") or {}
+            target = action.get("slide_id")
+            if action.get("kind") == "return":
+                note(command["id"], "history-return", "omitted", "SPT visit history and cue restoration are not transferred.")
             if target in numbers:
                 link = (f'<a:hlinkClick r:id="{relate("slide", f"slide{numbers[target]}.xml")}" '
                         'action="ppaction://hlinksldjump"/>')

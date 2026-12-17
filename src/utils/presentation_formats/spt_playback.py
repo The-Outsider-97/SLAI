@@ -92,6 +92,20 @@ class SlideShow:
         else:
             self._enter(target)
 
+    def _restore_visit(self):
+        """Return to the actual visit, including its elapsed time and click history."""
+        if not self._history:
+            raise ValidationError("There is no previous slide visit to return to.")
+        spec = self._slide["transition"]
+        reverse = not self.ended and not self.reduced_motion and spec["kind"] == "morph"
+        elapsed = self._elapsed()
+        remaining = max(0., spec["duration"] - elapsed) if reverse and self._outgoing else 0.
+        self._outgoing = self._scene(elapsed) if reverse else None
+        self._reverse = None
+        self._enter(*self._history.pop())
+        if reverse:
+            self._reverse = (spec, self._offset - remaining)
+
     @_at_show_revision
     def control(self, action, *, target=None, expected_sequence=None):
         if expected_sequence is not None and expected_sequence != self.sequence:
@@ -107,15 +121,7 @@ class SlideShow:
                 self._reset_clock(self._clicks.pop()["time"])
                 self._outgoing = None
             elif self._history:
-                spec = self._slide["transition"]
-                reverse = not self.ended and not self.reduced_motion and spec["kind"] == "morph"
-                elapsed = self._elapsed()
-                # Back mid-transition rewinds only the distance already travelled.
-                remaining = max(0., spec["duration"] - elapsed) if reverse and self._outgoing else 0.
-                self._outgoing = self._scene(elapsed) if reverse else None
-                self._enter(*self._history.pop())
-                if reverse:
-                    self._reverse = (spec, self._offset - remaining)
+                self._restore_visit()
         elif self.ended:
             return
         elif action == "next":
@@ -133,7 +139,10 @@ class SlideShow:
             hit = next((c for c in commands if c["id"] == target and "action" in c), None)
             if self.blank or hit is None or hit["style"].get("opacity", 1) == 0:
                 raise ValidationError("This object has no visible slide link.")
-            self._visit(hit["action"]["slide_id"])
+            if hit["action"].get("kind") == "return":
+                self._restore_visit()
+            else:
+                self._visit(hit["action"]["slide_id"])
         else:
             raise ValidationError("unknown show control")
         self.sequence += 1

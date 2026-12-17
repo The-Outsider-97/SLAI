@@ -28,7 +28,7 @@ PROFILE = "slai.spt/1.0"
 _STAMP = (1980, 1, 1, 0, 0, 0)
 
 
-FEATURES = frozenset({"data-objects-v1", "custom-guides-v1", "object-morph-v1", "ordered-builds", "slide-links", "extended-transitions", "motion-effects",
+FEATURES = frozenset({"data-objects-v1", "custom-guides-v1", "object-morph-v1", "ordered-builds", "slide-links", "history-return-v1", "extended-transitions", "motion-effects",
                       "motion-paths", "image-crop", "audio", "extended-easing", "shape-text", "vector-media", "keyframe-styles", "vertex-geometry", "advanced-path", "growing-text", "text-typing", "templates-v1"})
 
 
@@ -84,6 +84,9 @@ def _requirements(elements, slides, playback, assets, extensions, masters=(), la
         features.append("ordered-builds")
     if any("action" in item for item in elements.values()):
         features.append("slide-links")
+    if any(isinstance(item.get("action"), dict) and item["action"].get("kind") == "return"
+           for item in elements.values()):
+        features.append("history-return-v1")
     if (any(m.get("objects") or m.get("template") for m in masters) or any("role" in l for l in layouts)
             or any("placeholder" in e for e in elements.values())):
         features.append("templates-v1")

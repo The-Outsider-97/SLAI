@@ -24,7 +24,8 @@ def slide_to_svg(document, slide_id, *, strict=False, reduced_motion=True, asset
         findings.append(ConversionFinding(slide_id, "transition", "omitted", "single-slide SVG has no slide transition"))
     for eid in slide["object_ids"]:
         if "action" in document["elements"][eid]:
-            findings.append(ConversionFinding(eid, "slide-link", "omitted", "a standalone SVG has no deck navigation"))
+            feature = "history-return" if document["elements"][eid]["action"].get("kind") == "return" else "slide-link"
+            findings.append(ConversionFinding(eid, feature, "omitted", "a standalone SVG has no deck navigation"))
     bg = scene["background"].get("fill", document["theme"]["colors"].get("background", "#ffffff"))
     if not isinstance(bg,str) or not re.fullmatch(r"#[a-fA-F0-9]{3,8}",bg):
         bg="#ffffff"
@@ -184,7 +185,7 @@ def slide_to_svg(document, slide_id, *, strict=False, reduced_motion=True, asset
 def capabilities():
     return {"native": {"read": True, "write": True, "editable": True},
             "editor": {"entry_point": "python -m applications.spt", "arrange": True, "undo_redo": True},
-            "playback": {"manual": True, "slide_links": True, "presenter_notes": True,
+            "playback": {"manual": True, "slide_links": True, "history_return": True, "presenter_notes": True,
                          "hidden_slides": True, "reduced_motion": True},
             "svg": {"write": True, "static": True},
             "pptx": {"read": False, "write": True, "static": True, "editable": True},
