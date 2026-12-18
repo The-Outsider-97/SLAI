@@ -76,7 +76,7 @@ def test_a_key_recorded_at_a_time_on_the_path_is_not_doubled(browser):
         page.locator("#timeValue").dispatch_event("change")
         page.locator("#timeProp").select_option("x")
         expect(page.locator("#timeKey")).to_have_value("100")                         # the property layer; the stage shows 300
-        page.locator("#timeAdd").click()
+        page.locator("#timeAddProperty").click()
         expect(page.locator("#timeRows details summary", has_text="Properties")).to_be_visible()
         assert x_at(doc, slide, element, 1.0) == before                               # 500 would be the path counted twice
 
