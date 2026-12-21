@@ -29,16 +29,26 @@ printer = PrettyPrinter()
 
 @dataclass(slots=True)
 class _KDNode:
+    """An interior node holds one point; a leaf (``bucket`` set) holds up to ``leaf_size`` points scanned together."""
+
     point_index: int
     axis: int
     left: "_KDNode | None" = None
     right: "_KDNode | None" = None
+    bucket: "np.ndarray | None" = None
 
 
 class KDTree:
-    """Exact immutable k-d tree over a numeric point matrix."""
+    """Exact immutable k-d tree over a numeric point matrix.
 
-    def __init__(self, points: Any, ids: tuple[str, ...] | list[str]) -> None:
+    Small subtrees are kept as buckets and scanned with one vectorised distance computation, which removes most nodes (and the
+    Python recursion that built them). Query results are unchanged: ordered by ``(distance, input position)``.
+    """
+
+    DEFAULT_LEAF_SIZE = 32
+
+    def __init__(self, points: Any, ids: tuple[str, ...] | list[str], *, leaf_size: int | None = None) -> None:
+        self.leaf_size = max(1, int(self.DEFAULT_LEAF_SIZE if leaf_size is None else leaf_size))
         array = np.asarray(points, dtype=float)
         if array.ndim != 2:
             raise SpatialIndexError("KDTree points must have shape (N, D)")
@@ -55,12 +65,15 @@ class KDTree:
     def _build(self, indices: np.ndarray, depth: int) -> _KDNode | None:
         if len(indices) == 0:
             return None
+        if len(indices) <= self.leaf_size:
+            return _KDNode(point_index=-1, axis=-1, bucket=np.sort(indices))
         axis = depth % self.points.shape[1]
-        ordered = indices[np.argsort(self.points[indices, axis], kind="stable")]
-        middle = len(ordered) // 2
-        index = int(ordered[middle])
+        middle = len(indices) // 2
+        # Selecting the median is enough (everything left of it is <= and everything right is >=, which is all the queries
+        # rely on); a full sort at every level was the dominant cost of a rebuild.
+        ordered = indices[np.argpartition(self.points[indices, axis], middle)]
         return _KDNode(
-            point_index=index,
+            point_index=int(ordered[middle]),
             axis=axis,
             left=self._build(ordered[:middle], depth + 1),
             right=self._build(ordered[middle + 1 :], depth + 1),
@@ -74,17 +87,24 @@ class KDTree:
         query = finite_vector(point, name="point", dimension=self.points.shape[1])
         heap: list[tuple[float, int]] = []  # (-squared_distance, -index)
 
-        def visit(node: _KDNode | None) -> None:
-            if node is None:
-                return
-            delta_vector = self.points[node.point_index] - query
-            squared = float(delta_vector @ delta_vector)
-            item = (-squared, -node.point_index)
+        def offer(squared: float, index: int) -> None:
+            item = (-squared, -index)
             if len(heap) < k:
                 heappush(heap, item)
             elif item > heap[0]:
                 heappop(heap)
                 heappush(heap, item)
+
+        def visit(node: _KDNode | None) -> None:
+            if node is None:
+                return
+            if node.bucket is not None:
+                deltas = self.points[node.bucket] - query
+                for squared, index in zip(np.einsum("ij,ij->i", deltas, deltas).tolist(), node.bucket.tolist()):
+                    offer(squared, index)
+                return
+            delta_vector = self.points[node.point_index] - query
+            offer(float(delta_vector @ delta_vector), node.point_index)
 
             axis_delta = float(query[node.axis] - self.points[node.point_index, node.axis])
             near = node.left if axis_delta < 0.0 else node.right
@@ -108,6 +128,12 @@ class KDTree:
 
         def visit(node: _KDNode | None) -> None:
             if node is None:
+                return
+            if node.bucket is not None:
+                deltas = self.points[node.bucket] - query
+                squared_all = np.einsum("ij,ij->i", deltas, deltas)
+                keep = squared_all <= r2
+                matches.extend(zip(squared_all[keep].tolist(), node.bucket[keep].tolist()))
                 return
             delta = self.points[node.point_index] - query
             squared = float(delta @ delta)

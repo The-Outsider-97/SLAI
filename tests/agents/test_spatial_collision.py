@@ -134,7 +134,8 @@ def test_kernel_property_matches_oracle_and_is_symmetric(values):
     forward = triangle_pairs_distance(a[None], b[None])[0]
     backward = triangle_pairs_distance(b[None], a[None])[0]
     assert forward == pytest.approx(backward, abs=1e-9)
-    assert forward == pytest.approx(qp_distance(a, b), abs=1e-6)
+    # compared squared: the oracle minimises the squared distance, so its error near contact is amplified by the square root
+    assert forward ** 2 == pytest.approx(qp_distance(a, b) ** 2, abs=1e-9)
     assert bool(triangle_pairs_intersect(a[None], b[None])[0]) == (forward <= 1e-9) or forward < 1e-6
 
 
