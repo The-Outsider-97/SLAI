@@ -19,6 +19,7 @@ def _drawing(unit="mm"):
     d.add_circle((1, 1), 2)
     d.add_arc((0, 0), 3, 0, 1.5)
     d.add_text((0, 0), "label", 2.5)
+    d.add_hatch([[(0, 0), (4, 0), (4, 3)]])
     return d
 
 
@@ -28,12 +29,12 @@ def _kinds(document, key):
 
 def test_lift_keeps_points_and_lines_exactly_and_reports_the_rest():
     scene, report = drawing_to_scene(_drawing(), elevation=2.0)
-    objects = {o["geometry"]["kind"]: o["geometry"] for o in scene.as_dict()["objects"]}
+    objects = {o["geometry"]["kind"]: o["geometry"] for o in scene.as_dict()["objects"] if o["geometry"]}
     assert objects["point"]["position"] == [1.0, 2.0, 2.0]
-    segments = [o["geometry"] for o in scene.as_dict()["objects"] if o["geometry"]["kind"] == "segment"]
+    segments = [o["geometry"] for o in scene.as_dict()["objects"] if o["geometry"] and o["geometry"]["kind"] == "segment"]
     assert {"kind": "segment", "start": [0.0, 0.0, 2.0], "end": [5.0, 0.0, 2.0]} in segments
     assert report.accuracy_class == "approximate"
-    assert any("text" in item for item in report.dropped)
+    assert any("hatch" in item for item in report.dropped) and not any("text" in item for item in report.dropped)
     assert any("circle" in item for item in report.approximations) and any("arc" in item for item in report.approximations)
     assert any("z = 2" in item for item in report.assumptions)
 
@@ -50,8 +51,8 @@ def test_every_source_entity_is_mapped_and_carries_provenance():
     d = _drawing()
     scene, report = drawing_to_scene(d)
     ids = {e["id"] for e in d.as_dict()["entities"]}
-    text_id = next(e["id"] for e in d.as_dict()["entities"] if e["kind"] == "text")
-    assert set(report.object_mapping) == ids - {text_id}               # only the dropped entity is unmapped
+    hatch_id = next(e["id"] for e in d.as_dict()["entities"] if e["kind"] == "hatch")
+    assert set(report.object_mapping) == ids - {hatch_id}              # only the dropped entity is unmapped (text is carried as a node)
     objects = {o["id"]: o for o in scene.as_dict()["objects"]}
     for entity_id, built in report.object_mapping.items():
         for object_id in built.split(","):
@@ -64,7 +65,7 @@ def test_strict_policy_refuses_before_building_anything():
     with pytest.raises(UnsupportedFeatureError):
         drawing_to_scene(_drawing(), policy="strict")
     with pytest.raises(UnsupportedFeatureError):
-        drawing_to_scene(_drawing(), policy="allow_approximation")      # text would be discarded
+        drawing_to_scene(_drawing(), policy="allow_approximation")      # the hatch would be discarded
     plain = SDRWDocument.new("P", unit="mm")
     plain.add_line((0, 0), (1, 0))
     drawing_to_scene(plain, policy="strict")                            # nothing lost, so strict is satisfied
@@ -81,7 +82,7 @@ def test_unit_conversion_is_applied_and_declared():
 
 def test_extrusion_makes_solids_only_where_it_can_and_says_so():
     scene, report = drawing_to_scene(_drawing(), extrude=10.0)
-    kinds = [o["geometry"]["kind"] for o in scene.as_dict()["objects"]]
+    kinds = [o["geometry"]["kind"] for o in scene.as_dict()["objects"] if o["geometry"]]
     assert "mesh" in kinds and "cylinder" in kinds
     cylinder = next(o["geometry"] for o in scene.as_dict()["objects"] if o["geometry"]["kind"] == "cylinder")
     assert cylinder["height"] == 10.0 and cylinder["center"][2] == pytest.approx(5.0)
@@ -91,7 +92,7 @@ def test_extrusion_makes_solids_only_where_it_can_and_says_so():
     concave = SDRWDocument.new("C", unit="mm")
     concave.add_polyline([(0, 0), (4, 0), (4, 4), (2, 1), (0, 4)], closed=True)
     scene2, report2 = drawing_to_scene(concave, extrude=3.0)
-    assert all(o["geometry"]["kind"] == "segment" for o in scene2.as_dict()["objects"])
+    assert all(o["geometry"]["kind"] == "segment" for o in scene2.as_dict()["objects"] if o["geometry"])
     assert any("not extruded" in a for a in report2.approximations)
 
 
@@ -174,9 +175,9 @@ def test_rotated_box_outline_is_the_rotated_footprint():
 def test_unsupported_objects_and_scene_features_are_listed_as_dropped():
     s = SGEODocument.new("S", unit="m")
     s.add_point((0, 0, 0))
-    s.add_nurbs_curve([(0, 0, 0), (1, 1, 0), (2, 0, 0), (3, 1, 0)], degree=3)
+    s.add_material("steel")
     drawing, report = scene_to_drawing(s)
-    assert any("nurbs" in item.lower() for item in report.dropped)
+    assert any("materials" in item for item in report.dropped)
     assert len(drawing.as_dict()["entities"]) == 1
     with pytest.raises(UnsupportedFeatureError):
         scene_to_drawing(s, policy="strict")

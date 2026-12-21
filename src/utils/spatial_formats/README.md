@@ -510,10 +510,12 @@ source id to the ids built from it). `policy="strict"` or `"allow_approximation"
 
 | Call | Carried over | Approximated (reported) | Dropped (reported) |
 |---|---|---|---|
-| `drawing_to_scene(drawing, elevation=, extrude=, unit=)` | points, lines, polylines; convex closed polylines and circles as solids when `extrude` is given | circles and arcs as chords | text, dimensions, hatches, splines, ellipses, inserts, blocks, layer visibility, document metadata |
-| `scene_to_drawing(scene, view="plan"/"front"/"side", unit=)` | points, segments, boxes, spheres, axis-aligned cylinders, convex meshes (parent transforms applied) | mesh outline = convex hull of projected vertices; side-on cylinders as inscribed polygons | NURBS, B-rep, extrusions and other kinds, materials, animation, modifiers, families; depth by definition |
+| `drawing_to_scene(drawing, elevation=, extrude=, unit=)` | points, lines, polylines; convex closed polylines and circles as solids when `extrude` is given; **splines as the same NURBS curve** (control points, degree, knots); **ellipses as their exact rational quadratic NURBS**; **text and dimensions as annotation nodes** holding the whole entity in `slai.annotation` metadata | circles and arcs as chords; text and dimensions have no 3D geometry, so a 3D viewer does not draw them; dimension suffix/override text is not rescaled when `unit` changes | hatches, inserts, blocks, layer visibility, document metadata |
+| `scene_to_drawing(scene, view="plan"/"front"/"side", unit=, curve_tolerance=)` | points, segments, boxes, spheres, axis-aligned cylinders, convex meshes (parent transforms applied); **non-rational NURBS curves as the exact 2D spline of the projected control points**; a lifted ellipse (or any projected 9-point rational ellipse form) as an exact ellipse; in `plan`, annotation nodes written by `drawing_to_scene` back as text and dimension entities, shifted by any translation they received | mesh, NURBS surface and B-rep outline = convex hull of the (tessellated) projected vertices; side-on cylinders as inscribed polygons; other rational curves sampled to a polyline (worst deviation measured and reported, `curve_tolerance` sets the target) | extrusions and other kinds, materials, animation, modifiers, families; depth by definition; annotation nodes outside the plan view, under a rotated/scaled parent, or with a malformed record |
 
-A projection cannot be inverted, so its report class is `projection`. Source ids are written to the target metadata (`slai.source_*`).
+A projection cannot be inverted, so its report class is `projection`. Source ids are written to the target metadata (`slai.source_*`). An orthographic
+projection is affine, which is why a non-rational NURBS curve (and the ellipse form) projects exactly. A rational curve has no 2D spline form; its sampling
+tolerance is checked at three points per chord, which is a test, not a proof, and the report says so.
 
 ## Responsibilities
 
