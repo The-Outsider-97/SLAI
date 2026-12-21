@@ -502,6 +502,19 @@ face. Mesh vertices, faces and UVs are stored in content-addressed `geometry/sha
   and refuses free-form curves and surfaces. OBJ states no unit, so import requires one (default `mm`) and reports it
   as an assumption. Limits: 64 MB, 2 000 000 faces, 4 000 000 vertices, 10 000 groups.
 
+## SDRW <-> SGEO: lifting and projecting
+
+`adapters/slai_dimension.py` moves content between the two native formats. There is no shared schema: each direction is a declared mapping, and
+the returned `ConversionReport` is computed from the actual document (`dropped`, `approximations`, `assumptions`, and `object_mapping` from each
+source id to the ids built from it). `policy="strict"` or `"allow_approximation"` refuses before anything is built, as for the exchange formats.
+
+| Call | Carried over | Approximated (reported) | Dropped (reported) |
+|---|---|---|---|
+| `drawing_to_scene(drawing, elevation=, extrude=, unit=)` | points, lines, polylines; convex closed polylines and circles as solids when `extrude` is given | circles and arcs as chords | text, dimensions, hatches, splines, ellipses, inserts, blocks, layer visibility, document metadata |
+| `scene_to_drawing(scene, view="plan"/"front"/"side", unit=)` | points, segments, boxes, spheres, axis-aligned cylinders, convex meshes (parent transforms applied) | mesh outline = convex hull of projected vertices; side-on cylinders as inscribed polygons | NURBS, B-rep, extrusions and other kinds, materials, animation, modifiers, families; depth by definition |
+
+A projection cannot be inverted, so its report class is `projection`. Source ids are written to the target metadata (`slai.source_*`).
+
 ## Responsibilities
 
 | Module | Responsibility |
