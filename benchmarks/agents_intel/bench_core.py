@@ -180,6 +180,34 @@ def spatial() -> dict:
     return out
 
 
+def spatial_incremental() -> dict:
+    """One moved entity then a k-nearest query: delta layer versus forcing a full rebuild every revision (same machine, same data)."""
+    from src.agents.spatial.spatial_index import SpatialIndex
+    from src.agents.spatial.spatial_memory import SpatialMemory
+    from src.agents.spatial.spatial_types import SpatialEntity
+
+    out = {}
+    for count in (5000, 20000):
+        for mode in ("incremental", "full_rebuild"):
+            rng = random.Random(count)
+            memory = SpatialMemory()
+            index = SpatialIndex(memory)
+            index.incremental = mode == "incremental"
+            for i in range(count):
+                memory.upsert_entity(SpatialEntity(f"e{i}", (rng.uniform(0, 100), rng.uniform(0, 100), rng.uniform(0, 100))))
+            index.nearest((50, 50, 50), k=3)
+            moving = iter(range(10**6))
+
+            def update_then_query():
+                i = next(moving) % count
+                memory.upsert_entity(SpatialEntity(f"e{i}", (rng.uniform(0, 100), rng.uniform(0, 100), rng.uniform(0, 100))))
+                index.nearest((50, 50, 50), k=3)
+
+            out[f"{mode}_update_then_nearest_{count}"] = {**timed(update_then_query, 20 if mode == "incremental" else 8, 2),
+                                                      "full_rebuilds": index.full_rebuilds, "incremental_updates": index.incremental_updates}
+    return out
+
+
 def reader() -> dict:
     """Parse, analysis and native-format reading on a generated 300-requirement specification (about 70 KB)."""
     import os
@@ -305,7 +333,7 @@ def communication() -> dict:
     return out
 
 
-SECTIONS = {"transforms": transforms, "animation": animation, "simulation": simulation, "spatial": spatial, "reader": reader,
+SECTIONS = {"transforms": transforms, "animation": animation, "simulation": simulation, "spatial": spatial, "spatial_incremental": spatial_incremental, "reader": reader,
             "motion": motion, "simulation_reuse": simulation_reuse, "communication": communication}
 
 if __name__ == "__main__":
