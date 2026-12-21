@@ -264,6 +264,46 @@ def reader() -> dict:
     return out
 
 
+def reader_isolation() -> dict:
+    """Cost of parsing in a worker process, and how fast a deadline really stops a long parse."""
+    import tempfile
+    import threading
+    from pathlib import Path
+    from src.agents.reader.isolation import live_workers, run_isolated_parse
+    from src.agents.reader.parser_engine import ParserEngine
+    from src.agents.reader.utils.reader_error import ReaderTimeoutError
+
+    out = {}
+    with tempfile.TemporaryDirectory() as directory:
+        small = Path(directory) / "small.txt"
+        small.write_text("alpha beta gamma\n" * 50, encoding="utf-8")
+        engine = ParserEngine()
+        out["small_file_in_process"] = timed(lambda: engine.parse(str(small)), 20, 2)
+        out["small_file_isolated"] = timed(lambda: run_isolated_parse(small), 8, 1)
+        big = Path(directory) / "big.txt"
+        big.write_text("The unit shall weigh at most 5 kg and at least 2 kg.\n" * 600000, encoding="utf-8")
+        started = time.perf_counter()
+        engine.parse(str(big))
+        full = time.perf_counter() - started
+        budget = max(0.05, full / 4)
+        out["big_file"] = {"bytes": big.stat().st_size, "parse_seconds_in_process": round(full, 3), "budget_seconds": round(budget, 3)}
+        started = time.perf_counter()
+        try:
+            run_isolated_parse(big, deadline=time.monotonic() + budget, timeout_seconds=budget)
+            outcome = "finished before the deadline"
+        except ReaderTimeoutError:
+            outcome = "killed at the deadline"
+        out["big_file"]["isolated"] = {"outcome": outcome, "returned_after_seconds": round(time.perf_counter() - started, 3), "workers_left": len(live_workers())}
+        # the in-process budget only stops waiting: the parse thread keeps running until it finishes
+        finished = threading.Event()
+        thread = threading.Thread(target=lambda: (engine.parse(str(big)), finished.set()))
+        thread.start()
+        thread.join(budget)
+        out["big_file"]["in_process_thread_still_running_at_budget"] = thread.is_alive()
+        thread.join()
+    return out
+
+
 def motion() -> dict:
     """Motion plausibility analysis over 100 objects x 600 samples (vectorised); absent before this work."""
     import numpy as np
@@ -334,7 +374,7 @@ def communication() -> dict:
 
 
 SECTIONS = {"transforms": transforms, "animation": animation, "simulation": simulation, "spatial": spatial, "spatial_incremental": spatial_incremental, "reader": reader,
-            "motion": motion, "simulation_reuse": simulation_reuse, "communication": communication}
+            "reader_isolation": reader_isolation, "motion": motion, "simulation_reuse": simulation_reuse, "communication": communication}
 
 if __name__ == "__main__":
     wanted = sys.argv[1:] or list(SECTIONS)

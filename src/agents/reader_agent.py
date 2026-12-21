@@ -39,6 +39,7 @@ from typing import Any, Awaitable, Dict, Iterable, List, Mapping, TypeVar, Optio
 from .base_agent import BaseAgent
 from .base.utils.main_config_loader import get_config_section
 from .reader import *
+from .reader.isolation import run_isolated_parse
 from .reader.utils.reader_error import *
 from .reader.utils.reader_helpers import *
 from logs.logger import get_logger, PrettyPrinter  # pyright: ignore[reportMissingImports]
@@ -78,6 +79,7 @@ class ReaderAgentTask:
     package_format: Optional[str] = None
     lossy: bool = False
     timeout_seconds: Optional[float] = None
+    isolate: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return json_safe(asdict(self))
@@ -271,6 +273,10 @@ class ReaderAgent(BaseAgent):
         self.max_result_documents = coerce_int(self._cfg("max_result_documents", 50), 50, minimum=1, maximum=5000)
         # 0 disables the budget. A budget is cooperative for CPU-bound engine work (see ``cancel``).
         self.default_timeout_seconds = coerce_float(self._cfg("default_timeout_seconds", 0.0), 0.0, minimum=0.0, maximum=86400.0)
+        # Parse each file in a killable worker process so a deadline or cancel really stops a stuck parser (see reader/isolation.py).
+        self.isolate_parsers = coerce_bool(self._cfg("isolate_parsers", False), False)
+        self.isolation_memory_limit_mb = coerce_int(self._cfg("isolation_memory_limit_mb", 0), 0, minimum=0, maximum=262144)
+        self._deadlines: Dict[str, float] = {}
 
         # Opt-in capability defaults. Engine policy (limits, formats) lives in reader_config.yaml.
         self.detect_files = coerce_bool(self._cfg("detect_files", False), False)
@@ -340,6 +346,7 @@ class ReaderAgent(BaseAgent):
             "verify_outputs": self.verify_outputs,
             "salvage_on_parse_failure": self.salvage_on_parse_failure,
             "durable_jobs": self.durable_jobs,
+            "isolate_parsers": self.isolate_parsers,
         }
 
     # ------------------------------------------------------------------
@@ -518,6 +525,7 @@ class ReaderAgent(BaseAgent):
             package_format=package_format,
             lossy=lossy,
             timeout_seconds=timeout_seconds or None,
+            isolate=self._bool_or_default(payload.get("isolate", None), self.isolate_parsers),
         )
 
     @staticmethod
@@ -576,6 +584,8 @@ class ReaderAgent(BaseAgent):
         event = threading.Event()
         with self._cancel_lock:
             self._cancel_events[task.run_id] = event
+            if task.timeout_seconds:
+                self._deadlines[task.run_id] = time.monotonic() + float(task.timeout_seconds)
         try:
             if not task.timeout_seconds:
                 return await self._execute_reader_task_unbounded(task, event)
@@ -584,9 +594,18 @@ class ReaderAgent(BaseAgent):
             except asyncio.TimeoutError:
                 event.set()
                 raise ReaderTimeoutError("reader_task", float(task.timeout_seconds), {"run_id": task.run_id, "mode": task.mode}) from None
+            except ReaderCancelledError:
+                # The deadline cancels the pipeline, and a stage may surface that as a cancellation before wait_for sees the
+                # timeout. A cancellation that arrives after the budget ran out is the timeout.
+                event.set()
+                deadline = self._deadlines.get(task.run_id)
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise ReaderTimeoutError("reader_task", float(task.timeout_seconds), {"run_id": task.run_id, "mode": task.mode}) from None
+                raise
         finally:
             with self._cancel_lock:
                 self._cancel_events.pop(task.run_id, None)
+                self._deadlines.pop(task.run_id, None)
 
     async def _execute_reader_task_unbounded(self, task: ReaderAgentTask, cancel_event: threading.Event) -> Dict[str, Any]:
         timer = OperationTimer(operation="reader_task")
@@ -1009,11 +1028,15 @@ class ReaderAgent(BaseAgent):
                 return await self._annotate_detection(task, file_path, self._refresh_mtime(self._mark_cache_hit(adapted), file_path))
     
         try:
-            raw_result = await retry_async(
-                lambda: asyncio.to_thread(self.parser.parse, file_path),
-                config=self.retry_config,
-                operation_name="parser.parse",
-            )
+            if task.isolate:
+                # A killed or crashed worker is not retried: re-running the same input would hit the same limit.
+                raw_result = await asyncio.to_thread(self._parse_in_worker, task, file_path)
+            else:
+                raw_result = await retry_async(
+                    lambda: asyncio.to_thread(self.parser.parse, file_path),
+                    config=self.retry_config,
+                    operation_name="parser.parse",
+                )
         except ReaderError as exc:
             if not task.salvage or not self._is_salvageable_error(exc):
                 raise
@@ -1029,6 +1052,18 @@ class ReaderAgent(BaseAgent):
             self._shared_set(cache_key, result, tags=("reader", "reader_parse_cache"))
     
         return await self._annotate_detection(task, file_path, result)
+
+    def _parse_in_worker(self, task: ReaderAgentTask, file_path: str) -> Dict[str, Any]:
+        with self._cancel_lock:
+            event = self._cancel_events.get(task.run_id)
+            deadline = self._deadlines.get(task.run_id)
+        return run_isolated_parse(
+            file_path,
+            deadline=deadline,
+            timeout_seconds=task.timeout_seconds,
+            cancel=event.is_set if event is not None else None,
+            memory_limit_mb=self.isolation_memory_limit_mb,
+        )
 
     def _should_run_recovery(self, task: ReaderAgentTask, parsed_docs: Sequence[Mapping[str, Any]]) -> bool:
         if task.mode == "recover" or task.recover:
@@ -1863,8 +1898,10 @@ class ReaderAgent(BaseAgent):
             "settings": self._settings_snapshot(),
             "parser": self.parser.capabilities(),
             "structure": self.structure.capabilities(),
-            "timeouts": {"task_field": "timeout_seconds", "cooperative_only": True, "cancel": "ReaderAgent.cancel(run_id)",
-                         "default_seconds": self.default_timeout_seconds},
+            "timeouts": {"task_field": "timeout_seconds", "cooperative_only": not self.isolate_parsers, "cancel": "ReaderAgent.cancel(run_id)",
+                         "default_seconds": self.default_timeout_seconds,
+                         "isolation": {"task_field": "isolate", "default": self.isolate_parsers, "memory_limit_mb": self.isolation_memory_limit_mb,
+                                       "effect": "parse runs in a worker process that is killed at the deadline or on cancel"}},
             "recovery": self.recovery.capabilities(),
             "conversion": self.converter.describe(),
             "detection": self.detector.capabilities(),
