@@ -1,0 +1,65 @@
+{
+ "animation": {
+  "2000_objects": {
+   "median_ms": 395.601,
+   "n": 6,
+   "p95_ms": 397.0539,
+   "peak_mib": 9.973
+  },
+  "200_objects": {
+   "median_ms": 37.1392,
+   "n": 15,
+   "p95_ms": 40.1281,
+   "peak_mib": 1.441
+  }
+ },
+ "machine": "x86_64",
+ "platform": "Linux",
+ "python": "3.12.16",
+ "simulation": {
+  "deterministic_repeat": true,
+  "run": {
+   "median_ms": 946.8691,
+   "n": 5,
+   "p95_ms": 957.0692
+  },
+  "us_per_step": 23.672,
+  "workload": "monte carlo, 200 samples x 200 steps"
+ },
+ "spatial": {
+  "mesh_pair": {
+   "broad_phase_only": true,
+   "collides": true,
+   "median_ms": 322.6813,
+   "n": 5,
+   "p95_ms": 323.956,
+   "triangles_each": 2208
+  },
+  "mesh_pair_bounds_overlap_no_contact": {
+   "collides": true
+  },
+  "update_then_nearest_500": {
+   "median_ms": 1.6053,
+   "n": 12,
+   "p95_ms": 1.9017
+  },
+  "update_then_nearest_5000": {
+   "median_ms": 16.3622,
+   "n": 12,
+   "p95_ms": 20.1887
+  }
+ },
+ "transforms": {
+  "compose": {
+   "median_ms": 21.221,
+   "n": 30,
+   "p95_ms": 24.8225
+  },
+  "require_transform": {
+   "median_ms": 4.4367,
+   "n": 30,
+   "p95_ms": 5.4018
+  },
+  "workload": "1000 calls per sample"
+ }
+}
