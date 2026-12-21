@@ -8,6 +8,7 @@ non-reproducible.
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -37,7 +38,7 @@ class AgentStateCodec(BaseCheckpointCodec):
         if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
             raise ValueError("max_bytes must be a positive integer")
         self.max_bytes = max_bytes
-        logger.info("Codec Descriptor initialized with", self.max_bytes)
+        logger.debug("Agent state codec byte limit is %d", self.max_bytes)
 
     def _supports_value(self, value: Any | None) -> bool:
         return value is None or isinstance(value, Mapping)
@@ -74,7 +75,14 @@ class AgentStateCodec(BaseCheckpointCodec):
         )
 
     def _decode(self, source: Path, *, context: CodecContext) -> Mapping[str, Any]:
-        envelope = decode_frozen_json_object(read_limited_bytes(source, max_bytes=self.max_bytes), source=source)
+        data = read_limited_bytes(source, max_bytes=self.max_bytes)
+        if context.expected_digest is not None and hashlib.sha256(data).hexdigest() != context.expected_digest.value:
+            raise CheckpointHashMismatchError(
+                "Agent state changed after manifest verification",
+                stage=CheckpointStage.INTEGRITY,
+                path=source,
+            )
+        envelope = decode_frozen_json_object(data, source=source)
         allowed = {
             "format",
             "schema_version",

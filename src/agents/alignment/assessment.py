@@ -367,12 +367,16 @@ class AlignmentTrajectoryTracker:
             "history": history,
         }
 
-    def import_state(self, state: Mapping[str, Any]) -> None:
+    def import_state(self, state: Mapping[str, Any], *, strict: bool = False) -> None:
+        if strict and (not isinstance(state, Mapping) or "history" not in state):
+            raise ValueError("missing trajectory history")
         history = state.get("history", [])
         if not isinstance(history, Sequence) or isinstance(history, (str, bytes, bytearray)):
             raise ValueError("trajectory history must be a sequence")
         validated = []
         for item in history[-self.history_limit :]:
+            if strict and (not isinstance(item, Mapping) or not isinstance(item.get("scores"), Mapping) or not isinstance(item.get("timestamp"), str) or not isinstance(item.get("assessment_id"), (str, type(None)))):
+                raise ValueError("invalid trajectory observation")
             if not isinstance(item, Mapping) or not isinstance(item.get("scores", {}), Mapping):
                 continue
             scores: Dict[str, float] = {}
@@ -380,6 +384,8 @@ class AlignmentTrajectoryTracker:
                 try:
                     scores[str(name)] = _probability(value, field_name=f"trajectory.score[{name}]")
                 except ValueError:
+                    if strict:
+                        raise
                     continue
             validated.append({
                 "timestamp": str(item.get("timestamp") or _utc_now_iso()),

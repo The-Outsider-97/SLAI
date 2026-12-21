@@ -85,7 +85,7 @@ class FairnessEvaluator:
         "fingerprint",
     )
 
-    def __init__(self, config_section_name: str = "fairness_evaluator", config_file_path: Optional[str] = None):
+    def __init__(self, config_section_name: str = "fairness_evaluator", config_file_path: Optional[str] = None, *, alignment_memory: Optional[AlignmentMemory] = None):
         self.config = load_global_config()
         self.config_section_name = ensure_non_empty_string(
             config_section_name,
@@ -161,7 +161,7 @@ class FairnessEvaluator:
 
         self.metric_thresholds = self._load_metric_thresholds(self.fe_config.get("metric_thresholds", {}))
         self.history = pd.DataFrame(columns=self.HISTORY_COLUMNS)
-        self.alignment_memory = AlignmentMemory()
+        self.alignment_memory = alignment_memory if alignment_memory is not None else AlignmentMemory()
 
         if config_file_path:
             logger.debug(

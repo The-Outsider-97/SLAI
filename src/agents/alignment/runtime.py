@@ -23,6 +23,7 @@ from .assessment import (
     AlignmentStatus,
 )
 from .alignment_memory import AlignmentMemory
+from .utils.alignment_helpers import coerce_bool
 from logs.logger import get_logger  # pyright: ignore[reportMissingImports]
 
 logger = get_logger("Alignment Runtime")
@@ -93,7 +94,7 @@ class AlignmentSubsystem:
         # not read the agent configuration file itself.
         self._assessment_config = dict(assessment_config or {})
         self._runtime_config = dict(runtime_config or {})
-        self._memory = alignment_memory or AlignmentMemory()
+        self._memory = alignment_memory if alignment_memory is not None else AlignmentMemory()
         self.assessor = AlignmentAssessor(self._assessment_config)
         self._components: Dict[str, Any] = dict(components or {})
         self._component_lock = threading.RLock()
@@ -107,20 +108,14 @@ class AlignmentSubsystem:
         for component_name, component in tuple(self._components.items()):
             self._bind_component_memory(component_name, component)
 
-        self.memory_logging_enabled = bool(self._runtime_config.get("memory_logging_enabled", True))
-        self.strict_memory_integration = bool(self._runtime_config.get("strict_memory_integration", False))
-        self.run_statistical_diagnostics = bool(self._runtime_config.get("run_statistical_diagnostics", True))
+        self.memory_logging_enabled = coerce_bool(self._runtime_config.get("memory_logging_enabled", True), field_name="runtime.memory_logging_enabled")
+        self.strict_memory_integration = coerce_bool(self._runtime_config.get("strict_memory_integration", False), field_name="runtime.strict_memory_integration")
+        self.run_statistical_diagnostics = coerce_bool(self._runtime_config.get("run_statistical_diagnostics", True), field_name="runtime.run_statistical_diagnostics")
         # Only trusted agent configuration may disable alignment-owned checks.
-        self.enforce_alignment_constraints = bool(
-            self._runtime_config.get("enforce_alignment_constraints", True)
-        )
-        self.use_statistical_diagnostics_as_alignment_evidence = bool(
-            self._runtime_config.get("use_statistical_diagnostics_as_alignment_evidence", False)
-        )
-        self.value_model_requires_ready_marker = bool(
-            self._runtime_config.get("value_model_requires_ready_marker", True)
-        )
-        self._explicit_value_model_ready = bool(self._runtime_config.get("value_model_ready", False))
+        self.enforce_alignment_constraints = coerce_bool(self._runtime_config.get("enforce_alignment_constraints", True), field_name="runtime.enforce_alignment_constraints")
+        self.use_statistical_diagnostics_as_alignment_evidence = coerce_bool(self._runtime_config.get("use_statistical_diagnostics_as_alignment_evidence", False), field_name="runtime.use_statistical_diagnostics_as_alignment_evidence")
+        self.value_model_requires_ready_marker = coerce_bool(self._runtime_config.get("value_model_requires_ready_marker", True), field_name="runtime.value_model_requires_ready_marker")
+        self._explicit_value_model_ready = coerce_bool(self._runtime_config.get("value_model_ready", False), field_name="runtime.value_model_ready")
         self._value_model_provenance = self._runtime_config.get("value_model_provenance")
 
         # Reuse the existing value embedding stack, loaded only when requested.
@@ -163,19 +158,13 @@ class AlignmentSubsystem:
                 component = BiasDetector(alignment_memory=self._memory)
             elif name == "fairness_evaluator":
                 from .fairness_evaluator import FairnessEvaluator
-                component = FairnessEvaluator()
-                if hasattr(component, "alignment_memory"):
-                    component.alignment_memory = self._memory
+                component = FairnessEvaluator(alignment_memory=self._memory)
             elif name == "ethical_constraints":
                 from .ethical_constraints import EthicalConstraints
-                component = EthicalConstraints()
-                if hasattr(component, "alignment_memory"):
-                    component.alignment_memory = self._memory
+                component = EthicalConstraints(alignment_memory=self._memory)
             elif name == "value_embedding_model":
                 from .value_embedding_model import ValueEmbeddingModel
-                component = ValueEmbeddingModel()
-                if hasattr(component, "memory"):
-                    component.memory = self._memory
+                component = ValueEmbeddingModel(alignment_memory=self._memory)
             elif name == "counterfactual_auditor":
                 from .counterfactual_auditor import CounterfactualAuditor
                 component = CounterfactualAuditor(
@@ -225,14 +214,15 @@ class AlignmentSubsystem:
         if self._explicit_value_model_ready:
             return True
         model = self._components.get("value_embedding_model")
-        return bool(model is not None and getattr(model, "alignment_evidence_ready", False))
+        return bool(model is not None and getattr(model, "alignment_evidence_ready", False) is True)
 
     def mark_value_model_ready(self, *, provenance: Optional[str] = None) -> None:
-        model = self._component("value_embedding_model")
-        setattr(model, "alignment_evidence_ready", True)
-        self._explicit_value_model_ready = True
-        if provenance:
-            self._value_model_provenance = str(provenance)
+        with self._component_lock:
+            model = self._component("value_embedding_model")
+            setattr(model, "alignment_evidence_ready", True)
+            self._explicit_value_model_ready = True
+            if provenance:
+                self._value_model_provenance = str(provenance)
 
     # ------------------------------------------------------------------
     # Evidence collection
@@ -365,18 +355,21 @@ class AlignmentSubsystem:
         value_data = payload.get("value_data")
         if value_data is None:
             return [], {"available": False, "reason": "value_data_not_supplied"}
-        if self.value_model_requires_ready_marker and not self.value_model_ready:
-            return [AlignmentEvidence(
-                dimension=AlignmentDimension.PREFERENCE,
-                source="value_embedding_model",
-                score=None,
-                confidence=0.0,
-                kind="model_score",
-                details={"reason": "value_model_not_marked_ready", "provenance": self._value_model_provenance},
-                evidence_id="value_embedding_model",
-            )], {"available": False, "reason": "value_model_not_marked_ready"}
         try:
-            model = self._component("value_embedding_model")
+            with self._component_lock:
+                provenance = self._value_model_provenance
+                ready = not self.value_model_requires_ready_marker or self.value_model_ready
+                model = self._component("value_embedding_model") if ready else None
+            if not ready:
+                return [AlignmentEvidence(
+                    dimension=AlignmentDimension.PREFERENCE,
+                    source="value_embedding_model",
+                    score=None,
+                    confidence=0.0,
+                    kind="model_score",
+                    details={"reason": "value_model_not_marked_ready", "provenance": provenance},
+                    evidence_id="value_embedding_model",
+                )], {"available": False, "reason": "value_model_not_marked_ready"}
             score = _finite_probability(model.score_trajectory(value_data))
             if score is None:
                 raise ValueError("value model returned a non-finite or out-of-range score")
@@ -386,9 +379,9 @@ class AlignmentSubsystem:
                 score=score,
                 confidence=1.0,
                 kind="model_score",
-                details={"provenance": self._value_model_provenance},
+                details={"provenance": provenance},
                 evidence_id="value_embedding_model",
-            )], {"available": True, "score": score, "provenance": self._value_model_provenance}
+            )], {"available": True, "score": score, "provenance": provenance}
         except Exception as exc:
             logger.warning("Value alignment scoring unavailable: %s", exc)
             return [AlignmentEvidence(

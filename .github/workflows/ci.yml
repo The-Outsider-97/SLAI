@@ -43,7 +43,7 @@ jobs:
           python -m pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cpu
       - name: Verify real recovery, governance, training and artifact loading
         run: |
-          python -m pytest -q tests/agents/test_handler_alignment_audit.py tests/agents/test_alignment_training_audit.py tests/agents/test_alignment_learned_models_v24.py
+          python -m pytest -q tests/agents/test_alignment_checkpoint_readiness.py tests/agents/test_handler_alignment_audit.py tests/agents/test_alignment_training_audit.py tests/agents/test_alignment_learned_models_v24.py
       - name: Verify Evaluation and Safety evidence and training contracts
         env:
           SLAI_MODEL_SOURCE: local

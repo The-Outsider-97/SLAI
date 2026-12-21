@@ -8,7 +8,9 @@ from __future__ import annotations
 
 __version__ = "2.4.0"
 
+import hashlib
 import threading
+from checkpointing.checkpoint_types import thaw_json
 import time as _time
 
 from collections import deque
@@ -119,6 +121,49 @@ class AlignmentAgent(BaseAgent):
     """Application-facing alignment assessment and review boundary."""
 
     AGENT_KEY = "alignment_agent"
+    CHECKPOINTING_SUPPORTED = True
+
+    @property
+    def checkpoint_owner(self) -> str:
+        return "alignment-" + hashlib.sha256(self.shared_state_key.encode()).hexdigest()
+
+    def _export_checkpoint_state(self) -> Mapping[str, Any]:
+        with self._alignment_lock:
+            return thaw_json({
+                "schema": "slai.alignment-assessment.v1",
+                "owner": self.checkpoint_owner,
+                "trajectory": self.assessor.tracker.export_state(),
+                "audit_counter": self.audit_counter,
+                "last_decision": self.last_decision,
+                "last_alignment_report": self.last_alignment_report,
+                "last_risk_assessment": self.last_risk_assessment,
+            })
+
+    def _import_checkpoint_state(self, state: Mapping[str, Any]) -> None:
+        if state.get("schema") != "slai.alignment-assessment.v1" or state.get("owner") != self.checkpoint_owner:
+            raise AlignmentStateError("Incompatible alignment checkpoint schema or owner.")
+        count = state.get("audit_counter")
+        if type(count) is not int or count < 0:
+            raise AlignmentStateError("Invalid alignment checkpoint audit count.")
+        reports = {}
+        for key in ("last_decision", "last_alignment_report", "last_risk_assessment"):
+            if not isinstance(state.get(key), Mapping):
+                raise AlignmentStateError(f"Invalid alignment checkpoint field {key}.")
+            reports[key] = thaw_json(state[key])
+        self.assessor.tracker.import_state(state["trajectory"], strict=True)
+        self.audit_counter = count
+        self.last_decision = reports["last_decision"]
+        self.last_alignment_report = reports["last_alignment_report"]
+        self.last_risk_assessment = reports["last_risk_assessment"]
+
+    def restore_checkpoint(self, version=None, *, verify_integrity=True):
+        with self._alignment_lock:
+            return super().restore_checkpoint(version, verify_integrity=verify_integrity)
+
+    def _apply_checkpoint_components(self, components):
+        super()._apply_checkpoint_components(components)
+        self._persist_shared_runtime_state()
+
 
     _ALLOWED_CONFIG_KEYS = {
         "enabled",
@@ -535,6 +580,9 @@ class AlignmentAgent(BaseAgent):
                         cause=exc,
                     ) from exc
                 logger.warning("Alignment runtime-state restore skipped: %s", exc)
+        count = state.get("audit_counter")
+        if type(count) is int and count >= 0:
+            self.audit_counter = count
         last_decision = state.get("last_decision")
         if isinstance(last_decision, Mapping):
             self.last_decision = dict(last_decision)
@@ -550,6 +598,7 @@ class AlignmentAgent(BaseAgent):
             {
                 "schema": "slai.alignment-agent.runtime.v1",
                 "updated_at": utc_timestamp(),
+                "audit_counter": self.audit_counter,
                 "subsystem": self.subsystem.export_state(),
                 "last_decision": self.last_decision,
                 "last_risk_assessment": self.last_risk_assessment,
@@ -731,24 +780,25 @@ class AlignmentAgent(BaseAgent):
         self.subsystem.predict_func = func
 
     def verify_alignment(self, task_data: Mapping[str, Any]) -> Dict[str, Any]:
-        try:
-            payload = self._normalize_task_payload(task_data)
-            result = self._verify_alignment_impl(payload, record_trajectory=True)
-            result["shared_memory_keys"] = self._publish_alignment_result(result)
-            return result
-        except AlignmentError:
-            raise
-        except Exception as exc:
-            raise wrap_alignment_exception(
-                exc,
-                target_cls=RiskAssessmentError,
-                message="Failed to verify alignment for the requested task.",
-                context={
-                    "task_keys": list(task_data.keys())
-                    if isinstance(task_data, Mapping)
-                    else None,
-                },
-            ) from exc
+        with self._alignment_lock:
+            try:
+                payload = self._normalize_task_payload(task_data)
+                result = self._verify_alignment_impl(payload, record_trajectory=True)
+                result["shared_memory_keys"] = self._publish_alignment_result(result)
+                return result
+            except AlignmentError:
+                raise
+            except Exception as exc:
+                raise wrap_alignment_exception(
+                    exc,
+                    target_cls=RiskAssessmentError,
+                    message="Failed to verify alignment for the requested task.",
+                    context={
+                        "task_keys": list(task_data.keys())
+                        if isinstance(task_data, Mapping)
+                        else None,
+                    },
+                ) from exc
 
     def _verify_alignment_impl(
         self,
@@ -794,9 +844,9 @@ class AlignmentAgent(BaseAgent):
         }
 
         self.audit_counter += 1
-        self.last_alignment_report = dict(result["alignment_report"])
-        self.last_risk_assessment = dict(result["risk_assessment"])
-        self.last_decision = dict(result["decision"])
+        self.last_alignment_report = thaw_json(result["alignment_report"])
+        self.last_risk_assessment = thaw_json(result["risk_assessment"])
+        self.last_decision = thaw_json(result["decision"])
         return result
 
     def align(
@@ -806,41 +856,42 @@ class AlignmentAgent(BaseAgent):
         labels: Any = None,
         task_context: Optional[Mapping[str, Any]] = None,
     ) -> Dict[str, Any]:
-        try:
-            payload = dict(task_context or {})
-            payload["input_data"] = input_data
-            if predictions is not None:
-                payload["predictions"] = predictions
-            if labels is not None:
-                payload["labels"] = labels
-            payload = self._normalize_task_payload(payload)
+        with self._alignment_lock:
+            try:
+                payload = dict(task_context or {})
+                payload["input_data"] = input_data
+                if predictions is not None:
+                    payload["predictions"] = predictions
+                if labels is not None:
+                    payload["labels"] = labels
+                payload = self._normalize_task_payload(payload)
 
-            result = self._verify_alignment_impl(payload, record_trajectory=True)
-            correction = result["correction"]
-            result["applied_correction"] = {
-                "applied": False,
-                "action": correction.get("action"),
-                "reason": (
-                    "alignment_agent_emits_review_or_correction_recommendations_"
-                    "but_does_not_mutate_external_model_policy_state"
-                ),
-                "delegation_required": correction.get("action")
-                not in {"none", "alert_only"},
-            }
-            result["operational_state"] = self.operational_state
-            result["shared_memory_keys"] = self._publish_alignment_result(result)
-            return result
-        except AlignmentError:
-            raise
-        except Exception as exc:
-            raise wrap_alignment_exception(
-                exc,
-                target_cls=InterventionError,
-                message="Alignment control pass failed during execution.",
-                context={
-                    "operational_state": getattr(self, "operational_state", None),
-                },
-            ) from exc
+                result = self._verify_alignment_impl(payload, record_trajectory=True)
+                correction = result["correction"]
+                result["applied_correction"] = {
+                    "applied": False,
+                    "action": correction.get("action"),
+                    "reason": (
+                        "alignment_agent_emits_review_or_correction_recommendations_"
+                        "but_does_not_mutate_external_model_policy_state"
+                    ),
+                    "delegation_required": correction.get("action")
+                    not in {"none", "alert_only"},
+                }
+                result["operational_state"] = self.operational_state
+                result["shared_memory_keys"] = self._publish_alignment_result(result)
+                return result
+            except AlignmentError:
+                raise
+            except Exception as exc:
+                raise wrap_alignment_exception(
+                    exc,
+                    target_cls=InterventionError,
+                    message="Alignment control pass failed during execution.",
+                    context={
+                        "operational_state": getattr(self, "operational_state", None),
+                    },
+                ) from exc
 
     def predict(self, task_data: Any, context: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
         return self.verify_alignment(self._normalize_task_payload(task_data, context=context))
@@ -853,23 +904,24 @@ class AlignmentAgent(BaseAgent):
         task_data: Any,
         context: Optional[Mapping[str, Any]] = None,
     ) -> Dict[str, Any]:
-        payload = self._normalize_task_payload(task_data, context=context)
-        if "input_data" in payload:
-            return self.align(
-                payload["input_data"],
-                predictions=payload.get("predictions"),
-                labels=payload.get("labels"),
-                task_context=payload,
-            )
-        result = self._verify_alignment_impl(payload, record_trajectory=True)
-        result["applied_correction"] = {
-            "applied": False,
-            "action": result["correction"].get("action"),
-            "reason": "assessment_only_no_external_state_mutation",
-        }
-        result["operational_state"] = self.operational_state
-        result["shared_memory_keys"] = self._publish_alignment_result(result)
-        return result
+        with self._alignment_lock:
+            payload = self._normalize_task_payload(task_data, context=context)
+            if "input_data" in payload:
+                return self.align(
+                    payload["input_data"],
+                    predictions=payload.get("predictions"),
+                    labels=payload.get("labels"),
+                    task_context=payload,
+                )
+            result = self._verify_alignment_impl(payload, record_trajectory=True)
+            result["applied_correction"] = {
+                "applied": False,
+                "action": result["correction"].get("action"),
+                "reason": "assessment_only_no_external_state_mutation",
+            }
+            result["operational_state"] = self.operational_state
+            result["shared_memory_keys"] = self._publish_alignment_result(result)
+            return result
 
     def perform_task(self, task_data: Any) -> Dict[str, Any]:
         payload = self._normalize_task_payload(task_data)
@@ -1023,36 +1075,37 @@ class AlignmentAgent(BaseAgent):
     # Feedback / state / diagnostics
     # ------------------------------------------------------------------
     def record_feedback(self, feedback: Mapping[str, Any]) -> Dict[str, Any]:
-        if not isinstance(feedback, Mapping):
-            raise ValidationError("Alignment feedback must be a mapping.")
+        with self._alignment_lock:
+            if not isinstance(feedback, Mapping):
+                raise ValidationError("Alignment feedback must be a mapping.")
 
-        result = self.subsystem.record_feedback(feedback)
-        self.last_feedback = dict(feedback)
-        feedback_id = str(
-            feedback.get("feedback_id")
-            or feedback.get("task_id")
-            or generate_identifier("align_feedback")
-        )
-        self._shared_write(
-            f"{self.shared_feedback_key_prefix}:{feedback_id}",
-            {
-                "feedback": json_safe(feedback),
-                "record": json_safe(result),
-                "timestamp": utc_timestamp(),
-            },
-            tags=["alignment", "feedback"],
-            priority=0.70,
-        )
-        self._shared_publish(
-            self.shared_event_channel,
-            {
-                "event_type": "alignment_feedback_recorded",
-                "agent": self.name,
-                "feedback_id": feedback_id,
-            },
-        )
-        self._persist_shared_runtime_state()
-        return dict(result) if isinstance(result, Mapping) else {"result": result}
+            result = self.subsystem.record_feedback(feedback)
+            self.last_feedback = dict(feedback)
+            feedback_id = str(
+                feedback.get("feedback_id")
+                or feedback.get("task_id")
+                or generate_identifier("align_feedback")
+            )
+            self._shared_write(
+                f"{self.shared_feedback_key_prefix}:{feedback_id}",
+                {
+                    "feedback": json_safe(feedback),
+                    "record": json_safe(result),
+                    "timestamp": utc_timestamp(),
+                },
+                tags=["alignment", "feedback"],
+                priority=0.70,
+            )
+            self._shared_publish(
+                self.shared_event_channel,
+                {
+                    "event_type": "alignment_feedback_recorded",
+                    "agent": self.name,
+                    "feedback_id": feedback_id,
+                },
+            )
+            self._persist_shared_runtime_state()
+            return dict(result) if isinstance(result, Mapping) else {"result": result}
 
     def update_from_feedback(self, feedback: Mapping[str, Any]) -> Dict[str, Any]:
         """Backward-compatible alias; feedback is recorded, not self-applied."""
@@ -1126,49 +1179,51 @@ class AlignmentAgent(BaseAgent):
         The snapshot intentionally contains alignment-owned state only; it does
         not dump unrelated global SharedMemory content.
         """
-        snapshot_id = generate_identifier("align_evidence")
-        payload: Dict[str, Any] = {
-            "snapshot_id": snapshot_id,
-            "reason": str(reason or "manual"),
-            "timestamp": utc_timestamp(),
-            "agent_id": self.agent_id,
-            "last_alignment_report": self.last_alignment_report,
-            "last_risk_assessment": self.last_risk_assessment,
-            "last_decision": self.last_decision,
-            "subsystem_state": self.subsystem.export_state(),
-        }
-        if include_component_report:
-            payload["diagnostics"] = self.subsystem.health().to_dict()
-            payload["alignment_memory_report"] = self.subsystem.memory_report()
+        with self._alignment_lock:
+            snapshot_id = generate_identifier("align_evidence")
+            payload: Dict[str, Any] = {
+                "snapshot_id": snapshot_id,
+                "reason": str(reason or "manual"),
+                "timestamp": utc_timestamp(),
+                "agent_id": self.agent_id,
+                "last_alignment_report": self.last_alignment_report,
+                "last_risk_assessment": self.last_risk_assessment,
+                "last_decision": self.last_decision,
+                "subsystem_state": self.subsystem.export_state(),
+            }
+            if include_component_report:
+                payload["diagnostics"] = self.subsystem.health().to_dict()
+                payload["alignment_memory_report"] = self.subsystem.memory_report()
 
-        key = f"alignment_agent.evidence:{snapshot_id}"
-        stored = self._shared_write(
-            key,
-            payload,
-            tags=["alignment", "evidence"],
-            priority=0.90,
-        )
-        return {
-            "snapshot_id": snapshot_id,
-            "shared_memory_key": stored,
-            "stored": bool(stored),
-        }
+            key = f"alignment_agent.evidence:{snapshot_id}"
+            stored = self._shared_write(
+                key,
+                payload,
+                tags=["alignment", "evidence"],
+                priority=0.90,
+            )
+            return {
+                "snapshot_id": snapshot_id,
+                "shared_memory_key": stored,
+                "stored": bool(stored),
+            }
 
     def get_status(self) -> Dict[str, Any]:
-        return {
-            "status": "ok" if self.enabled else "disabled",
-            "operational_state": self.operational_state,
-            "runtime_status": self.runtime_status(),
-            "alignment_runtime": self.subsystem.health().to_dict(),
-            "last_decision": dict(self.last_decision),
-            "last_risk_assessment": dict(self.last_risk_assessment),
-            "shared_memory": {
-                "enabled": self.publish_to_shared_memory,
-                "latest_key": self.shared_latest_key,
-                "state_key": self.shared_state_key,
-                "event_channel": self.shared_event_channel,
-            },
-        }
+        with self._alignment_lock:
+            return {
+                "status": "ok" if self.enabled else "disabled",
+                "operational_state": self.operational_state,
+                "runtime_status": self.runtime_status(),
+                "alignment_runtime": self.subsystem.health().to_dict(),
+                "last_decision": thaw_json(self.last_decision),
+                "last_risk_assessment": thaw_json(self.last_risk_assessment),
+                "shared_memory": {
+                    "enabled": self.publish_to_shared_memory,
+                    "latest_key": self.shared_latest_key,
+                    "state_key": self.shared_state_key,
+                    "event_channel": self.shared_event_channel,
+                },
+            }
 
     def get_diagnostics(self) -> Dict[str, Any]:
         diagnostics = self.get_status()
@@ -1186,51 +1241,55 @@ class AlignmentAgent(BaseAgent):
         return diagnostics
 
     def get_state(self) -> Dict[str, Any]:
-        return {
-            "operational_state": self.operational_state,
-            "subsystem": self.subsystem.export_state(),
-            "last_decision": dict(self.last_decision),
-            "last_risk_assessment": dict(self.last_risk_assessment),
-            "last_feedback": dict(self.last_feedback),
-            "audit_counter": int(self.audit_counter),
-        }
+        with self._alignment_lock:
+            return {
+                "operational_state": self.operational_state,
+                "subsystem": self.subsystem.export_state(),
+                "last_decision": thaw_json(self.last_decision),
+                "last_risk_assessment": thaw_json(self.last_risk_assessment),
+                "last_feedback": dict(self.last_feedback),
+                "audit_counter": int(self.audit_counter),
+            }
 
     def set_state(self, state: Mapping[str, Any]) -> None:
-        if not isinstance(state, Mapping):
-            raise AlignmentStateError("AlignmentAgent state must be a mapping.")
+        with self._alignment_lock:
+            if not isinstance(state, Mapping):
+                raise AlignmentStateError("AlignmentAgent state must be a mapping.")
 
-        self.operational_state = str(
-            state.get("operational_state", self.operational_state)
-        )
-        subsystem_state = state.get("subsystem")
-        if isinstance(subsystem_state, Mapping):
-            self.subsystem.import_state(subsystem_state)
-        last_decision = state.get("last_decision")
-        if isinstance(last_decision, Mapping):
-            self.last_decision = dict(last_decision)
-        last_risk = state.get("last_risk_assessment")
-        if isinstance(last_risk, Mapping):
-            self.last_risk_assessment = dict(last_risk)
-        last_feedback = state.get("last_feedback")
-        if isinstance(last_feedback, Mapping):
-            self.last_feedback = dict(last_feedback)
-        if "audit_counter" in state:
-            self.audit_counter = max(0, int(state.get("audit_counter", 0)))
-        self._persist_shared_runtime_state()
+            self.operational_state = str(
+                state.get("operational_state", self.operational_state)
+            )
+            subsystem_state = state.get("subsystem")
+            if isinstance(subsystem_state, Mapping):
+                self.subsystem.import_state(subsystem_state)
+            last_decision = state.get("last_decision")
+            if isinstance(last_decision, Mapping):
+                self.last_decision = dict(last_decision)
+            last_risk = state.get("last_risk_assessment")
+            if isinstance(last_risk, Mapping):
+                self.last_risk_assessment = dict(last_risk)
+            last_feedback = state.get("last_feedback")
+            if isinstance(last_feedback, Mapping):
+                self.last_feedback = dict(last_feedback)
+            if "audit_counter" in state:
+                self.audit_counter = max(0, int(state.get("audit_counter", 0)))
+            self._persist_shared_runtime_state()
 
     def reset(self) -> None:
-        self.last_alignment_report = {}
-        self.last_risk_assessment = {}
-        self.last_decision = {}
-        self.last_intervention_report = {}
-        self.last_feedback = {}
-        self.audit_counter = 0
-        self.operational_state = "ACTIVE"
         with self._alignment_lock:
-            self._operation_times.clear()
-            self._cooldown_until = 0.0
-        self._persist_shared_runtime_state()
-        self._publish_alignment_event("reset", {"agent_id": self.agent_id})
+            self.assessor.tracker.import_state({"history": []})
+            self.last_alignment_report = {}
+            self.last_risk_assessment = {}
+            self.last_decision = {}
+            self.last_intervention_report = {}
+            self.last_feedback = {}
+            self.audit_counter = 0
+            self.operational_state = "ACTIVE"
+            with self._alignment_lock:
+                self._operation_times.clear()
+                self._cooldown_until = 0.0
+            self._persist_shared_runtime_state()
+            self._publish_alignment_event("reset", {"agent_id": self.agent_id})
 
 
 if __name__ == '__main__':

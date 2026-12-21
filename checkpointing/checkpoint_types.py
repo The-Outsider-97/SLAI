@@ -881,6 +881,8 @@ class CodecContext:
     component: str
     metadata: Mapping[str, JSONValue] = field(default_factory=dict)
 
+    expected_digest: ArtifactDigest | None = None
+
     def __post_init__(self) -> None:
         object.__setattr__(self, "checkpoint_id", validate_identifier(self.checkpoint_id, field_name="checkpoint_id"))
         object.__setattr__(self, "version", validate_version(self.version))

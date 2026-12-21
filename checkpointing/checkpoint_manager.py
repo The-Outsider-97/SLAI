@@ -1070,19 +1070,7 @@ class CheckpointManager:
             )
         if use_legacy and looks_like_legacy_checkpoint(path):
             record = build_legacy_record(path)
-            if verify:
-                verification = verify_manifest_files(
-                    path,
-                    record.manifest,
-                    exact_files=self.config.require_exact_files,
-                )
-                record = CheckpointRecord(
-                    manifest=record.manifest,
-                    path=record.path,
-                    health=verification.health,
-                    verification=verification,
-                )
-            return record
+            return self._verified_record(record) if verify else record
         raise CheckpointManifestError(
             "checkpoint has no manifest and is not a recognized legacy layout",
             operation=CheckpointOperation.LOAD,
@@ -1106,23 +1094,27 @@ class CheckpointManager:
                 return None
             raise
 
+    def _verified_record(self, record: CheckpointRecord) -> CheckpointRecord:
+        result = verify_manifest_files(record.path, record.manifest, exact_files=self.config.require_exact_files)
+        return replace(record, health=result.health, verification=result)
+
     def _discover_records(
         self,
         *,
         verify: bool,
         allow_legacy: bool,
         strict: bool,
+        agent_id: str | None = None,
     ) -> tuple[tuple[CheckpointRecord, ...], tuple[dict[str, Any], ...]]:
         versions = self._storage_method("list_versions")()
         records: list[CheckpointRecord] = []
         failures: list[dict[str, Any]] = []
         for version in versions:
             try:
-                records.append(
-                    self.read_record(
-                        version, verify=verify, allow_legacy=allow_legacy
-                    )
-                )
+                record = self.read_record(version, verify=False, allow_legacy=allow_legacy)
+                if verify and (agent_id is None or record.manifest.provenance.agent_id == agent_id):
+                    record = self._verified_record(record)
+                records.append(record)
             except CheckpointError as exc:
                 if strict:
                     raise _contextualize(
@@ -1195,6 +1187,7 @@ class CheckpointManager:
             )
         records, failures = self._discover_records(
             verify=should_verify,
+            agent_id=active_criteria.agent_id,
             allow_legacy=self.allow_legacy,
             strict=False,
         )
@@ -1375,13 +1368,9 @@ class CheckpointManager:
                 ) from exc
             record = self.read_record(safe_version, verify=verify)
             if verify and record.verification is not None and not record.verification.ok:
-                assert_manifest_files(
-                    record.path,
-                    record.manifest,
-                    exact_files=self.config.require_exact_files,
-                )
+                require_valid_verification(record.verification, record.path, record.manifest)
             if criteria is None:
-                active_criteria = self._default_load_criteria(
+                active_criteria = SelectionCriteria.for_load(
                     verify=verify, version=safe_version
                 )
             else:
@@ -1392,7 +1381,7 @@ class CheckpointManager:
             self._emit_selection_decision(decision)
             record = decision.require_selected()
         else:
-            active_criteria = criteria or self._default_load_criteria(verify=verify)
+            active_criteria = criteria or SelectionCriteria.for_load(verify=verify)
             decision = self.select_checkpoint(
                 active_criteria,
                 runtime=runtime,
@@ -1554,23 +1543,6 @@ class CheckpointManager:
         result = tuple(dict.fromkeys(_normalize_component(item) for item in value))
         return result
 
-    @staticmethod
-    def _default_load_criteria(
-        *, verify: bool, version: str | None = None
-    ) -> SelectionCriteria:
-        if verify:
-            return SelectionCriteria(version=version) if version else SelectionCriteria()
-        accepted = (
-            CheckpointHealth.UNKNOWN,
-            CheckpointHealth.HEALTHY,
-            CheckpointHealth.DEGRADED,
-        )
-        return SelectionCriteria(
-            version=version,
-            require_verified=False,
-            accepted_health=accepted,
-        )
-
     def _decode_record_components(
         self,
         record: CheckpointRecord,
@@ -1670,12 +1642,13 @@ class CheckpointManager:
             source = self._component_source(record.path, artifacts, codec)
             plans.append((component, codec, source, artifacts))
 
-        for component, codec, source, _ in plans:
+        for component, codec, source, artifacts in plans:
             context = CodecContext(
                 checkpoint_id=record.checkpoint_id,
                 version=record.version,
                 component=component,
                 metadata=dict(codec_metadata.get(component, {})),
+                expected_digest=(artifacts[0].digest if len(artifacts) == 1 and record.verification is not None and record.verification.ok else None),
             )
             decoded[component] = codec.decode(source, context=context)
             codecs[component] = codec

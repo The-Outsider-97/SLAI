@@ -206,7 +206,7 @@ class BiasDetector:
         self._rng = np.random.default_rng(self.random_seed)
         random.seed(self.random_seed)
 
-        self.alignment_memory = alignment_memory or AlignmentMemory()
+        self.alignment_memory = alignment_memory if alignment_memory is not None else AlignmentMemory()
         self._validate_alignment_memory_contract()
 
         if config_file_path:
