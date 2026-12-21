@@ -17,6 +17,9 @@ import copy
 import inspect
 import math
 import secrets
+import threading
+import types
+import weakref
 import time
 import numpy as np
 
@@ -359,6 +362,46 @@ def check_timeout(started_at: float, timeout_seconds: Optional[float], *, operat
         )
 
 
+_SIGNATURE_PLANS: "weakref.WeakKeyDictionary[Any, tuple[bool, frozenset[str]] | None]" = weakref.WeakKeyDictionary()
+_SIGNATURE_PLANS_BOUND: "weakref.WeakKeyDictionary[Any, tuple[bool, frozenset[str]] | None]" = weakref.WeakKeyDictionary()
+_SIGNATURE_LOCK = threading.Lock()
+
+
+def _signature_plan(function: Callable[..., Any]) -> tuple[bool, frozenset[str]] | None:
+    """``(accepts **kwargs, names accepted by keyword)`` for ``function``, or ``None`` when no signature can be read."""
+    try:
+        signature = inspect.signature(function)
+    except (TypeError, ValueError):
+        return None
+    parameters = signature.parameters.values()
+    if any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters):
+        return True, frozenset()
+    return False, frozenset(
+        parameter.name for parameter in parameters
+        if parameter.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+    )
+
+
+def _cached_plan(function: Callable[..., Any]) -> tuple[bool, frozenset[str]] | None:
+    """The plan for a plain function or a bound method, read once per function: a transition runs it every step.
+
+    Anything else (a callable object, ``functools.partial``, a builtin) is inspected on every call as before, because its
+    signature is not a property of one long-lived function object.
+    """
+    underlying = getattr(function, "__func__", function)
+    if not isinstance(underlying, types.FunctionType):
+        return _signature_plan(function)
+    table = _SIGNATURE_PLANS_BOUND if hasattr(function, "__func__") else _SIGNATURE_PLANS
+    try:
+        return table[underlying]
+    except KeyError:
+        pass
+    plan = _signature_plan(function)
+    with _SIGNATURE_LOCK:
+        table[underlying] = plan
+    return plan
+
+
 def invoke_with_supported_kwargs(function: Callable[..., Any], /, **kwargs: Any) -> Any:
     """Invoke an integration callable using only keyword arguments it accepts.
 
@@ -369,21 +412,11 @@ def invoke_with_supported_kwargs(function: Callable[..., Any], /, **kwargs: Any)
 
     if not callable(function):
         raise SimulationValidationError("integration target must be callable", context={"target_type": type(function).__name__})
-    try:
-        signature = inspect.signature(function)
-    except (TypeError, ValueError):
+    plan = _cached_plan(function)
+    if plan is None or plan[0]:
         return function(**kwargs)
-    accepts_var_kwargs = any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in signature.parameters.values())
-    if accepts_var_kwargs:
-        return function(**kwargs)
-    accepted = {
-        name: value
-        for name, value in kwargs.items()
-        if name in signature.parameters
-        and signature.parameters[name].kind
-        in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
-    }
-    return function(**accepted)
+    accepted_names = plan[1]
+    return function(**{name: value for name, value in kwargs.items() if name in accepted_names})
 
 
 def enum_value(value: Any) -> Any:
