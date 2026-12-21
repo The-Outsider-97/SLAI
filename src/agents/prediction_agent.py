@@ -26,7 +26,7 @@ Boundaries enforced here
 """
 from __future__ import annotations
 
-__version__ = "2.4.0"
+__version__ = "2.5.0"
 
 import threading
 import time
@@ -34,8 +34,6 @@ import time
 from collections import Counter
 from collections.abc import Callable, Mapping
 from typing import Any, Dict, Optional
-
-from logs.logger import PrettyPrinter, get_logger  # pyright: ignore[reportMissingImports]
 
 from .base.utils.config_contract import ConfigContractError, assert_valid_config_contract
 from .base.utils.main_config_loader import get_config_section, load_global_config
@@ -45,6 +43,8 @@ from .prediction.prediction_types import RuntimeLimits
 from .prediction.utils.prediction_errors import (PredictionAuthorizationError, PredictionConfigurationError,
                                                 PredictionDependencyError, PredictionError, PredictionValidationError)
 from .runtime_contracts import RuntimeLifecycle
+from logs.logger import PrettyPrinter, get_logger  # pyright: ignore[reportMissingImports]
+
 
 logger = get_logger("Prediction Agent")
 printer = PrettyPrinter()
@@ -334,6 +334,7 @@ class PredictionAgent(BaseAgent):
 
     def _publish_advisory(self, tenant_id: str, forecast_id: str) -> None:
         include = self.advisory_include_distribution
+        assert self._engine is not None
         advisory = self._engine.advisory(tenant_id, forecast_id, include_distribution=include)
         if advisory is None:
             return
@@ -345,6 +346,7 @@ class PredictionAgent(BaseAgent):
         self.shared_memory.set(key, advisory, ttl=self.shared_memory_ttl_seconds)
 
     def _publish_evidence(self, tenant_id: str, forecast_id: str) -> None:
+        assert self._engine is not None
         evidence = self._engine.error_evidence(tenant_id, forecast_id)
         if evidence is None:
             return
@@ -377,7 +379,10 @@ class PredictionAgent(BaseAgent):
                 self._requests_success += 1
             else:
                 self._requests_failed += 1
-                self._failure_types[getattr(error, "code", None) if isinstance(error, PredictionError) else type(error).__name__] += 1
+                failure_type = getattr(error, "code", None) if isinstance(error, PredictionError) else type(error).__name__
+                if not isinstance(failure_type, str):
+                    failure_type = type(error).__name__
+                self._failure_types[failure_type] += 1
 
     def metrics_snapshot(self) -> Dict[str, Any]:
         with self._metrics_lock:
@@ -408,6 +413,18 @@ class PredictionAgent(BaseAgent):
         self.operational_state = "stopped"
         logger.info("PredictionAgent stopped | agent_id=%s", self.agent_id)
 
+    def process_heartbeat(self, heartbeat: Dict[str, Any]) -> None:
+        """Heartbeat from the host; update the agent's runtime status."""
+        if not isinstance(heartbeat, Mapping):
+            logger.warning("PredictionAgent heartbeat is not a mapping | type=%s", type(heartbeat).__name__)
+            return
+        lifecycle = heartbeat.get("lifecycle")
+        if isinstance(lifecycle, (RuntimeLifecycle, str)):
+            try:
+                self.transition_runtime_lifecycle(lifecycle)
+            except BaseException as exc:
+                logger.warning("PredictionAgent ignored invalid heartbeat lifecycle | value=%s | type=%s", lifecycle, type(exc).__name__)
+
 
 def _engine_of(agent: PredictionAgent) -> PredictionEngine:
     if not isinstance(agent, PredictionAgent) or agent._engine is None:
@@ -431,8 +448,7 @@ def bind_trusted_runtime(
     purpose: public agent methods are registered as delegable Governance capabilities, and installing a
     model or a store must never be one of them.
     """
-    _engine_of(agent).bind_trusted_runtime(memory_store=memory_store, provenance=provenance,
-                                           predictors=predictors, adapters=adapters)
+    _engine_of(agent).bind_trusted_runtime(memory_store=memory_store, provenance=provenance, predictors=predictors, adapters=adapters)
 
 
 def approve_calibration(agent: PredictionAgent, tenant_id: str, artifact_id: str, approver: str) -> Dict[str, Any]:
@@ -440,4 +456,13 @@ def approve_calibration(agent: PredictionAgent, tenant_id: str, artifact_id: str
     return _engine_of(agent).approve_calibration(tenant_id, artifact_id, approver)
 
 
-__all__ = ["PredictionAgent", "approve_calibration", "bind_trusted_runtime"]
+def _prediction_agent_factory(shared_memory: Any, agent_factory: Any, config: Optional[Mapping[str, Any]] = None) -> PredictionAgent:
+    return PredictionAgent(shared_memory=shared_memory, agent_factory=agent_factory, config=config)
+
+
+__all__ = [
+    "PredictionAgent", 
+    "approve_calibration", 
+    "bind_trusted_runtime",
+    "_prediction_agent_factory"
+    ]
