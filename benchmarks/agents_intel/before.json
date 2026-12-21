@@ -13,9 +13,51 @@
    "peak_mib": 1.441
   }
  },
+ "communication": {
+  "new_message_35901_bytes": {
+   "median_ms": 1.353,
+   "n": 300,
+   "p95_ms": 1.7449
+  },
+  "new_message_451_bytes": {
+   "median_ms": 0.0278,
+   "n": 300,
+   "p95_ms": 0.0363
+  },
+  "new_message_8901_bytes": {
+   "median_ms": 0.333,
+   "n": 300,
+   "p95_ms": 0.4511
+  }
+ },
  "machine": "x86_64",
+ "motion": {
+  "unavailable": "capability absent: No module named 'src.agents.animations.motion_analysis'"
+ },
  "platform": "Linux",
  "python": "3.12.16",
+ "reader": {
+  "analyze": {
+   "unavailable": "capability absent: No module named 'src.agents.reader.structure_engine'"
+  },
+  "native_read_sgeo_300_objects": {
+   "unavailable": "capability absent: No module named 'src.agents.reader.native_formats'"
+  },
+  "parse_cache_hit": {
+   "median_ms": 2.2895,
+   "n": 30,
+   "p95_ms": 2.6453
+  },
+  "parse_cold": {
+   "median_ms": 2.4025,
+   "n": 15,
+   "p95_ms": 2.9623
+  },
+  "workload": {
+   "bytes": 30868,
+   "requirements": 300
+  }
+ },
  "simulation": {
   "deterministic_repeat": true,
   "run": {
@@ -25,6 +67,30 @@
   },
   "us_per_step": 23.672,
   "workload": "monte carlo, 200 samples x 200 steps"
+ },
+ "simulation_reuse": {
+  "cache": null,
+  "linear_solve_model_executed_each_time": {
+   "median_ms": 109.8879,
+   "n": 8,
+   "p95_ms": 115.6036
+  },
+  "linear_solve_model_served_from_cache": {
+   "median_ms": 106.145,
+   "n": 20,
+   "p95_ms": 124.59
+  },
+  "scalar_model_executed_each_time": {
+   "median_ms": 55.6047,
+   "n": 8,
+   "p95_ms": 56.9647
+  },
+  "scalar_model_served_from_cache": {
+   "median_ms": 55.1073,
+   "n": 20,
+   "p95_ms": 72.0986
+  },
+  "workload": "rollout, 2000 steps, seeded, repeated with identical inputs"
  },
  "spatial": {
   "mesh_pair": {
