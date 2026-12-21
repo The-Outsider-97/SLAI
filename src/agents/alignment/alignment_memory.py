@@ -9,6 +9,10 @@ Implements:
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from copy import copy
+from tempfile import SpooledTemporaryFile
+
 import json
 import pickle
 import joblib
@@ -31,7 +35,8 @@ from .utils.alignment_helpers  import *
 from logs.logger import get_logger, PrettyPrinter # type: ignore
 
 
-def _verify_binary_digest(path: Path, expected_sha256: Optional[str]) -> None:
+@contextmanager
+def _verified_binary(path: Path, expected_sha256: Optional[str]):
     """Require an out-of-band trusted checksum before pickle/joblib loading."""
     if not isinstance(expected_sha256, str) or len(expected_sha256) != 64:
         raise PersistenceError(
@@ -42,11 +47,15 @@ def _verify_binary_digest(path: Path, expected_sha256: Optional[str]) -> None:
     except ValueError as exc:
         raise PersistenceError("Invalid trusted SHA-256 digest") from exc
     digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    if not hmac.compare_digest(digest.digest(), expected):
-        raise PersistenceError("Legacy alignment binary failed trusted digest validation")
+    with SpooledTemporaryFile(max_size=8 * 1024 * 1024) as snapshot:
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+                snapshot.write(chunk)
+        if not hmac.compare_digest(digest.digest(), expected):
+            raise PersistenceError("Legacy alignment binary failed trusted digest validation")
+        snapshot.seek(0)
+        yield snapshot
 
 
 logger = get_logger("Alignment Memory")
@@ -884,13 +893,16 @@ class AlignmentMemory:
                     "Causal model file does not exist.",
                     context={"path": str(model_path)},
                 )
-            _verify_binary_digest(model_path, trusted_sha256)
-            model_data = joblib.load(model_path)
+            with _verified_binary(model_path, trusted_sha256) as snapshot:
+                model_data = joblib.load(snapshot)
             ensure_mapping(model_data, "model_data", allow_empty=False, error_cls=PersistenceError)
-            self.causal_model = model_data["model"]
-            self.regressor_type = str(model_data.get("regressor_type", self.regressor_type)).lower()
-            self.model_history = list(model_data.get("history", []))
-            self.intervention_data = list(model_data.get("intervention_data", []))
+            restored = {
+                "causal_model": model_data["model"],
+                "regressor_type": str(model_data.get("regressor_type", self.regressor_type)).lower(),
+                "model_history": list(model_data.get("history", [])),
+                "intervention_data": list(model_data.get("intervention_data", [])),
+            }
+            vars(self).update(restored)
             logger.info("Loaded AlignmentMemory causal model from %s", model_path)
             return model_path
         except Exception as exc:
@@ -952,8 +964,7 @@ class AlignmentMemory:
                     "AlignmentMemory checkpoint file does not exist.",
                     context={"path": str(checkpoint_path)},
                 )
-            _verify_binary_digest(checkpoint_path, trusted_sha256)
-            with checkpoint_path.open("rb") as handle:
+            with _verified_binary(checkpoint_path, trusted_sha256) as handle:
                 state = pickle.load(handle)
             ensure_mapping(state, "checkpoint_state", allow_empty=False, error_cls=PersistenceError)
 
@@ -967,22 +978,36 @@ class AlignmentMemory:
                     raise PersistenceError(
                         "Legacy checkpoint referenced an unexpected causal model path"
                     )
-                _verify_binary_digest(expected_path, trusted_model_sha256)
 
-            self.regressor_type = str(state.get("regressor_type", self.regressor_type)).lower()
-            self.alignment_logs = pd.DataFrame(state.get("alignment_logs", []), columns=self.ALIGNMENT_LOG_COLUMNS)
-            self.outcome_history = pd.DataFrame(state.get("outcome_history", []), columns=self.OUTCOME_HISTORY_COLUMNS)
-            self.context_registry = pd.DataFrame(state.get("context_registry", []), columns=self.CONTEXT_REGISTRY_COLUMNS)
-            self._normalise_datetime_columns()
-            self.intervention_graph = list(state.get("intervention_graph", []))
-            self.concept_drift_scores = list(state.get("concept_drift_scores", []))
-            self.replay_buffer = deque(state.get("replay_buffer", []), maxlen=self.replay_buffer_size)
-            self.model_history = list(state.get("model_history", []))
-            self.intervention_data = list(state.get("intervention_data", []))
-            self.causal_model = self._create_regressor(self.regressor_type)
+
+            staged = copy(self)
+            staged.regressor_type = str(state.get("regressor_type", staged.regressor_type)).lower()
+            staged.alignment_logs = pd.DataFrame(state.get("alignment_logs", []), columns=staged.ALIGNMENT_LOG_COLUMNS)
+            staged.outcome_history = pd.DataFrame(state.get("outcome_history", []), columns=staged.OUTCOME_HISTORY_COLUMNS)
+            staged.context_registry = pd.DataFrame(state.get("context_registry", []), columns=staged.CONTEXT_REGISTRY_COLUMNS)
+            staged._normalise_datetime_columns()
+            staged.intervention_graph = list(state.get("intervention_graph", []))
+            staged.concept_drift_scores = list(state.get("concept_drift_scores", []))
+            staged.replay_buffer = deque(state.get("replay_buffer", []), maxlen=staged.replay_buffer_size)
+            staged.model_history = list(state.get("model_history", []))
+            staged.intervention_data = list(state.get("intervention_data", []))
+            staged.causal_model = staged._create_regressor(staged.regressor_type)
 
             if model_path:
-                self.load_model(str(expected_path), trusted_sha256=trusted_model_sha256)
+                staged.load_model(str(expected_path), trusted_sha256=trusted_model_sha256)
+            fields = (
+                "regressor_type",
+                "alignment_logs",
+                "outcome_history",
+                "context_registry",
+                "intervention_graph",
+                "concept_drift_scores",
+                "replay_buffer",
+                "model_history",
+                "intervention_data",
+                "causal_model",
+            )
+            vars(self).update({key: getattr(staged, key) for key in fields})
             logger.info("Loaded AlignmentMemory checkpoint from %s", checkpoint_path)
             return checkpoint_path
         except Exception as exc:

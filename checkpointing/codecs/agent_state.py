@@ -8,12 +8,14 @@ non-reproducible.
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from ..checkpoint_errors import *
 from ..checkpoint_types import *
 from .base import *
+from ..checkpoint_storage import read_limited_bytes
 from logs.logger import get_logger, PrettyPrinter # pyright: ignore[reportMissingImports]
 
 
@@ -36,7 +38,7 @@ class AgentStateCodec(BaseCheckpointCodec):
         if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
             raise ValueError("max_bytes must be a positive integer")
         self.max_bytes = max_bytes
-        logger.info("Codec Descriptor initialized with", self.max_bytes)
+        logger.debug("Agent state codec byte limit is %d", self.max_bytes)
 
     def _supports_value(self, value: Any | None) -> bool:
         return value is None or isinstance(value, Mapping)
@@ -73,7 +75,14 @@ class AgentStateCodec(BaseCheckpointCodec):
         )
 
     def _decode(self, source: Path, *, context: CodecContext) -> Mapping[str, Any]:
-        envelope = read_json_object(source, max_bytes=self.max_bytes)
+        data = read_limited_bytes(source, max_bytes=self.max_bytes)
+        if context.expected_digest is not None and hashlib.sha256(data).hexdigest() != context.expected_digest.value:
+            raise CheckpointHashMismatchError(
+                "Agent state changed after manifest verification",
+                stage=CheckpointStage.INTEGRITY,
+                path=source,
+            )
+        envelope = decode_frozen_json_object(data, source=source)
         allowed = {
             "format",
             "schema_version",
@@ -97,7 +106,7 @@ class AgentStateCodec(BaseCheckpointCodec):
                 path=source,
                 details={"actual": envelope["format"], "expected": _FORMAT},
             )
-        if envelope["schema_version"] != _SCHEMA_VERSION:
+        if type(envelope["schema_version"]) is not int or envelope["schema_version"] != _SCHEMA_VERSION:
             raise CheckpointCodecError(
                 "unsupported agent-state schema version",
                 stage=CheckpointStage.DESERIALIZATION,
@@ -128,20 +137,13 @@ class AgentStateCodec(BaseCheckpointCodec):
                 },
             )
         state = envelope["state"]
-        if not isinstance(state, dict):
+        if not isinstance(state, Mapping):
             raise CheckpointCodecError(
                 "agent-state payload must contain a state object",
                 stage=CheckpointStage.DESERIALIZATION,
                 path=source,
             )
-        frozen = freeze_json(state, _path="$.agent_state")
-        if not isinstance(frozen, Mapping):
-            raise CheckpointCodecError(
-                "agent-state payload must contain a state object",
-                stage=CheckpointStage.DESERIALIZATION,
-                path=source,
-            )
-        return frozen
+        return state
 
 
 __all__ = ["AgentStateCodec"]

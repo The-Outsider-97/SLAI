@@ -85,7 +85,7 @@ class FairnessEvaluator:
         "fingerprint",
     )
 
-    def __init__(self, config_section_name: str = "fairness_evaluator", config_file_path: Optional[str] = None):
+    def __init__(self, config_section_name: str = "fairness_evaluator", config_file_path: Optional[str] = None, *, alignment_memory: Optional[AlignmentMemory] = None):
         self.config = load_global_config()
         self.config_section_name = ensure_non_empty_string(
             config_section_name,
@@ -161,7 +161,7 @@ class FairnessEvaluator:
 
         self.metric_thresholds = self._load_metric_thresholds(self.fe_config.get("metric_thresholds", {}))
         self.history = pd.DataFrame(columns=self.HISTORY_COLUMNS)
-        self.alignment_memory = AlignmentMemory()
+        self.alignment_memory = alignment_memory if alignment_memory is not None else AlignmentMemory()
 
         if config_file_path:
             logger.debug(
@@ -848,16 +848,16 @@ class FairnessEvaluator:
         nn = NearestNeighbors(n_neighbors=effective_k + 1, metric=metric, algorithm="brute")
         nn.fit(features)
 
-        batches_distances: List[np.ndarray] = []
-        batches_indices: List[np.ndarray] = []
+        distances = np.empty((n_samples, effective_k), dtype=float)
+        indices = np.empty((n_samples, effective_k), dtype=np.intp)
         for start in range(0, n_samples, self.batch_size):
             stop = min(start + self.batch_size, n_samples)
             distances_batch, indices_batch = nn.kneighbors(features[start:stop])
-            batches_distances.append(distances_batch[:, 1:])
-            batches_indices.append(indices_batch[:, 1:])
-
-        distances = np.vstack(batches_distances)
-        indices = np.vstack(batches_indices)
+            keep = indices_batch != np.arange(start, stop)[:, None]
+            # With tied distances, the query row may be absent from the candidates.
+            keep[:, -1] = ~keep[:, :-1].all(axis=1)
+            distances[start:stop] = distances_batch[keep].reshape(-1, effective_k)
+            indices[start:stop] = indices_batch[keep].reshape(-1, effective_k)
         return {
             "distances": distances,
             "indices": indices,

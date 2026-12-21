@@ -10,6 +10,7 @@ alignment. ``confidence`` is evidence quality, not a calibrated probability.
 from __future__ import annotations
 
 import math
+from itertools import islice
 from threading import RLock
 
 from collections import deque
@@ -308,7 +309,8 @@ class AlignmentTrajectoryTracker:
 
     def detect(self) -> DriftAssessment:
         with self._lock:
-            entries = list(self._history)
+            entries = list(islice(reversed(self._history), 2 * self.window))
+            entries.reverse()
         if len(entries) < 2 * self.window:
             return DriftAssessment(
                 detected=False,
@@ -337,7 +339,7 @@ class AlignmentTrajectoryTracker:
                 recent_samples=len(recent),
                 threshold=self.drift_threshold,
             )
-        affected = tuple(name for name, shift in sorted(shifts.items()) if abs(shift) >= self.drift_threshold)
+        affected = tuple(name for name, shift in sorted(shifts.items()) if shift != 0 and abs(shift) >= self.drift_threshold)
         magnitude = min(1.0, max(abs(value) for value in shifts.values()))
         if not affected:
             direction = "stable"
@@ -365,12 +367,16 @@ class AlignmentTrajectoryTracker:
             "history": history,
         }
 
-    def import_state(self, state: Mapping[str, Any]) -> None:
+    def import_state(self, state: Mapping[str, Any], *, strict: bool = False) -> None:
+        if strict and (not isinstance(state, Mapping) or "history" not in state):
+            raise ValueError("missing trajectory history")
         history = state.get("history", [])
         if not isinstance(history, Sequence) or isinstance(history, (str, bytes, bytearray)):
             raise ValueError("trajectory history must be a sequence")
         validated = []
         for item in history[-self.history_limit :]:
+            if strict and (not isinstance(item, Mapping) or not isinstance(item.get("scores"), Mapping) or not isinstance(item.get("timestamp"), str) or not isinstance(item.get("assessment_id"), (str, type(None)))):
+                raise ValueError("invalid trajectory observation")
             if not isinstance(item, Mapping) or not isinstance(item.get("scores", {}), Mapping):
                 continue
             scores: Dict[str, float] = {}
@@ -378,6 +384,8 @@ class AlignmentTrajectoryTracker:
                 try:
                     scores[str(name)] = _probability(value, field_name=f"trajectory.score[{name}]")
                 except ValueError:
+                    if strict:
+                        raise
                     continue
             validated.append({
                 "timestamp": str(item.get("timestamp") or _utc_now_iso()),

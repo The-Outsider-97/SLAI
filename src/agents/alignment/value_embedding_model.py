@@ -116,12 +116,12 @@ class ValueEmbeddingModel(nn.Module):
     4. Alignment Scorer: value-policy compatibility head
     """
 
-    def __init__(self, config_section_name: str = "value_embedding"):
+    def __init__(self, config_section_name: str = "value_embedding", *, alignment_memory: Optional[AlignmentMemory] = None):
         super().__init__()
         self.config = load_global_config()
         self.embed_config = get_config_section(config_section_name) or {}
         self.udhr_json_path = self.config.get("udhr_json_path")
-        self.memory = AlignmentMemory()
+        self.memory = alignment_memory if alignment_memory is not None else AlignmentMemory()
 
         self.embedding_dim = coerce_positive_int(self.embed_config.get("embedding_dim", 512), field_name="embedding_dim")
         self.num_cultural_dimensions = coerce_positive_int(

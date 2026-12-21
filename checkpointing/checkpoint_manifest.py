@@ -957,6 +957,13 @@ def assert_manifest_files(
         exact_files=exact_files,
         validate_identity=validate_identity,
     )
+    return require_valid_verification(result, checkpoint_dir, manifest)
+
+
+def require_valid_verification(
+    result: VerificationResult, checkpoint_dir: Path, manifest: CheckpointManifest
+) -> VerificationResult:
+    """Raise the structured error for an already verified manifest."""
     if result.ok:
         return result
 
@@ -1109,6 +1116,7 @@ def verify_files_against_record(
 
 __all__ = [
     "assert_manifest_files",
+    "require_valid_verification",
     "build_artifact",
     "build_legacy_record",
     "build_manifest",

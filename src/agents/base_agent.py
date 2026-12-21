@@ -141,6 +141,7 @@ class BaseAgent(abc.ABC):
 
     DEFAULT_CAPABILITY_ORDER: Tuple[str, ...] = ("predict", "get_action", "act")
     DEFAULT_CONTENT_KEYS: Tuple[str, ...] = ("text", "query", "input", "message", "data", "payload")
+    checkpoint_owner: str | None = None
     CHECKPOINTING_SUPPORTED: bool = False
     FAILURE_TAXONOMY: ClassVar[FailureTaxonomy] = DEFAULT_FAILURE_TAXONOMY
     SUCCESS_TAXONOMY: ClassVar[SuccessTaxonomy] = DEFAULT_SUCCESS_TAXONOMY
@@ -466,6 +467,10 @@ class BaseAgent(abc.ABC):
             )
 
         try:
+            options = {}
+            if self.checkpoint_owner is not None:
+                from checkpointing.checkpoint_types import CheckpointProvenance
+                options["provenance"] = CheckpointProvenance(agent_id=self.checkpoint_owner)
             result = manager.save_components(
                 components,
                 version=version,
@@ -477,6 +482,7 @@ class BaseAgent(abc.ABC):
                     metadata=metadata,
                 ),
                 overwrite=overwrite,
+                **options,
             )
         except Exception as exc:
             self._mark_runtime_degraded(
@@ -531,6 +537,10 @@ class BaseAgent(abc.ABC):
             )
 
         try:
+            options = {}
+            if self.checkpoint_owner is not None:
+                from checkpointing.checkpoint_policy import SelectionCriteria
+                options["criteria"] = SelectionCriteria.for_load(verify=verify_integrity, agent_id=self.checkpoint_owner)
             result = manager.load_components(
                 version,
                 components=components,
@@ -539,6 +549,7 @@ class BaseAgent(abc.ABC):
                     for name in components
                 },
                 strict=True,
+                **options,
                 verify_integrity=verify_integrity,
             )
         except Exception as exc:
@@ -569,24 +580,23 @@ class BaseAgent(abc.ABC):
         restoration should override the relevant restore hooks rather than
         reimplementing checkpoint storage or selection.
         """
-        baseline = self._capture_checkpoint_restore_state()
+        result = self.load_checkpoint(
+            version,
+            verify_integrity=verify_integrity,
+        )
 
-        try:
-            result = self.load_checkpoint(
-                version,
-                verify_integrity=verify_integrity,
+        components = getattr(result, "components", None)
+        if not isinstance(components, Mapping):
+            raise BaseStateError(
+                "Checkpoint load result does not expose a component mapping.",
+                component=self.name,
+                details={
+                    "result_type": type(result).__name__,
+                },
             )
 
-            components = getattr(result, "components", None)
-            if not isinstance(components, Mapping):
-                raise BaseStateError(
-                    "Checkpoint load result does not expose a component mapping.",
-                    component=self.name,
-                    details={
-                        "result_type": type(result).__name__,
-                    },
-                )
-
+        baseline = self._capture_checkpoint_restore_state()
+        try:
             self._apply_checkpoint_components(components)
 
         except Exception as exc:

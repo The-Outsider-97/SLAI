@@ -146,6 +146,24 @@ class SelectionCriteria:
     objective_name: str | None = None
     objective_direction: MetricDirection | None = None
 
+    @classmethod
+    def for_load(
+        cls, *, verify: bool, version: str | None = None, agent_id: str | None = None
+    ) -> SelectionCriteria:
+        if verify:
+            return cls(version=version, agent_id=agent_id)
+        accepted = (
+            CheckpointHealth.UNKNOWN,
+            CheckpointHealth.HEALTHY,
+            CheckpointHealth.DEGRADED,
+        )
+        return cls(
+            agent_id=agent_id,
+            version=version,
+            require_verified=False,
+            accepted_health=accepted,
+        )
+
     def __post_init__(self) -> None:
         object.__setattr__(self, "mode", SelectionMode(self.mode))
         if not isinstance(self.require_verified, bool):

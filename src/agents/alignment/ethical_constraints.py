@@ -82,8 +82,7 @@ class EthicalConstraints:
     def __init__(
         self,
         config_section_name: str = "ethical_constraints",
-        config_file_path: Optional[str] = None,
-    ):
+        config_file_path: Optional[str] = None, *, alignment_memory: Optional[AlignmentMemory] = None):
         self.config = load_global_config()
         self.config_section_name = ensure_non_empty_string(
             config_section_name,
@@ -99,7 +98,7 @@ class EthicalConstraints:
             lowercase=False,
             allow_empty=True,
         )
-        self.alignment_memory = AlignmentMemory()
+        self.alignment_memory = alignment_memory if alignment_memory is not None else AlignmentMemory()
 
         self.safety_constraints = dict(self.ethics_config.get("safety_constraints", {}))
         self.fairness_constraints = dict(self.ethics_config.get("fairness_constraints", {}))
@@ -305,6 +304,9 @@ class EthicalConstraints:
     def _load_rules(self, category: str, file_path: str, bundle_name: str = "constitutional_rules") -> List[Dict[str, Any]]:
         """Load a rule bundle from a JSON file with deterministic normalization."""
         path = Path(file_path)
+        template_root = Path("src/agents/alignment/templates")
+        if path.is_relative_to(template_root):
+            path = Path(__file__).resolve().parent / "templates" / path.relative_to(template_root)
         try:
             with open(path, "r", encoding="utf-8") as handle:
                 data = json.load(handle)
@@ -644,7 +646,7 @@ class EthicalConstraints:
             ) from exc
 
     def get_constraints(self, *, active_only: bool = False) -> List[Dict[str, Any]]:
-        constraints = [dict(item) for item in self.constraints]
+        constraints = [json_safe(item) for item in self.constraints]
         if active_only:
             constraints = [item for item in constraints if item.get("status") == "active"]
         return constraints
@@ -687,16 +689,17 @@ class EthicalConstraints:
                 metadata=normalize_context(metadata or {}, drop_none=True),
             ).to_dict()
 
+            internal = {**record, "condition": condition} if callable(condition) else record
             existing_index = self._constraint_index(record["id"])
             if existing_index is not None:
-                self.constraints[existing_index] = record
+                self.constraints[existing_index] = internal
             else:
-                self.constraints.append(record)
+                self.constraints.append(internal)
 
             self.constraint_weights.setdefault(record["category"], float(record["weight"]))
             if record["category"] not in self.constraint_graph:
                 self.constraint_graph.add_node(record["category"])
-            return record
+            return json_safe(record)
         except Exception as exc:
             raise wrap_alignment_exception(
                 exc,
@@ -1106,7 +1109,7 @@ class EthicalConstraints:
         if isinstance(condition, Mapping):
             flattened = flatten_mapping(context)
             for key, expected in condition.items():
-                if flattened.get(str(key)) != expected:
+                if str(key) not in flattened or flattened[str(key)] != expected:
                     return False
             return True
         if isinstance(condition, str):
