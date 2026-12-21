@@ -1354,6 +1354,8 @@ reader_agent:
   output_dir: output/reader
   default_output_format: txt
   max_concurrency: 4
+  # Per-task time budget in seconds; 0 disables it. A task may override it with timeout_seconds.
+  default_timeout_seconds: 0
   fail_fast: false
   dedupe_files: true
 

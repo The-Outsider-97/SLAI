@@ -77,6 +77,7 @@ class ReaderAgentTask:
     compress_method: str = "auto"
     package_format: Optional[str] = None
     lossy: bool = False
+    timeout_seconds: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return json_safe(asdict(self))
@@ -192,7 +193,7 @@ class ReaderAgent(BaseAgent):
     UTILITY_MODES = frozenset({"detect", "validate", "compress", "decompress", "salvage", "jobs"})
     SUPPORTED_MODES = {
         "pipeline", "parse", "read", "recover", "convert", "merge", "capabilities", "describe",
-        "detect", "validate", "compress", "decompress", "salvage", "jobs", "resume",
+        "detect", "validate", "compress", "decompress", "salvage", "jobs", "resume", "analyze",
     }
     CACHE_VERSION = "reader_agent.v3"
     RECOVERY_CACHE_VERSION = ("reader_agent.recovery.semantic_flags.v2")
@@ -220,6 +221,9 @@ class ReaderAgent(BaseAgent):
         self._job_engine: Optional[JobEngine] = None
         self._job_lock = threading.Lock()
         self._job_context: Dict[str, Dict[str, Any]] = {}
+        self.structure = StructureEngine()
+        self._cancel_lock = threading.Lock()
+        self._cancel_events: Dict[str, threading.Event] = {}
 
         self.retry_config = RetryConfig(
             max_attempts=self.retry_max_attempts,
@@ -265,6 +269,8 @@ class ReaderAgent(BaseAgent):
         self.include_documents_by_default = coerce_bool(self._cfg("include_documents_by_default", False), False)
         self.include_content_by_default = coerce_bool(self._cfg("include_content_by_default", False), False)
         self.max_result_documents = coerce_int(self._cfg("max_result_documents", 50), 50, minimum=1, maximum=5000)
+        # 0 disables the budget. A budget is cooperative for CPU-bound engine work (see ``cancel``).
+        self.default_timeout_seconds = coerce_float(self._cfg("default_timeout_seconds", 0.0), 0.0, minimum=0.0, maximum=86400.0)
 
         # Opt-in capability defaults. Engine policy (limits, formats) lives in reader_config.yaml.
         self.detect_files = coerce_bool(self._cfg("detect_files", False), False)
@@ -456,8 +462,9 @@ class ReaderAgent(BaseAgent):
             merge = False
         elif mode == "merge":
             merge = True
-        elif mode in {"parse", "read", "convert"}:
+        elif mode in {"parse", "read", "convert", "analyze"}:
             merge = False
+            recover = recover and mode != "analyze"
         elif mode in self.UTILITY_MODES:
             recover = False
             merge = False
@@ -482,6 +489,8 @@ class ReaderAgent(BaseAgent):
         raw_package_format = payload.get("package_format", None)
         package_format = str(raw_package_format).strip().lower() if raw_package_format else None
 
+        raw_timeout = payload.get("timeout_seconds", payload.get("timeout", None))
+        timeout_seconds = coerce_float(raw_timeout, 0.0, minimum=0.0, maximum=86400.0) if raw_timeout not in (None, "") else self.default_timeout_seconds
         metadata = payload.get("metadata", {}) if isinstance(payload.get("metadata", {}), Mapping) else {}
         return ReaderAgentTask(
             instruction=instruction,
@@ -508,6 +517,7 @@ class ReaderAgent(BaseAgent):
             compress_method=compress_method,
             package_format=package_format,
             lossy=lossy,
+            timeout_seconds=timeout_seconds or None,
         )
 
     @staticmethod
@@ -526,6 +536,8 @@ class ReaderAgent(BaseAgent):
             return [{"action": "resume", "job_id": task.job_id}]
         if task.mode in {"parse", "read"}:
             return [{"action": "parse", "files": list(task.files)}]
+        if task.mode == "analyze":
+            return [{"action": "parse", "files": list(task.files)}, {"action": "analyze", "engine": "structure"}]
         if task.mode == "recover":
             return [{"action": "parse", "files": list(task.files)}, {"action": "recover"}]
         if task.mode == "merge":
@@ -543,7 +555,40 @@ class ReaderAgent(BaseAgent):
     # Pipeline orchestration
     # ------------------------------------------------------------------
 
+    def cancel(self, run_id: str) -> bool:
+        """Ask a running task to stop at its next cooperative checkpoint. Returns whether the run was known."""
+
+        with self._cancel_lock:
+            event = self._cancel_events.get(str(run_id))
+        if event is None:
+            return False
+        event.set()
+        return True
+
     async def _execute_reader_task(self, task: ReaderAgentTask) -> Dict[str, Any]:
+        """Run a task under an optional time budget and a cancellation flag.
+
+        The budget stops *waiting* at the deadline and raises ``ReaderTimeoutError``. Work already running in a worker
+        thread (a parser, a converter) cannot be interrupted from outside; it finishes in the background, while the
+        structure analysis stops at its next checkpoint because it polls the same flag.
+        """
+
+        event = threading.Event()
+        with self._cancel_lock:
+            self._cancel_events[task.run_id] = event
+        try:
+            if not task.timeout_seconds:
+                return await self._execute_reader_task_unbounded(task, event)
+            try:
+                return await asyncio.wait_for(self._execute_reader_task_unbounded(task, event), timeout=task.timeout_seconds)
+            except asyncio.TimeoutError:
+                event.set()
+                raise ReaderTimeoutError("reader_task", float(task.timeout_seconds), {"run_id": task.run_id, "mode": task.mode}) from None
+        finally:
+            with self._cancel_lock:
+                self._cancel_events.pop(task.run_id, None)
+
+    async def _execute_reader_task_unbounded(self, task: ReaderAgentTask, cancel_event: threading.Event) -> Dict[str, Any]:
         timer = OperationTimer(operation="reader_task")
         self._publish_reader_event(
             "started",
@@ -556,6 +601,9 @@ class ReaderAgent(BaseAgent):
 
         if task.mode in self.UTILITY_MODES:
             return await self._execute_utility_mode(task, timer)
+
+        if task.mode == "analyze":
+            return await self._execute_analyze(task, timer, cancel_event)
 
         if task.mode == "resume":
             task = await asyncio.to_thread(self._task_from_job, task)
@@ -912,6 +960,18 @@ class ReaderAgent(BaseAgent):
     
     
     @staticmethod
+    def _refresh_mtime(result: Dict[str, Any], file_path: str) -> Dict[str, Any]:
+        """The parse cache key is content-based, so a hit must report the file's current timestamp."""
+
+        metadata = result.get("metadata")
+        if isinstance(metadata, dict) and "mtime" in metadata:
+            try:
+                metadata["mtime"] = Path(file_path).stat().st_mtime
+            except OSError:
+                pass
+        return result
+
+    @staticmethod
     def _mark_cache_hit(result: Mapping[str, Any]) -> Dict[str, Any]:
         """Return a copy marked as originating from the shared Reader cache."""
     
@@ -946,7 +1006,7 @@ class ReaderAgent(BaseAgent):
                     cached,
                     operation="parser.parse",
                 )
-                return await self._annotate_detection(task, file_path, self._mark_cache_hit(adapted))
+                return await self._annotate_detection(task, file_path, self._refresh_mtime(self._mark_cache_hit(adapted), file_path))
     
         try:
             raw_result = await retry_async(
@@ -1144,6 +1204,50 @@ class ReaderAgent(BaseAgent):
             operation_name=f"reader_{operation}",
             return_exceptions=True,
         )
+
+    async def _execute_analyze(self, task: ReaderAgentTask, timer: OperationTimer, cancel_event: threading.Event) -> Dict[str, Any]:
+        """Parse (cache-aware, native formats included) and extract structure, requirements and contradiction candidates."""
+
+        if not task.files:
+            raise ReaderValidationError("Reader 'analyze' mode requires at least one file", {"mode": "analyze"})
+        plan = self.build_plan(task)
+        stage = await self._parse_files(task)
+        if stage.failed_count and task.fail_fast:
+            raise ReaderBatchError("Reader parse stage failed", {"stage": "parse", "errors": stage.error_dicts()},
+                                   failed_count=stage.failed_count, total_count=len(task.files))
+        documents = list(stage.items)
+        report: Dict[str, Any] = {"documents": [], "cross_document_candidates": [], "pair_checks": 0}
+        if documents:
+            report = await asyncio.to_thread(
+                self.structure.analyze_many, documents,
+                should_cancel=cancel_event.is_set, deadline_seconds=task.timeout_seconds,
+            )
+        reports = report["documents"][: self.max_result_documents]
+        succeeded = len(documents)
+        status = "ok" if not stage.failed_count and documents else ("partial" if succeeded else "error")
+        completed = timer.stop()
+        result: Dict[str, Any] = {
+            "status": status,
+            "operation": "reader_task",
+            "payload": json_safe({
+                "run_id": task.run_id, "plan": plan, "analysis": reports,
+                "cross_document_candidates": report["cross_document_candidates"],
+                "truncated_documents": max(0, len(report["documents"]) - len(reports)),
+            }),
+            "metadata": json_safe({
+                "mode": "analyze", "file_count": len(task.files), "succeeded": succeeded, "failed": stage.failed_count,
+                "pair_checks": report.get("pair_checks", 0), "engine_version": report.get("engine_version"),
+                "latency_ms": round(completed.elapsed_seconds * 1000.0, 3), "settings": self._settings_snapshot(),
+            }),
+            "warnings": dedupe_preserve_order(self._collect_warnings(documents)),
+            "timing": completed.to_dict(),
+        }
+        if stage.errors:
+            result["errors"] = [error.to_dict() for error in stage.errors]
+        if task.write_checkpoints:
+            self._write_checkpoint(task.run_id, "complete", result)
+        self._publish_reader_event("completed", {"run_id": task.run_id, "status": status, "metadata": result["metadata"]})
+        return result
 
     async def _execute_utility_mode(self, task: ReaderAgentTask, timer: OperationTimer) -> Dict[str, Any]:
         """Run detect / validate / compress / decompress / salvage / jobs, which bypass the parse pipeline."""
@@ -1758,6 +1862,9 @@ class ReaderAgent(BaseAgent):
             "modes": sorted(self.SUPPORTED_MODES),
             "settings": self._settings_snapshot(),
             "parser": self.parser.capabilities(),
+            "structure": self.structure.capabilities(),
+            "timeouts": {"task_field": "timeout_seconds", "cooperative_only": True, "cancel": "ReaderAgent.cancel(run_id)",
+                         "default_seconds": self.default_timeout_seconds},
             "recovery": self.recovery.capabilities(),
             "conversion": self.converter.describe(),
             "detection": self.detector.capabilities(),

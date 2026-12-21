@@ -7,6 +7,8 @@ from .parser_engine import ParserEngine, _HTMLTextExtractor
 from .reader_memory import ReaderMemoryPaths, ReaderMemoryEntry, ReaderMemory
 from .recovery_engine import RecoveryDecision, RecoveryEngineProfile, RecoveryEngine
 from .salvage_engine import SalvageReport, SalvageEngine
+from .native_formats import NativeFormatReader
+from .structure_engine import StructureEngine
 
 __all__ = [
     "ParserEngine",
@@ -36,6 +38,9 @@ __all__ = [
     "CompressionEngine",
     "SalvageReport",
     "SalvageEngine",
+    # Structure and native formats
+    "NativeFormatReader",
+    "StructureEngine",
 ]
 
 __version__ = "2.4.0"
