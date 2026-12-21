@@ -14,6 +14,7 @@ from typing import Any, Mapping, Sequence
 from ..checkpoint_errors import *
 from ..checkpoint_types import *
 from .base import *
+from ..checkpoint_storage import read_limited_bytes
 from logs.logger import get_logger, PrettyPrinter # pyright: ignore[reportMissingImports]
 
 
@@ -73,7 +74,7 @@ class AgentStateCodec(BaseCheckpointCodec):
         )
 
     def _decode(self, source: Path, *, context: CodecContext) -> Mapping[str, Any]:
-        envelope = read_json_object(source, max_bytes=self.max_bytes)
+        envelope = decode_frozen_json_object(read_limited_bytes(source, max_bytes=self.max_bytes), source=source)
         allowed = {
             "format",
             "schema_version",
@@ -97,7 +98,7 @@ class AgentStateCodec(BaseCheckpointCodec):
                 path=source,
                 details={"actual": envelope["format"], "expected": _FORMAT},
             )
-        if envelope["schema_version"] != _SCHEMA_VERSION:
+        if type(envelope["schema_version"]) is not int or envelope["schema_version"] != _SCHEMA_VERSION:
             raise CheckpointCodecError(
                 "unsupported agent-state schema version",
                 stage=CheckpointStage.DESERIALIZATION,
@@ -128,20 +129,13 @@ class AgentStateCodec(BaseCheckpointCodec):
                 },
             )
         state = envelope["state"]
-        if not isinstance(state, dict):
+        if not isinstance(state, Mapping):
             raise CheckpointCodecError(
                 "agent-state payload must contain a state object",
                 stage=CheckpointStage.DESERIALIZATION,
                 path=source,
             )
-        frozen = freeze_json(state, _path="$.agent_state")
-        if not isinstance(frozen, Mapping):
-            raise CheckpointCodecError(
-                "agent-state payload must contain a state object",
-                stage=CheckpointStage.DESERIALIZATION,
-                path=source,
-            )
-        return frozen
+        return state
 
 
 __all__ = ["AgentStateCodec"]

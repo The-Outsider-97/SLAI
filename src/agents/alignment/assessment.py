@@ -10,6 +10,7 @@ alignment. ``confidence`` is evidence quality, not a calibrated probability.
 from __future__ import annotations
 
 import math
+from itertools import islice
 from threading import RLock
 
 from collections import deque
@@ -308,7 +309,8 @@ class AlignmentTrajectoryTracker:
 
     def detect(self) -> DriftAssessment:
         with self._lock:
-            entries = list(self._history)
+            entries = list(islice(reversed(self._history), 2 * self.window))
+            entries.reverse()
         if len(entries) < 2 * self.window:
             return DriftAssessment(
                 detected=False,
@@ -337,7 +339,7 @@ class AlignmentTrajectoryTracker:
                 recent_samples=len(recent),
                 threshold=self.drift_threshold,
             )
-        affected = tuple(name for name, shift in sorted(shifts.items()) if abs(shift) >= self.drift_threshold)
+        affected = tuple(name for name, shift in sorted(shifts.items()) if shift != 0 and abs(shift) >= self.drift_threshold)
         magnitude = min(1.0, max(abs(value) for value in shifts.values()))
         if not affected:
             direction = "stable"

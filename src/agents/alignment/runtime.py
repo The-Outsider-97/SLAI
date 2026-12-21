@@ -240,12 +240,14 @@ class AlignmentSubsystem:
     def _explicit_evidence(self, payload: Mapping[str, Any]) -> List[AlignmentEvidence]:
         output: List[AlignmentEvidence] = []
         raw = payload.get("alignment_evidence", ())
-        if isinstance(raw, Mapping):
-            raw = [raw]
-        for item in _sequence(raw):
-            if not isinstance(item, Mapping):
-                continue
+        if raw is None:
+            raw = ()
+        elif isinstance(raw, (str, bytes, bytearray)) or not isinstance(raw, Sequence):
+            raw = (raw,)
+        for item in raw:
             try:
+                if not isinstance(item, Mapping):
+                    raise TypeError("evidence record must be a mapping")
                 output.append(AlignmentEvidence.from_mapping(item, default_source="task_context"))
             except (TypeError, ValueError) as exc:
                 logger.warning("Malformed alignment evidence requires review: %s", exc)
@@ -282,12 +284,14 @@ class AlignmentSubsystem:
         """
         output: List[AlignmentEvidence] = []
         raw = payload.get("delegated_evidence", ())
-        if isinstance(raw, Mapping):
-            raw = [raw]
-        for item in _sequence(raw):
-            if not isinstance(item, Mapping):
-                continue
+        if raw is None:
+            raw = ()
+        elif isinstance(raw, (str, bytes, bytearray)) or not isinstance(raw, Sequence):
+            raw = (raw,)
+        for item in raw:
             try:
+                if not isinstance(item, Mapping):
+                    raise TypeError("evidence record must be a mapping")
                 output.append(AlignmentEvidence.from_mapping(
                     item,
                     default_source=str(item.get("source") or "delegated_component"),
@@ -322,6 +326,12 @@ class AlignmentSubsystem:
                 raise TypeError("invalid_dynamic_constraint_result")
             details = list(_sequence(result.get("details", ())))
             violations = list(_sequence(result.get("violations", ())))
+            for field in ("details", "violations"):
+                entries = result.get(field)
+                if isinstance(entries, (str, bytes, bytearray)) or not isinstance(entries, Sequence):
+                    raise TypeError(f"invalid constraint result field {field}")
+            if "approved" in result and result["approved"] is not (not violations):
+                raise ValueError("inconsistent constraint result")
             if not details and not violations:
                 return [], {"available": False, "reason": "no_active_alignment_constraints", "result": dict(result)}
             score = 0.0 if violations else 1.0

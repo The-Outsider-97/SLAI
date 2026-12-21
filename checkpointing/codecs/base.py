@@ -198,7 +198,7 @@ def encode_json_object(value: Mapping[str, Any]) -> bytes:
     ).encode("utf-8")
 
 
-def decode_json_object(data: bytes, *, source: Path | None = None) -> dict[str, Any]:
+def decode_frozen_json_object(data: bytes, *, source: Path | None = None) -> Mapping[str, Any]:
     """Decode strict UTF-8 JSON, rejecting duplicates and non-finite values."""
 
     try:
@@ -235,7 +235,11 @@ def decode_json_object(data: bytes, *, source: Path | None = None) -> dict[str, 
         ) from exc
     if not isinstance(frozen, Mapping):
         raise CheckpointCodecError("codec JSON payload must contain an object", path=source)
-    thawed = thaw_json(frozen)
+    return frozen
+
+
+def decode_json_object(data: bytes, *, source: Path | None = None) -> dict[str, Any]:
+    thawed = thaw_json(decode_frozen_json_object(data, source=source))
     if not isinstance(thawed, dict):
         raise CheckpointCodecError("codec JSON payload must contain an object", path=source)
     return thawed
@@ -655,6 +659,7 @@ __all__ = [
     "StateLoadReport",
     "atomic_output_path",
     "decode_json_object",
+    "decode_frozen_json_object",
     "encode_json_object",
     "ensure_bounded_regular_file",
     "is_codec",

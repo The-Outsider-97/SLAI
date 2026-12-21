@@ -422,7 +422,7 @@ class AlignmentAgent(BaseAgent):
         payload = json_safe(value)
         effective_ttl = self.shared_ttl_seconds if ttl is None else ttl
 
-        def write() -> None:
+        def write() -> str:
             putter = getattr(self.shared_memory, "put", None)
             if callable(putter):
                 putter(
@@ -433,7 +433,7 @@ class AlignmentAgent(BaseAgent):
                     tags=list(tags or ()),
                     metadata={"agent": self.name, "agent_id": self.agent_id},
                 )
-                return
+                return key
             setter = getattr(self.shared_memory, "set", None)
             if not callable(setter):
                 raise AlignmentMemoryError(
@@ -441,10 +441,11 @@ class AlignmentAgent(BaseAgent):
                     context={"key": key},
                 )
             setter(key, payload, ttl=effective_ttl)
+            return key
 
         if self.fail_closed_on_shared_memory_error:
             try:
-                write()
+                return write()
             except AlignmentError:
                 raise
             except Exception as exc:
@@ -454,12 +455,11 @@ class AlignmentAgent(BaseAgent):
                     cause=exc,
                 ) from exc
         else:
-            self._run_optional_runtime_operation(
+            return self._run_optional_runtime_operation(
                 "telemetry",
                 "alignment.shared_memory.write",
                 write,
             )
-        return key
 
     def _shared_read(self, key: str, default: Any = None) -> Any:
         getter = getattr(self.shared_memory, "get", None)
@@ -543,6 +543,8 @@ class AlignmentAgent(BaseAgent):
             self.last_risk_assessment = dict(last_risk)
 
     def _persist_shared_runtime_state(self) -> None:
+        if not self.publish_to_shared_memory:
+            return
         self._shared_write(
             self.shared_state_key,
             {
@@ -697,7 +699,8 @@ class AlignmentAgent(BaseAgent):
             merged_context.update(dict(context))
         payload["context"] = merged_context
 
-        payload.setdefault("task_id", generate_identifier("align_task"))
+        if not payload.get("task_id"):
+            payload["task_id"] = generate_identifier("align_task")
         payload.setdefault("audit_id", generate_audit_id())
         payload.setdefault("sensitive_attributes", list(self.sensitive_attributes))
         payload.setdefault("enable_bias_detection", self.enable_bias_detection)
@@ -729,9 +732,6 @@ class AlignmentAgent(BaseAgent):
 
     def verify_alignment(self, task_data: Mapping[str, Any]) -> Dict[str, Any]:
         try:
-            if not self.enabled:
-                raise AlignmentStateError("AlignmentAgent is disabled by configuration.")
-            self._check_operation_budget()
             payload = self._normalize_task_payload(task_data)
             result = self._verify_alignment_impl(payload, record_trajectory=True)
             result["shared_memory_keys"] = self._publish_alignment_result(result)
@@ -756,6 +756,9 @@ class AlignmentAgent(BaseAgent):
         *,
         record_trajectory: bool,
     ) -> Dict[str, Any]:
+        if not self.enabled:
+            raise AlignmentStateError("AlignmentAgent is disabled by configuration.")
+        self._check_operation_budget()
         audit_id = str(payload.get("audit_id") or generate_audit_id())
         task_id = str(payload.get("task_id") or generate_identifier("align_task"))
 
@@ -812,7 +815,6 @@ class AlignmentAgent(BaseAgent):
                 payload["labels"] = labels
             payload = self._normalize_task_payload(payload)
 
-            self._check_operation_budget()
             result = self._verify_alignment_impl(payload, record_trajectory=True)
             correction = result["correction"]
             result["applied_correction"] = {
@@ -859,7 +861,6 @@ class AlignmentAgent(BaseAgent):
                 labels=payload.get("labels"),
                 task_context=payload,
             )
-        self._check_operation_budget()
         result = self._verify_alignment_impl(payload, record_trajectory=True)
         result["applied_correction"] = {
             "applied": False,
@@ -1005,7 +1006,7 @@ class AlignmentAgent(BaseAgent):
         )
         return {
             "approved": approved,
-            "requires_review": requires_review,
+            "requires_review": not approved,
             "decision": "approved" if approved else "review_required",
             "alignment_status": assessment.status.value,
             "alignment_score": assessment.aggregate_score,
