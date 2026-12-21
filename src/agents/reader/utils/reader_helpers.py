@@ -657,8 +657,13 @@ def parse_cache_key(file_path: str | Path, *, include_stat: bool = True) -> str:
     path = Path(file_path).expanduser()
     payload: Dict[str, Any] = {"action": "parse", "file": str(path)}
     if include_stat and path.exists() and path.is_file():
-        stat = path.stat()
-        payload.update({"size": stat.st_size, "mtime": stat.st_mtime})
+        # Content identity, not timestamps: an edit that keeps the size and restores the mtime must still miss the cache,
+        # and a touched but unchanged file must still hit it.
+        try:
+            payload.update({"size": path.stat().st_size, "sha256": sha256_file(path)})
+        except ReaderError:
+            stat = path.stat()
+            payload.update({"size": stat.st_size, "mtime": stat.st_mtime})
     return cache_key("reader", payload)
 
 

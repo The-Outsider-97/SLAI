@@ -2,7 +2,7 @@
 
 ## Overview
 
-The Spatial subsystem represents interpreted spatial state and computes geometry, coordinate transforms, spatial relations, neighborhood queries, collision/visibility information, occupancy and point-cloud alignment. [SpatialAgent](../spatial_agent.py) exposes these operations through a validated task facade. It does not interpret raw sensor modalities, choose routes, plan navigation or select avoidance actions.
+The Spatial subsystem represents interpreted spatial state and computes geometry, coordinate transforms, spatial relations, neighborhood queries, collision/visibility information, occupancy and point-cloud alignment. [SpatialAgent](../spatial_agent.py) exposes these operations through a validated task facade. It does not interpret raw sensor modalities or select avoidance actions. `path_plan` is a geometric query on an occupancy grid the caller supplies (it answers whether a collision-free grid path exists and returns it); deciding where to go and whether to follow a path stays with the Planning agent.
 
 The facade inherits `BaseAgent`, has constructor `SpatialAgent(shared_memory, agent_factory, config=None, *, checkpoint_manager=None)`, and is registered as `spatial`. `predict()` and `act()` are compatibility routes to structured spatial computation, not learned policies.
 
@@ -21,7 +21,8 @@ The facade inherits `BaseAgent`, has constructor `SpatialAgent(shared_memory, ag
 | [modules/calculations.py](modules/calculations.py) | `Calculations` | Vector distances/products, projections and geometric calculations |
 | [modules/mapping.py](modules/mapping.py) | `Mapping`, `MapRecord`, `AlignmentResult` | Map records, best-fit rigid alignment, ICP and point-cloud merging |
 | [world/geometry.py](world/geometry.py) | `AABB`, `OBB`, `Sphere`, `Ray`, `Segment`, `Plane`, `Triangle`, `Polygon`, `PointCloud`, `Mesh` | Validated primitive representations and intersection helpers |
-| [world/collision.py](world/collision.py) | `CollisionEngine`, `CollisionResult`, `MeshBVH` | Supported primitive tests and conservative mesh broad phase |
+| [world/collision.py](world/collision.py) | `CollisionEngine`, `CollisionResult`, `MeshBVH`, `mesh_distance`, `aabb_overlap_pairs` | Primitive tests, exact triangle-mesh contact and distance (array BVH, SAT narrow phase), all-pairs sweep-and-prune |
+| [world/planning.py](world/planning.py) | `PathPlan`, `plan_grid_path_2d`, `plan_grid_path_3d` | Deterministic A* on occupancy grids with expansion/deadline budgets and cancellation |
 | [world/topology.py](world/topology.py), [world/visibility.py](world/visibility.py) | `Topology`, `Frustum`, visibility helpers | Supported topological predicates and visibility/occlusion calculations |
 | [world/occupancy.py](world/occupancy.py) | `OccupancyGrid2D`, `VoxelGrid`, `OctreeOccupancy`, `TSDFVolume`, `ESDFVolume` | Grid/voxel probability and distance-field storage/update interfaces |
 
@@ -46,6 +47,7 @@ Default helper tolerances are absolute `1e-9`, relative `1e-9`, and angular `1e-
 | Inspection | `capabilities`, `status` | Operation policy and current state |
 | Entities | `upsert_entity`, `get_entity`, `remove_entity` | Normalize/register, retrieve or remove identified entities |
 | Geometry | `distance`, `bounds`, `collision`, `visibility` | Numeric distance, bounding representation, collision state or visible results |
+| Pairs and paths | `collision_pairs`, `path_plan` | All colliding pairs among many objects (bounded by `max_collision_objects`); a grid path with status `found`, `unreachable`, `budget_exhausted`, `deadline_exceeded`, `cancelled`, `start_blocked` or `goal_blocked` (bounded by `max_path_expansions` and `path_deadline_seconds`) |
 | Frames | `register_frame`, `set_frame_parent`, `set_frame_transform`, `remove_frame`, `resolve_transform` | Maintain frame relationships and resolve transforms |
 | Transforms | `transform_point`, `transform_vector`, `transform_pose`, `transform_crs` | Convert supplied coordinates using explicit frame/CRS information |
 | Relations/index | `relation`, `nearest`, `k_nearest`, `within_radius`, `within_bounds`, `relation_query` | Predicate and neighborhood results |
@@ -108,7 +110,7 @@ flowchart TD
     Publish --> Return[Return response]
 ```
 
-The index rebuilds lazily when the authoritative entity revision changes. Nearest queries use a balanced k-d tree; bounds queries use bounding-volume filters. The default subsystem memory is process-local and shared through `get_default_spatial_memory()`. Separately constructed facade/index objects must not be assumed to have isolated worlds. Low-level components accepting a `SpatialMemory` argument allow explicit ownership where supported.
+The index rebuilds lazily when the authoritative entity revision changes. Nearest queries use a k-d tree with bucketed leaves (median selection per level; results ordered by distance, then insertion order); bounds queries use bounding-volume filters. A rebuild is still complete per revision: measured at 5,000 entities an update plus nearest query takes about 2.8 ms (13.9 ms before the bucketed build), but there is no incremental update, so cost still grows with entity count. The default subsystem memory is process-local and shared through `get_default_spatial_memory()`. Separately constructed facade/index objects must not be assumed to have isolated worlds. Low-level components accepting a `SpatialMemory` argument allow explicit ownership where supported.
 
 ## Configuration
 
@@ -167,7 +169,7 @@ finally:
 
 Malformed requests raise Base validation errors; unsupported/disabled-by-policy operations raise `SpatialQueryError`. Geometry, frames, mapping, occupancy, topology and index failures use the corresponding `SpatialError` subclasses. Handler failures are recorded, a failure event is attempted, and the original exception is re-raised. Publication errors follow the configured failure policy.
 
-Collision semantics depend on the geometry pair. AABB, sphere and OBB pairs have dedicated tests; mesh/mesh uses candidate triangle bounds and marks `broad_phase_only=True`. A positive broad-phase result is not an exact mesh-intersection proof. For separated OBBs, the collision code reports an unavailable distance as NaN rather than an exact separation metric. Topological operations raise on unsupported pairs rather than silently substituting bounds semantics.
+Collision semantics depend on the geometry pair. AABB, sphere and OBB pairs have dedicated tests; mesh/mesh is exact by default: an array BVH selects candidate triangles and a 17-axis separating-axis test decides each pair, so `broad_phase_only=False` and `details` lists `intersecting_triangle_pairs`; surface-only contact is reported with `surface_contact_only`. Pass `exact=False` for the previous conservative candidate test (`broad_phase_only=True`, not a proof of intersection). Degenerate (zero-area) faces are ignored. Distances between separated meshes and boxes are exact (vertex-face and edge-edge). Exactness is within the collision tolerance and double precision; it is not a certificate of safe motion. Topological operations raise on unsupported pairs rather than silently substituting bounds semantics.
 
 ICP is iterative point-cloud registration, not full SLAM or global alignment certification. Occupancy/TSDF/ESDF classes provide storage and update operations; their presence does not imply a sensor-fusion pipeline or a complete distance-field reconstruction algorithm. Visibility and collision outputs do not certify safe motion.
 

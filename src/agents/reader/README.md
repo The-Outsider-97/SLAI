@@ -99,7 +99,7 @@ Every other extension (for example `.rtf`, `.odt`, `.xlsx`, `.pptx`, `.epub`, `.
 - **Output formats:** `txt`, `md`, `html`, `xml`, `json`, `csv`, all text renderings of the parsed content. There is no PDF/DOCX/XLSX writer and no format-preserving merge. Compression and optimisation are separate operations (see below), not output formats.
 - **Recovery** works on already-parsed text (null-byte and newline cleanup, then conservative token salvage). It does not repair damaged containers; that is `SalvageEngine`, which is opt-in (`salvage: true`). Reported confidence reflects character cleanliness, not readability.
 - **Persistence:** `ReaderAgent` stores checkpoints, results and caches in `shared_memory` (in-process). Nothing reads checkpoints back and nothing persists shared memory automatically, so that state is lost on restart. The one durable store is the job journal (`JobEngine`, opt-in via `durable: true`). Parse-cache keys use path, size and mtime, not content.
-- **Timeouts:** the agent has no per-task timeout or cancellation.
+- **Timeouts and cancellation:** a task may carry `timeout_seconds` (or the agent applies `reader_agent.default_timeout_seconds`, `0` = none); on expiry the run ends with `ReaderTimeoutError`. `cancel(run_id)` stops a run between work units. By default both are cooperative: structure analysis polls them, but a parser thread already inside a library call cannot be interrupted and finishes in the background. With `isolate: true` on the task (or `reader_agent.isolate_parsers`), each file is parsed in a worker process (`reader/isolation.py`) that is killed at the deadline or on `cancel`, so a stuck parser really stops and its memory is freed; `reader_agent.isolation_memory_limit_mb` optionally caps a worker's address space (Linux). Cost: one interpreter start per file (about 140 ms on the benchmark machine, versus 0.14 ms in-process for a small file), no retries for a killed worker, and a fresh `ParserEngine` from the configuration files (no shared in-memory caches). Results cross the process boundary as JSON (tuples arrive as lists); Reader errors keep their class and fields. A timeout that surfaces mid-pipeline is reported as `READER_TIMEOUT`, not as a cancellation.
 - **Interpreters:** tests pass on Python 3.10 and 3.13. `pyproject.toml` still declares `<3.13`.
 
 ## Foundations and capability engines
@@ -116,7 +116,14 @@ Everything here is opt-in: with default settings `ReaderAgent` behaves exactly a
 | Extract | `mode: decompress` | files extracted into a new directory; unsafe members, links and nested archives are skipped or listed, never followed |
 | Recover a damaged file | `mode: salvage`, or `salvage: true` on a normal task | repaired copy plus a report; in a pipeline the document keeps its original `source`, carries `metadata.salvage` and a `salvaged:<level>` warning, and the run is `partial` |
 | Survive interruption | `durable: true` on a convert or merge task; `mode: resume` with `job_id`; `mode: jobs` to list or inspect | finished artifacts are journaled; re-running the same task, or `resume`, redoes only what is missing, changed or failed |
+| Analyse structure | `mode: analyze` (optional `timeout_seconds`) | per file: sections, tables, requirements (mandatory / prohibited / recommended / permitted), quantities with unit conversion, cross-references, gaps, and contradiction *candidates* (leads, never verdicts); every item carries its source block id and an information state (`stated`, `inferred`, `uncertain`, `missing`; the raw text is counted separately). Cross-document candidates are listed. `limits` reports truncation, `max_candidates` and `max_pair_checks` |
 | Verify / annotate | `verify: true`, `detect: true` | each written artifact is validated before it is reported; parsed documents get `metadata.detection` |
+
+### SLAI native formats
+`.sldc`, `.sgeo`, `.sdrw` and `.spt` are read by their own loaders (`native_formats.py`), never by guessing at the archive. The package's declared media type decides what a file is, so a mis-named file is read as what it is with an `extension_mismatch` warning. `mode: detect` adds a `native` block: format, version, document id, revision, required features, and `read_mode` (`native`, `upgrade_in_memory` for older versions, or `refused` when the version is unknown or a required feature is not implemented here, because reading it would silently drop content). Text blocks keep their stable ids as character ranges, so a finding can be traced to the object, entity, slide shape or block it came from. Not read: embedded images and OCR, SPT animation timing, and encrypted SLDC without a key.
+
+### Parse cache
+The agent's parse cache is keyed by file size and SHA-256, with the modification time only as a fallback, so an edit that keeps the same timestamp can no longer be served stale.
 
 ### Result levels and honesty rules
 - **Salvage levels:** `full` (nothing lost), `partial` (format kept, some parts lost), `text_only` (only text recovered, layout and media gone), or `SalvageError` (nothing usable; the report is attached). When damage is detected but the lost parts cannot be listed, an `unverified_remainder` entry stops the level from claiming `full`. A repaired file is re-validated and discarded if it does not validate. Recovered documents are never written to the parse cache.
@@ -132,5 +139,6 @@ Everything here is opt-in: with default settings `ReaderAgent` behaves exactly a
 ### Tests
 ```
 python -m unittest tests.test_reader_hardening tests.test_reader_engines -v
+python -m pytest -q tests/test_reader_native_structure.py tests/test_reader_native_identification.py
 ```
 Each engine also has a self-test: `python -m src.agents.reader.<module>` (for example `python -m src.agents.reader.salvage_engine`).

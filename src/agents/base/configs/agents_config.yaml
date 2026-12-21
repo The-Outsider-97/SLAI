@@ -587,6 +587,7 @@ animation_agent:
   max_bound_scenes: 128
   max_result_objects: 2048
   max_result_samples: 128
+  max_result_findings: 200
   max_history_records: 128
   max_request_id_length: 128
   result_key_prefix: animation_agent.result
@@ -1354,6 +1355,12 @@ reader_agent:
   output_dir: output/reader
   default_output_format: txt
   max_concurrency: 4
+  # Per-task time budget in seconds; 0 disables it. A task may override it with timeout_seconds.
+  default_timeout_seconds: 0
+  # Parse each file in a killable worker process (a deadline or cancel then really stops a stuck parser). A task may set isolate.
+  isolate_parsers: false
+  # Address-space cap for a worker in MiB; 0 = none (not enforced on platforms without RLIMIT_AS).
+  isolation_memory_limit_mb: 0
   fail_fast: false
   dedupe_files: true
 
@@ -1713,6 +1720,13 @@ simulation_agent:
   store_request_payloads: true
   retain_full_results_in_sim_memory: false
 
+  # Opt-in reuse of stored results for identical, seeded runs of registered models (0 disables).
+  # A request must still pass options: {reuse: true}.
+  result_reuse_max_entries: 64
+
+  # perform_task adds an information_states block (stated / assumed / calculated / estimated) to its result.
+  include_information_states: true
+
   # Full trajectories remain outside SharedMemory by default.
   include_trajectory_in_shared_memory: false
   max_shared_trajectory_steps: 64
@@ -1777,6 +1791,9 @@ spatial_agent:
   max_query_results: 128
   max_result_items: 256
   max_obstacles: 512
+  max_collision_objects: 2048
+  max_path_expansions: 500000
+  path_deadline_seconds: 10.0
   max_points_per_request: 100000
   result_key_prefix: spatial_agent.result
   event_channel: spatial_agent.events

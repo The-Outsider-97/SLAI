@@ -85,3 +85,28 @@ class CommunicationUnitTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PayloadHandlingTests(unittest.TestCase):
+    """new_message validates and copies the payload exactly once; the checks must be as strict as before."""
+
+    def test_the_message_does_not_alias_the_callers_payload(self):
+        from src.communication.communication_types import new_message
+        payload = {'items': [1, 2], 'nested': {'k': 'v'}}
+        record = new_message('a', 'b', 'request', payload, session_id='s1')
+        payload['items'].append(3)
+        payload['nested']['k'] = 'changed'
+        self.assertEqual(record['payload'], {'items': [1, 2], 'nested': {'k': 'v'}})
+
+    def test_invalid_payloads_are_still_refused(self):
+        from src.communication.communication_types import new_message
+        for bad in ({'password': 'x'}, {'a': object()}, [1], {'x': 'y' * 300000}, {'n': float('nan')}, {1: 'x'}):
+            with self.subTest(bad=type(bad).__name__), self.assertRaises(ValueError):
+                new_message('a', 'b', 'request', bad, session_id='s1')
+
+    def test_invalid_identifiers_and_kinds_are_still_refused(self):
+        from src.communication.communication_types import new_message
+        with self.assertRaises(ValueError):
+            new_message('bad sender!', 'b', 'request', {}, session_id='s1')
+        with self.assertRaises(ValueError):
+            new_message('a', 'b', 'no-such-kind', {}, session_id='s1')

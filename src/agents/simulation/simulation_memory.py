@@ -10,9 +10,11 @@ from __future__ import annotations
 
 __version__ = "2.3.0"
 
+import copy
+import pickle
 import threading
 
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Optional
@@ -182,4 +184,59 @@ class SimulationMemory:
             }
 
 
-__all__ = ["SimulationMemory", "SimulationMemoryRecord"]
+class ResultReuseCache:
+    """Small LRU of finished runs keyed by a strict fingerprint of everything that determines them.
+
+    The cache keeps results only; it never decides whether a request may use one (the agent does, from the request and the
+    model's registration). Entries are stored as a private snapshot and every caller gets a fresh copy, so nobody can change what a later
+    request will receive. The snapshot is a pickle of this process's own result objects (never of outside data), which is several
+    times faster than a deep copy for long trajectories; a result that cannot be pickled falls back to a deep copy.
+    """
+
+    def __init__(self, max_entries: int) -> None:
+        self._max = max(0, int(max_entries))
+        self._entries: "OrderedDict[str, Any]" = OrderedDict()
+        self._lock = threading.Lock()
+        self.hits = 0
+        self.misses = 0
+        self.stores = 0
+
+    @property
+    def enabled(self) -> bool:
+        return self._max > 0
+
+    def get(self, key: str) -> Any:
+        with self._lock:
+            found = self._entries.get(key)
+            if found is None:
+                self.misses += 1
+                return None
+            self._entries.move_to_end(key)
+            self.hits += 1
+        kind, payload = found
+        return pickle.loads(payload) if kind == "p" else copy.deepcopy(payload)
+
+    def put(self, key: str, result: Any) -> None:
+        if not self.enabled:
+            return
+        try:
+            stored = ("p", pickle.dumps(result, protocol=pickle.HIGHEST_PROTOCOL))
+        except Exception:                                    # not picklable (a local callable in metadata, say): copy instead
+            stored = ("d", copy.deepcopy(result))
+        with self._lock:
+            self._entries[key] = stored
+            self._entries.move_to_end(key)
+            self.stores += 1
+            while len(self._entries) > self._max:
+                self._entries.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+
+    def stats(self) -> dict[str, int]:
+        with self._lock:
+            return {"entries": len(self._entries), "capacity": self._max, "hits": self.hits, "misses": self.misses, "stores": self.stores}
+
+
+__all__ = ["ResultReuseCache", "SimulationMemory", "SimulationMemoryRecord"]

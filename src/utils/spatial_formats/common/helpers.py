@@ -16,6 +16,7 @@ single numeric form should normalise before calling.
 import hashlib
 import json
 import math
+from copy import deepcopy
 from .errors import ValidationError, ResourceLimitError
 
 MAX_JSON_BYTES = 16 * 1024 * 1024
@@ -51,6 +52,26 @@ def finite(value, label: str = "number", *, limit: float = 1e12) -> float:
             context={"label": label, "limit": limit},
         )
     return float(value)
+
+
+def json_copy(value):
+    """Independent copy of plain data (dict, list, tuple, str, int, float, bool, None) several times faster than ``copy.deepcopy``.
+
+    Types are preserved exactly (a tuple stays a tuple), containers are never shared between the copy and the original, and
+    anything else (bytes, a subclass of dict, a custom object, ...) is handed to ``copy.deepcopy``, so no value is ever copied
+    differently than before. The difference from ``deepcopy`` is that a container reachable twice is copied twice instead of
+    once, which only matters for data that relied on aliasing inside one copied structure.
+    """
+    kind = type(value)
+    if kind is dict:
+        return {key: json_copy(child) for key, child in value.items()}
+    if kind is list:
+        return [json_copy(child) for child in value]
+    if kind is float or kind is int or kind is str or kind is bool or value is None:
+        return value
+    if kind is tuple:
+        return tuple([json_copy(child) for child in value])
+    return deepcopy(value)
 
 
 def bounded_int(value, label: str = "integer", *, minimum=None, maximum=None) -> int:

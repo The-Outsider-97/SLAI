@@ -14,9 +14,14 @@ from __future__ import annotations
 __version__ = "2.3.0"
 
 import copy
+import dataclasses
+import hashlib
 import inspect
 import math
 import secrets
+import threading
+import types
+import weakref
 import time
 import numpy as np
 
@@ -77,6 +82,72 @@ def to_json_safe(value: Any) -> Any:
 def stable_fingerprint(value: Any, *, algorithm: str = "sha256", length: int = 16) -> str:
     """Hash the NumPy-aware normalized value using SLAI's base hasher."""
     return _base_stable_fingerprint(to_json_safe(value), algorithm=algorithm, length=length)
+
+
+class NotFingerprintable(TypeError):
+    """A value has no canonical form, so no reuse decision may rest on it."""
+
+
+def strict_fingerprint(value: Any, *, length: int = 32) -> str:
+    """Hash a value only if every part of it has an exact canonical form; raise ``NotFingerprintable`` otherwise.
+
+    Unlike :func:`stable_fingerprint` this never falls back to ``repr`` or ``str`` for unknown objects: two different objects
+    that print alike must not share a key, because the key decides whether a stored result may stand in for a new run.
+    Accepted: None, bool, int, float (exact, via ``repr``), str, bytes, enums, mappings, sequences, sets, NumPy arrays and
+    scalars (dtype, shape and bytes) and dataclasses (by field, class name included).
+    """
+    digest = hashlib.sha256()
+
+    def feed(item: Any, depth: int = 0) -> None:
+        if depth > 64:
+            raise NotFingerprintable("value is nested too deeply")
+        if item is None or isinstance(item, (bool, int)):
+            digest.update(f"{type(item).__name__}:{item!r};".encode())
+        elif isinstance(item, float):
+            digest.update(f"float:{item!r};".encode())
+        elif isinstance(item, str):
+            digest.update(f"str:{len(item)}:".encode() + item.encode("utf-8", "surrogatepass") + b";")
+        elif isinstance(item, (bytes, bytearray)):
+            digest.update(f"bytes:{len(item)}:".encode() + bytes(item) + b";")
+        elif isinstance(item, Enum):
+            digest.update(f"enum:{type(item).__qualname__}:{item.name};".encode())
+        elif isinstance(item, np.ndarray):
+            if item.dtype == object:
+                raise NotFingerprintable("object arrays have no canonical form")
+            digest.update(f"ndarray:{item.dtype.str}:{item.shape}:".encode() + np.ascontiguousarray(item).tobytes() + b";")
+        elif isinstance(item, np.generic):
+            feed(item.item(), depth + 1)
+        elif is_dataclass(item) and not isinstance(item, type):
+            digest.update(f"dataclass:{type(item).__qualname__}{{".encode())
+            for field_ in dataclasses.fields(item):
+                digest.update(field_.name.encode() + b"=")
+                feed(getattr(item, field_.name), depth + 1)
+            digest.update(b"};")
+        elif isinstance(item, Mapping):
+            digest.update(f"map:{len(item)}{{".encode())
+            for key in sorted(item, key=lambda k: (type(k).__name__, repr(k))):
+                if not isinstance(key, (str, int, float, bool)):
+                    raise NotFingerprintable("mapping keys must be plain scalars")
+                feed(key, depth + 1)
+                feed(item[key], depth + 1)
+            digest.update(b"};")
+        elif isinstance(item, (set, frozenset)):
+            parts = []
+            for member in item:
+                sub = hashlib.sha256()
+                sub.update(strict_fingerprint(member).encode())
+                parts.append(sub.hexdigest())
+            digest.update(("set:" + ",".join(sorted(parts)) + ";").encode())
+        elif isinstance(item, (list, tuple)):
+            digest.update(f"{type(item).__name__}:{len(item)}[".encode())
+            for member in item:
+                feed(member, depth + 1)
+            digest.update(b"];")
+        else:
+            raise NotFingerprintable(f"{type(item).__qualname__} has no canonical form")
+
+    feed(value)
+    return digest.hexdigest()[:length]
 
 
 def normalize_seed(seed: Optional[int]) -> int:
@@ -359,6 +430,46 @@ def check_timeout(started_at: float, timeout_seconds: Optional[float], *, operat
         )
 
 
+_SIGNATURE_PLANS: "weakref.WeakKeyDictionary[Any, tuple[bool, frozenset[str]] | None]" = weakref.WeakKeyDictionary()
+_SIGNATURE_PLANS_BOUND: "weakref.WeakKeyDictionary[Any, tuple[bool, frozenset[str]] | None]" = weakref.WeakKeyDictionary()
+_SIGNATURE_LOCK = threading.Lock()
+
+
+def _signature_plan(function: Callable[..., Any]) -> tuple[bool, frozenset[str]] | None:
+    """``(accepts **kwargs, names accepted by keyword)`` for ``function``, or ``None`` when no signature can be read."""
+    try:
+        signature = inspect.signature(function)
+    except (TypeError, ValueError):
+        return None
+    parameters = signature.parameters.values()
+    if any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters):
+        return True, frozenset()
+    return False, frozenset(
+        parameter.name for parameter in parameters
+        if parameter.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+    )
+
+
+def _cached_plan(function: Callable[..., Any]) -> tuple[bool, frozenset[str]] | None:
+    """The plan for a plain function or a bound method, read once per function: a transition runs it every step.
+
+    Anything else (a callable object, ``functools.partial``, a builtin) is inspected on every call as before, because its
+    signature is not a property of one long-lived function object.
+    """
+    underlying = getattr(function, "__func__", function)
+    if not isinstance(underlying, types.FunctionType):
+        return _signature_plan(function)
+    table = _SIGNATURE_PLANS_BOUND if hasattr(function, "__func__") else _SIGNATURE_PLANS
+    try:
+        return table[underlying]
+    except KeyError:
+        pass
+    plan = _signature_plan(function)
+    with _SIGNATURE_LOCK:
+        table[underlying] = plan
+    return plan
+
+
 def invoke_with_supported_kwargs(function: Callable[..., Any], /, **kwargs: Any) -> Any:
     """Invoke an integration callable using only keyword arguments it accepts.
 
@@ -369,21 +480,11 @@ def invoke_with_supported_kwargs(function: Callable[..., Any], /, **kwargs: Any)
 
     if not callable(function):
         raise SimulationValidationError("integration target must be callable", context={"target_type": type(function).__name__})
-    try:
-        signature = inspect.signature(function)
-    except (TypeError, ValueError):
+    plan = _cached_plan(function)
+    if plan is None or plan[0]:
         return function(**kwargs)
-    accepts_var_kwargs = any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in signature.parameters.values())
-    if accepts_var_kwargs:
-        return function(**kwargs)
-    accepted = {
-        name: value
-        for name, value in kwargs.items()
-        if name in signature.parameters
-        and signature.parameters[name].kind
-        in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
-    }
-    return function(**accepted)
+    accepted_names = plan[1]
+    return function(**{name: value for name, value in kwargs.items() if name in accepted_names})
 
 
 def enum_value(value: Any) -> Any:
@@ -409,6 +510,8 @@ __all__ = [
     "rng_state_snapshot",
     "spawn_child_seeds",
     "stable_fingerprint",
+    "strict_fingerprint",
+    "NotFingerprintable",
     "state_element_count",
     "to_json_safe",
     "utc_now_iso",

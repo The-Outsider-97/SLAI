@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
+from .native_formats import NativeFormatReader
 from .utils.config_loader import get_config_section, load_global_config
 from .utils.reader_error import *
 from .utils.reader_helpers import *
@@ -164,6 +165,11 @@ _FORMATS: Tuple[FormatSpec, ...] = (
     _spec("ics", "specialized", "text/calendar", (".ics",), text=True),
     _spec("vcf", "specialized", "text/vcard", (".vcf",), text=True),
     _spec("sqlite", "specialized", "application/vnd.sqlite3", (".sqlite", ".sqlite3", ".db")),
+    # SLAI's own packages. They are ZIP containers told apart by their declared media type, never by extension alone.
+    _spec("sldc", "slai", "application/x-slai-sldc+zip", (".sldc",), container="zip", description="SLAI document container"),
+    _spec("sgeo", "slai", "application/x-slai-sgeo+zip", (".sgeo",), container="zip", description="SLAI 3D scene"),
+    _spec("sdrw", "slai", "application/x-slai-sdrw+zip", (".sdrw",), container="zip", description="SLAI 2D drawing"),
+    _spec("spt", "slai", "application/vnd.slai.spt+zip", (".spt",), container="zip", description="SLAI presentation"),
 )
 
 _BY_ID: Dict[str, FormatSpec] = {spec.format_id: spec for spec in _FORMATS}
@@ -181,6 +187,8 @@ _COMPATIBLE_GROUPS: Tuple[frozenset, ...] = (
 )
 
 _COMPRESSED_STREAMS = {"gzip", "bzip2", "xz"}
+_SLAI_MEDIA_TYPES = {spec.mime: spec.format_id for spec in _FORMATS if spec.family == "slai"}
+_NATIVE_IDS = frozenset(_SLAI_MEDIA_TYPES.values())
 _OLE_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _ZIP_SIGNATURES = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
 _ENCRYPTED_PACKAGE_MARKER = "EncryptedPackage".encode("utf-16-le")
@@ -206,7 +214,7 @@ _SIGNATURES: Tuple[Tuple[bytes, str], ...] = (
     (b"BEGIN:VCARD", "vcf"),
 )
 
-_KNOWN_CONFIG_KEYS = ("sniff_bytes", "ole_scan_bytes", "max_zip_entries", "max_zip_members_listed")
+_KNOWN_CONFIG_KEYS = ("sniff_bytes", "ole_scan_bytes", "max_zip_entries", "max_zip_members_listed", "native_identify_max_bytes")
 
 
 @dataclass(frozen=True)
@@ -231,8 +239,15 @@ class DetectionResult:
     members: Tuple[str, ...] = ()
     warnings: Tuple[str, ...] = ()
     capabilities: Mapping[str, bool] = field(default_factory=dict)
+    native: Optional[Mapping[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
+        data = self._base_dict()
+        if self.native is not None:
+            data["native"] = dict(self.native)
+        return data
+
+    def _base_dict(self) -> Dict[str, Any]:
         return {
             "name": self.name,
             "extension": self.extension,
@@ -270,6 +285,7 @@ class DetectionEngine:
         self.ole_scan_bytes = coerce_int(self.de_config.get("ole_scan_bytes"), 1024 * 1024, minimum=0)
         self.max_zip_entries = coerce_int(self.de_config.get("max_zip_entries"), 10_000, minimum=1)
         self.max_zip_members_listed = coerce_int(self.de_config.get("max_zip_members_listed"), 20, minimum=0)
+        self.native_identify_max_bytes = coerce_int(self.de_config.get("native_identify_max_bytes"), 256 * 1024 * 1024, minimum=0)
 
         # The parser is the single source of truth for what is readable. It is created lazily so
         # detection stays usable (and cheap) on its own.
@@ -452,6 +468,8 @@ class DetectionEngine:
                 info["format_id"] = "oxps"
         elif "FixedDocumentSequence.fdseq" in names_set:
             info["format_id"] = "xps"
+        elif mimetype in _SLAI_MEDIA_TYPES:
+            info["format_id"] = _SLAI_MEDIA_TYPES[mimetype]
         elif mimetype == "application/epub+zip":
             info["format_id"] = "epub"
         elif mimetype.startswith(_ODF):
@@ -755,7 +773,11 @@ class DetectionEngine:
         readable = self._readable_extensions()
         spec = _BY_ID.get(result.format_id)
         operations = self.operations_for(spec, readable=readable)
-        result = DetectionResult(**{**result.__dict__, "capabilities": operations})
+        native = None
+        if result.format_id in _NATIVE_IDS and not result.damaged and result.size_bytes <= self.native_identify_max_bytes:
+            raw = bytes(source) if isinstance(source, (bytes, bytearray)) else path.read_bytes()
+            native = NativeFormatReader().identify(raw, extension=result.extension or None)
+        result = DetectionResult(**{**result.__dict__, "capabilities": operations, "native": native})
         for warning in result.warnings:
             logger.debug("Detection warning for %s: %s", result.name or "<buffer>", warning)
         return build_success_result(

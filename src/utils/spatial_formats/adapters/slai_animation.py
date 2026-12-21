@@ -25,6 +25,9 @@ logger = get_logger("SGEO SLAI Animation Adapter")
 class SGEOAnimationAdapter:
     """Live, zero-copy reference to one authoritative SGEO scene."""
 
+    #: commits version-2 animation through ``set_animation(version=2)`` and validates it in ``validate_animation``
+    supports_animation_v2 = True
+
     def __init__(self, scene: Scene) -> None:
         if not isinstance(scene, Scene):
             raise TypeError("SGEOAnimationAdapter requires a native SGEO Scene")
@@ -95,6 +98,14 @@ class SGEOAnimationAdapter:
             max_iterations=max_iterations, tolerance=tolerance,
         )
 
+    def generate_joint_path_motion(self, end_effector, waypoints, *, expected_revision=None,
+                                   max_iterations=200, tolerance=1e-5):
+        """Delegate waypoint motion construction to SGEO's authoritative kernel."""
+        return self._scene.generate_joint_path_motion(
+            end_effector, waypoints, expected_revision=expected_revision,
+            max_iterations=max_iterations, tolerance=tolerance,
+        )
+
     def retarget_rig_motion(self, source_scene, source_clips, joint_map, *,
                             translation_scales=None):
         """Delegate synchronized retargeting proposals to the native SGEO scene."""
@@ -117,11 +128,11 @@ class SGEOAnimationAdapter:
 
     def solve_inverse_kinematics(self, end_effector, target, *,
                                  expected_revision=None, max_iterations=200,
-                                 tolerance=1e-5):
+                                 tolerance=1e-5, start=None):
         """Return an SGEO-produced IK proposal without mutating the scene."""
         return self._scene.solve_inverse_kinematics(
             end_effector, target, expected_revision=expected_revision,
-            max_iterations=max_iterations, tolerance=tolerance,
+            max_iterations=max_iterations, tolerance=tolerance, start=start,
         )
 
 

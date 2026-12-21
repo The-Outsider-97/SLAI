@@ -242,10 +242,11 @@ def _body(paragraphs, style, note=None):
             strike = "sngStrike" if merged.get("strike") else "noStrike"
             spacing = int(100*merged.get("letter_spacing",0))
             baseline = {"super": 30000, "sub": -25000}.get(merged.get("script"), 0)
+            baseline_attribute = f' baseline="{baseline}"' if baseline else ""   # a backslash inside an f-string expression is a SyntaxError before Python 3.12
             props = (f' u="{underline}" strike="{strike}" spc="{spacing}"'
                      f' lang="en-US" sz="{int(min(4000, max(1, size)) * 100)}"'
                      f' b="{int(bold)}" i="{int(merged.get("italic") is True)}"'
-                     f'{f" baseline=\"{baseline}\"" if baseline else ""} dirty="0"')
+                     f'{baseline_attribute} dirty="0"')
             inner = _color(merged.get("color"), "#172c25", merged.get("opacity", 1))
             if (run.get("style") or {}).get("highlight"):
                 inner += f'<a:highlight>{_color(run["style"]["highlight"], "#ffff00").replace("<a:solidFill>", "").replace("</a:solidFill>", "")}</a:highlight>'
@@ -297,10 +298,11 @@ def _text_shape(number, name, xfrm, geometry, fill, line, paragraphs, style, lin
     wrap = "none" if style.get("wrap") is False else "square"
     columns = int(style.get("columns", 1))
     cols = f' numCol="{columns}" spcCol="{_emu(style.get("column_gap", 18))}"' if columns > 1 else ""
+    body_note = note and (lambda feature, why: note(item or name, feature, "approximate", why))   # quotes nested in an f-string need Python 3.12
     return (f'<p:sp><p:nvSpPr><p:cNvPr id="{number}" name="{_clean(name)}" descr="{_clean(alt)}">{link}</p:cNvPr>'
             f'<p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>{xfrm}{_drawing_geometry(geometry)}'
             f'{fill or "<a:noFill/>"}{line}{effects}</p:spPr><p:txBody><a:bodyPr wrap="{wrap}"{cols} lIns="{left}" tIns="{top}" rIns="{right}" '
-            f'bIns="{bottom}" anchor="{anchor}"><a:{fit}/></a:bodyPr><a:lstStyle/>{_body(paragraphs, style, note and (lambda feature, why: note(item or name, feature, 'approximate', why)))}</p:txBody></p:sp>')
+            f'bIns="{bottom}" anchor="{anchor}"><a:{fit}/></a:bodyPr><a:lstStyle/>{_body(paragraphs, style, body_note)}</p:txBody></p:sp>')
 
 
 def _picture(number, command, raw, rel, link, alt, note=None):
@@ -449,10 +451,14 @@ def _item_shape(number, item, opacity_note=None):
         xs, ys = [p[0] for p in pts], [p[1] for p in pts]
         x, y = min(xs), min(ys)
         w, h = max(max(xs) - x, 0.01), max(max(ys) - y, 0.01)
-        body = "".join(f'<a:{k}>{"".join(f"<a:pt x=\"{_emu(px - x)}\" y=\"{_emu(py - y)}\"/>" for px, py in points)}</a:{k}>' if points else f"<a:{k}/>" for k, points in segments)
+        def _points(points):   # no backslash inside an f-string expression: it is a SyntaxError before Python 3.12
+            return "".join('<a:pt x="%s" y="%s"/>' % (_emu(px - x), _emu(py - y)) for px, py in points)
+
+        body = "".join(f"<a:{k}>{_points(points)}</a:{k}>" if points else f"<a:{k}/>" for k, points in segments)
         closed = any(k == "close" for k, _ in segments)
+        path_fill = "" if closed else ' fill="none"'
         geometry = ('<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="l" t="t" r="r" b="b"/><a:pathLst>'
-                    f'<a:path w="{_emu(w)}" h="{_emu(h)}"{"" if closed else " fill=\"none\""}>{body}</a:path></a:pathLst></a:custGeom>')
+                    f'<a:path w="{_emu(w)}" h="{_emu(h)}"{path_fill}>{body}</a:path></a:pathLst></a:custGeom>')
         if not closed:
             fill = ""
     xfrm = f'<a:xfrm><a:off x="{_emu(x)}" y="{_emu(y)}"/><a:ext cx="{_emu(w)}" cy="{_emu(h)}"/></a:xfrm>'

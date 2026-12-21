@@ -15,7 +15,6 @@ below are SGEO format limits, not application configuration defaults.
 """
 from __future__ import annotations
 
-from copy import deepcopy
 from math import isfinite
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -24,7 +23,7 @@ from ..common.errors import ConflictError, ReferenceError, ResourceLimitError, V
 from ..common.transforms import (compose, from_axis_angle, from_translation, from_scale,
                                  from_quaternion, unit_quaternion, slerp_quaternion,
                                  require_transform, invert_transform, transform_point)
-from ..common.helpers import cubic_hermite_value
+from ..common.helpers import cubic_hermite_value, json_copy
 from ..common.helpers import finite, vector
 from ..common.ids import require_canonical_id, require_id
 from .families import generate_geometry
@@ -120,7 +119,7 @@ def validate_animation(spec: dict, scene) -> dict:
                         raise ValidationError("animated parameter keyframe is outside its declared bounds")
                     if definition["type"] == "integer" and not float(value).is_integer():
                         raise ValidationError("integer animation keyframes require integral values")
-    return deepcopy(spec)
+    return json_copy(spec)
 
 
 
@@ -314,7 +313,7 @@ def validate_animation_v2(spec: dict, scene) -> dict:
     _validate_transitions(spec)
     _validate_events(spec, objects)
     _validate_choreographies(spec)
-    return deepcopy(spec)
+    return json_copy(spec)
 
 
 
@@ -371,7 +370,7 @@ def query_animation_events(scene, start, end, *, include_start=False) -> tuple:
         else:
             chosen = [e for e in markers if b <= e["time"] and (e["time"] <= a if include_start else e["time"] < a)]
             chosen.sort(key=lambda e: (-e["time"], e["id"]))
-        return tuple(deepcopy(chosen))
+        return tuple(json_copy(chosen))
 
 
 def _validate_choreographies(spec):
@@ -1361,9 +1360,9 @@ def solve_animation_constraints(scene, constraints: list, *, max_iterations: int
 def _sample_v2(track: dict, time: float):
     frames = track["keyframes"]
     if time <= frames[0]["time"]:
-        return deepcopy(frames[0]["value"])
+        return json_copy(frames[0]["value"])
     if time >= frames[-1]["time"]:
-        return deepcopy(frames[-1]["value"])
+        return json_copy(frames[-1]["value"])
     low, high = 0, len(frames) - 1
     while high - low > 1:
         mid = (low + high) // 2
@@ -1374,7 +1373,7 @@ def _sample_v2(track: dict, time: float):
     before, after = frames[low], frames[high]
     method = track.get("interpolation", "linear")
     if method == "step":
-        return deepcopy(before["value"])
+        return json_copy(before["value"])
     dt = after["time"] - before["time"]
     alpha = (time - before["time"]) / dt
     a, b = before["value"], after["value"]
@@ -1401,9 +1400,9 @@ def _sample_v2(track: dict, time: float):
 def _sample(track: dict, time: float):
     frames = track["keyframes"]
     if time <= frames[0]["time"]:
-        return deepcopy(frames[0]["value"])
+        return json_copy(frames[0]["value"])
     if time >= frames[-1]["time"]:
-        return deepcopy(frames[-1]["value"])
+        return json_copy(frames[-1]["value"])
     # Binary search avoids traversing long animation tracks on every query.
     low, high = 0, len(frames) - 1
     while high - low > 1:
@@ -1414,7 +1413,7 @@ def _sample(track: dict, time: float):
             high = mid
     first, second = frames[low], frames[high]
     if track.get("interpolation", "linear") == "step":
-        return deepcopy(first["value"])
+        return json_copy(first["value"])
     fraction = (time - first["time"]) / (second["time"] - first["time"])
     a, b = first["value"], second["value"]
     if track["property"] == "translation":
@@ -1437,8 +1436,11 @@ class EvaluatedScene:
 
     def __post_init__(self):
         object.__setattr__(self, "_index", MappingProxyType({obj["id"]: obj for obj in self._scene.objects}))
-        object.__setattr__(self, "_transforms", MappingProxyType(self._scene.world_transforms()))
-        object.__setattr__(self, "_bounds", MappingProxyType(self._scene.bounds_by_object()))
+        # Every EvaluatedScene is built from a private copy that evaluate_scene has just validated, so the matrices are computed
+        # once and the bounds reuse them; the public Scene queries would validate the whole scene again for each.
+        matrices = self._scene._world_matrices()
+        object.__setattr__(self, "_transforms", MappingProxyType(matrices))
+        object.__setattr__(self, "_bounds", MappingProxyType(self._scene._bounds_from(matrices)))
 
     def ids(self, *, include_hidden: bool = False) -> tuple[str, ...]:
         return tuple(oid for oid in self._index if include_hidden or oid not in self._hidden)
@@ -1458,7 +1460,7 @@ class EvaluatedScene:
         if found is None:
             raise ReferenceError("unknown evaluated object")
         return {"time": self.time, "revision": self.revision, "visible": object_id not in self._hidden,
-                "object": deepcopy(found), "world_transform": self.world_transform(object_id)}
+                "object": json_copy(found), "world_transform": self.world_transform(object_id)}
 
     def world_transform(self, object_id: str) -> tuple:
         if object_id not in self._transforms:

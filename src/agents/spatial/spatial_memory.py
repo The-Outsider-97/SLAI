@@ -41,6 +41,13 @@ class SpatialMemory:
         self._query_cache: OrderedDict[str, tuple[float, Any]] = OrderedDict()
         self._history: deque[dict[str, Any]] = deque(maxlen=self.max_history)
         self._entity_revision = 0
+        # Insertion rank per entity (the order ``list_entities`` yields) and a bounded log of which entity changed at which
+        # revision, so an index can apply a delta instead of rebuilding. A log that no longer reaches back far enough
+        # reports ``None`` and the caller rebuilds.
+        self.max_change_log = max(1, int(self.memory_config.get("max_change_log", 8192)))
+        self._order: dict[str, int] = {}
+        self._next_order = 0
+        self._change_log: deque[tuple[int, str]] = deque(maxlen=self.max_change_log)
         logger.info("Spatial Memory successfully initialized")
 
     @property
@@ -52,8 +59,12 @@ class SpatialMemory:
         if not isinstance(entity, SpatialEntity):
             raise SpatialValidationError("entity must be a SpatialEntity")
         with self._lock:
+            if entity.entity_id not in self._entities:
+                self._order[entity.entity_id] = self._next_order
+                self._next_order += 1
             self._entities[entity.entity_id] = entity
             self._entity_revision += 1
+            self._change_log.append((self._entity_revision, entity.entity_id))
             self._invalidate_query_cache_locked()
             self._record_locked("entity_upsert", {"entity_id": entity.entity_id, "revision": entity.revision})
             return entity
@@ -99,6 +110,8 @@ class SpatialMemory:
             entity = self._entities.pop(key, None)
             if entity is not None:
                 self._entity_revision += 1
+                self._order.pop(key, None)
+                self._change_log.append((self._entity_revision, key))
                 self._relationships = {
                     relation_key: relation
                     for relation_key, relation in self._relationships.items()
@@ -107,6 +120,31 @@ class SpatialMemory:
                 self._invalidate_query_cache_locked()
                 self._record_locked("entity_remove", {"entity_id": key})
             return entity
+
+    def entity_changes_since(self, revision: int) -> tuple[int, dict[str, tuple[SpatialEntity | None, int | None]]] | None:
+        """Return ``(current_revision, {entity_id: (entity or None, insertion_rank or None)})`` for every entity upserted or
+        removed after ``revision``, read atomically. ``None`` means the log no longer covers that revision (or it is not a
+        revision of this memory), so the caller must read everything with ``list_entities``."""
+        with self._lock:
+            current = self._entity_revision
+            if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0 or revision > current:
+                return None
+            if revision == current:
+                return current, {}
+            if not self._change_log or self._change_log[0][0] > revision + 1:
+                return None
+            ids = {entity_id for logged, entity_id in self._change_log if logged > revision}
+            return current, {entity_id: (self._entities.get(entity_id), self._order.get(entity_id)) for entity_id in ids}
+
+    def snapshot_entities(self, *, frame_id: str | None = None) -> tuple[int, tuple[tuple[SpatialEntity, int], ...]]:
+        """Atomically return ``(revision, ((entity, insertion_rank), ...))`` in ``list_entities`` order."""
+        with self._lock:
+            items = tuple(
+                (entity, self._order[entity_id])
+                for entity_id, entity in self._entities.items()
+                if frame_id is None or entity.frame_id == frame_id
+            )
+            return self._entity_revision, items
 
     def list_entities(self, *, frame_id: str | None = None) -> tuple[SpatialEntity, ...]:
         with self._lock:

@@ -9,6 +9,10 @@ reader:
     - .md
     - .json
     - .csv
+    - .sldc
+    - .sgeo
+    - .sdrw
+    - .spt
   supported_output_formats:
     - txt
     - md
@@ -259,3 +263,17 @@ salvage_engine:
   max_candidates: 4000
   # Re-validate every repaired file and discard it if it does not validate.
   validate_output: true
+
+structure_engine:
+  # Rule-based structure, requirement and contradiction-candidate extraction (reader mode "analyze").
+  max_content_chars: 5000000
+  max_items: 2000
+  # Upper bound on statement pairs compared for contradiction candidates.
+  max_pair_checks: 200000
+  # Candidate leads kept in total; analysis stops collecting beyond this and reports it in `limits`.
+  max_candidates: 2000
+  similarity_threshold: 0.6
+  relative_tolerance: 0.000001
+  sentence_max_chars: 1500
+  # Cancellation/deadline are polled once per this many work units.
+  check_every: 256

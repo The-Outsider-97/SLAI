@@ -34,6 +34,7 @@ from xml.etree import ElementTree as ET
 from .utils.config_loader import get_config_section, load_global_config
 from .utils.reader_error import *
 from .utils.reader_helpers import *
+from .native_formats import NativeFormatReader
 from .reader_memory import ReaderMemory
 from logs.logger import get_logger, PrettyPrinter # pyright: ignore[reportMissingImports]
 
@@ -97,7 +98,8 @@ class ParserEngine:
     _TEXT_EXTENSIONS = {".txt", ".md", ".html", ".xml", ".json", ".csv"}
     _STRUCTURED_TEXT_EXTENSIONS = {".html", ".xml", ".json", ".csv"}
     _DOCUMENT_EXTENSIONS = {".pdf", ".docx", ".doc"}
-    _PARSER_VERSION = "2.3.0"
+    _NATIVE_EXTENSIONS = {".sldc", ".sgeo", ".sdrw", ".spt"}
+    _PARSER_VERSION = "2.4.0"
 
     def __init__(self, memory: Optional[ReaderMemory] = None) -> None:
         self.config = load_global_config()
@@ -193,7 +195,12 @@ class ParserEngine:
             ".pdf": self._parse_pdf,
             ".docx": self._parse_docx,
             ".doc": self._parse_doc,
+            ".sldc": self._parse_native,
+            ".sgeo": self._parse_native,
+            ".sdrw": self._parse_native,
+            ".spt": self._parse_native,
         }
+        self._native = NativeFormatReader()
 
         logger.info("Parser Engine initialized with %s allowed extensions", len(self.allowed_extensions))
 
@@ -641,6 +648,30 @@ class ParserEngine:
         )
 
     # ------------------------------------------------------------------
+    # SLAI native formats (SLDC, SGEO, SDRW, SPT)
+    # ------------------------------------------------------------------
+
+    def _parse_native(self, path_info: ReaderPathInfo, raw_bytes: bytes) -> Dict[str, Any]:
+        """Read a SLAI native file with its own loader; ``blocks`` map text ranges back to the file's stable ids."""
+        native = self._native.read(path_info.extension, raw_bytes, source=str(path_info.path))
+        result = self._build_result(
+            path_info=path_info,
+            raw_bytes=raw_bytes,
+            content=native["content"],
+            parser_name=native["parser"],
+            content_type=native["content_type"],
+            encoding="utf-8",
+            warnings=native["warnings"],
+            parser_metadata={"native": native["native"], "blocks": native["blocks"]},
+        )
+        length = len(result["content"])
+        clipped = [{**block, "end": min(block["end"], length)} for block in native["blocks"] if block["start"] < length]
+        result["metadata"].setdefault("parser_metadata", {})["blocks"] = json_safe(clipped)
+        if len(clipped) < len(native["blocks"]):
+            result["warnings"] = dedupe_preserve_order([*result["warnings"], "native_blocks_truncated_with_content"])
+        return result
+
+    # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
     def _config_snapshot(self) -> Dict[str, Any]:
@@ -654,6 +685,7 @@ class ParserEngine:
             "pdf_enabled": self.enable_pdf,
             "pdf_backend": self.pdf_backend,
             "docx_enabled": self.enable_docx,
+            "native_formats": sorted(self._NATIVE_EXTENSIONS),
         }
 
     def parse(self, file_path: str | Path) -> Dict[str, Any]:
@@ -671,14 +703,16 @@ class ParserEngine:
                 "action": "parse",
                 "file": str(path_info.path),
                 "size": path_info.size_bytes,
-                "mtime": path_info.mtime,
+                "sha256": sha256_file(path_info.path),
                 "parser_version": self._PARSER_VERSION,
                 "config_snapshot": self._config_snapshot()
             }
             cached = self.memory.get_cache(cache_key_payload, namespace="parser")
             if cached is not None:
                 cached_result = dict(cached)
-                cached_result.setdefault("metadata", {})["cached"] = True
+                cached_metadata = cached_result.setdefault("metadata", {})
+                cached_metadata["cached"] = True
+                cached_metadata["mtime"] = path_info.mtime       # the key is content-based, so the timestamp is refreshed
                 return cached_result
     
         extension = path_info.extension
@@ -749,6 +783,7 @@ class ParserEngine:
             "pdf_backend": self.pdf_backend,
             "docx_enabled": self.enable_docx,
             "doc_enabled": self.enable_doc,
+            "native_formats": sorted(self._NATIVE_EXTENSIONS),
         }
 
 
