@@ -270,6 +270,8 @@ structure_engine:
   max_items: 2000
   # Upper bound on statement pairs compared for contradiction candidates.
   max_pair_checks: 200000
+  # Candidate leads kept in total; analysis stops collecting beyond this and reports it in `limits`.
+  max_candidates: 2000
   similarity_threshold: 0.6
   relative_tolerance: 0.000001
   sentence_max_chars: 1500

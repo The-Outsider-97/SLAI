@@ -186,3 +186,20 @@ def test_fingerprint_distinguishes_values_that_print_alike():
         strict_fingerprint(np.array([object()], dtype=object))
     with pytest.raises(NotFingerprintable):
         strict_fingerprint({(1, 2): 3})
+
+
+def test_cache_snapshots_are_private_and_unpicklable_results_still_work():
+    from src.agents.simulation.simulation_memory import ResultReuseCache
+
+    cache = ResultReuseCache(4)
+    plain = {"steps": [1.0, 2.0], "meta": {"k": "v"}}
+    cache.put("a", plain)
+    plain["steps"].append(3.0)                               # the caller keeps changing its own object
+    first = cache.get("a")
+    first["steps"].append(99.0)                              # and a reader changes the copy it received
+    assert cache.get("a") == {"steps": [1.0, 2.0], "meta": {"k": "v"}}
+
+    local = {"callback": (lambda: 1), "values": [1, 2]}      # a local lambda cannot be pickled: deep copy keeps it working
+    cache.put("b", local)
+    again = cache.get("b")
+    assert again["values"] == [1, 2] and again is not local and again["values"] is not local["values"]

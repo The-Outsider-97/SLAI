@@ -1,7 +1,7 @@
 """Reproducible workloads for the agent, native-format and kernel improvements (one JSON object on stdout).
 
 Usage:  PYTHONPATH=<checkout> python benchmarks/agents_intel/bench_core.py [section ...]
-Sections: transforms, animation, simulation, spatial, reader.  Every figure is a median over repeated runs with the 95th
+Sections: transforms, animation, simulation, spatial, reader, motion, simulation_reuse, communication.  Every figure is a median over repeated runs with the 95th
 percentile next to it; workload sizes are part of the output so before/after files stay comparable.  A section that needs a
 capability the checkout does not have reports ``"unavailable"`` instead of failing.
 """
@@ -181,13 +181,135 @@ def spatial() -> dict:
 
 
 def reader() -> dict:
-    return {"unavailable": "measured by bench_reader.py"}
+    """Parse, analysis and native-format reading on a generated 300-requirement specification (about 70 KB)."""
+    import os
+    import tempfile
+    out = {}
+    lines = ["# Subsystem Specification", ""]
+    for section in range(1, 31):
+        lines += [f"## {section} Requirements group {section}", ""]
+        for item in range(10):
+            lines.append(f"The unit {section}.{item} shall deliver at least {5 + item} L/min at {20 + section} \u00b0C and shall not exceed {30 + item} bar. See Section {max(1, section - 1)}.")
+        lines.append("")
+    text = "\n".join(lines)
+    out["workload"] = {"requirements": 300, "bytes": len(text.encode())}
+    from src.agents.reader.parser_engine import ParserEngine
+    parser = ParserEngine()
+    with tempfile.TemporaryDirectory() as folder:
+        counter = iter(range(10**6))
+
+        def cold():                                       # a new file every call, so the parse cache cannot answer
+            path = os.path.join(folder, f"spec{next(counter)}.md")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(text + f"\n<!-- {path} -->\n")
+            return parser.parse(path)
+
+        out["parse_cold"] = timed(cold, 15, 2)
+        warm_path = os.path.join(folder, "warm.md")
+        with open(warm_path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        parser.parse(warm_path)
+        out["parse_cache_hit"] = timed(lambda: parser.parse(warm_path), 30, 2)
+        parsed = parser.parse(warm_path)
+        try:
+            from src.agents.reader.structure_engine import StructureEngine
+            engine = StructureEngine()
+            report = engine.analyze(parsed)
+            out["analyze"] = {**timed(lambda: engine.analyze(parsed), 10, 1), "peak_mib": peak_mib(lambda: engine.analyze(parsed))}
+            out["analyze"]["requirements_found"] = len(report.get("requirements", []))
+        except ImportError as error:
+            out["analyze"] = {"unavailable": f"capability absent: {error}"}
+        try:
+            from src.agents.reader.native_formats import NativeFormatReader
+            from src.utils.sgeo import SGEODocument
+            scene = SGEODocument.new("Bench", unit="m")
+            for i in range(300):
+                scene.add_box(width=1, depth=1, height=1, name=f"Box {i}", position=(i, 0, 0))
+            path = os.path.join(folder, "scene.sgeo")
+            scene.save(path)
+            raw = open(path, "rb").read()
+            native = NativeFormatReader()
+            out["native_read_sgeo_300_objects"] = {**timed(lambda: native.read(".sgeo", raw, source=path), 10, 1), "bytes": len(raw)}
+            out["native_identify_sgeo"] = timed(lambda: native.identify(raw), 30, 2)
+        except ImportError as error:
+            out["native_read_sgeo_300_objects"] = {"unavailable": f"capability absent: {error}"}
+    return out
 
 
-SECTIONS = {"transforms": transforms, "animation": animation, "simulation": simulation, "spatial": spatial, "reader": reader}
+def motion() -> dict:
+    """Motion plausibility analysis over 100 objects x 600 samples (vectorised); absent before this work."""
+    import numpy as np
+    try:
+        from src.agents.animations.motion_analysis import analyze_motion
+    except ImportError as error:
+        return {"unavailable": f"capability absent: {error}"}
+    rng = np.random.default_rng(11)
+    t = np.arange(600) * (1 / 60)
+    objects, transforms_ = 100, np.zeros((600, 100, 16))
+    transforms_[:, :, [0, 5, 10, 15]] = 1.0
+    transforms_[:, :, 3:12:4] = np.cumsum(rng.normal(0, 0.02, size=(600, 100, 3)), axis=0)
+    ids = [f"o{i}" for i in range(objects)]
+    out = {"workload": "100 objects x 600 samples"}
+    out["analyze_motion"] = {**timed(lambda: analyze_motion(t, ids, transforms_, limits={"max_speed": 5.0}), 10, 1),
+                             "peak_mib": peak_mib(lambda: analyze_motion(t, ids, transforms_, limits={"max_speed": 5.0}))}
+    return out
+
+
+def simulation_reuse() -> dict:
+    """A repeated, seeded, registered rollout: executed each time before this work, served from the opt-in cache after."""
+    from src.agents.agent_factory import AgentFactory
+    from src.agents.collaborative.shared_memory import SharedMemory
+    from src.agents.simulation import CallableSimulationModel, SimulationRequest
+    from src.agents.simulation_agent import SimulationAgent
+    agent = SimulationAgent(SharedMemory(), AgentFactory())
+
+    def transition(state, action, parameters, rng, dt):
+        return state * (1.0 - parameters.get("rate", 0.1) * dt) + (action or 0)
+
+    import numpy as np
+    matrix = np.eye(32) + 0.01 * np.random.default_rng(1).standard_normal((32, 32))
+
+    def implicit_step(state, action, parameters, rng, dt):          # one 32x32 linear solve per step: a model whose steps cost something
+        return np.linalg.solve(matrix, state) * (1.0 - parameters.get("rate", 0.1) * dt) + (action or 0)
+
+    agent.register_model(CallableSimulationModel(transition, model_id="decay", version="1"))
+    agent.register_model(CallableSimulationModel(implicit_step, model_id="implicit", version="1"))
+
+    def run(model_id, state, reuse):
+        request = SimulationRequest(initial_state=state, actions=[0.0] * 2000, parameters={"rate": 0.1}, seed=7, time_step=0.01)
+        return agent.simulate({"operation": "rollout", "simulation": request, "model_id": model_id, "options": {"reuse": reuse}})
+
+    out = {"workload": "rollout, 2000 steps, seeded, repeated with identical inputs"}
+    for label, model_id, state in (("scalar_model", "decay", 10.0), ("linear_solve_model", "implicit", np.ones(32))):
+        out[f"{label}_executed_each_time"] = timed(lambda: run(model_id, state, False), 8, 1)
+        try:
+            run(model_id, state, True)
+            out[f"{label}_served_from_cache"] = timed(lambda: run(model_id, state, True), 20, 1)
+        except Exception as error:
+            out[f"{label}_served_from_cache"] = {"unavailable": f"capability absent: {type(error).__name__}"}
+    out["cache"] = agent.capabilities().get("result_reuse")
+    return out
+
+
+def communication() -> dict:
+    """Building and validating one protected-channel message (payload checked and copied) at three payload sizes."""
+    from src.communication.communication_types import new_message
+
+    def payload(n):
+        return {"items": [{"id": i, "text": "x" * 40, "vals": [1.5, 2.5, 3.5]} for i in range(n)]}
+
+    out = {}
+    for n in (5, 100, 400):
+        body = payload(n)
+        out[f"new_message_{len(json.dumps(body))}_bytes"] = timed(lambda: new_message("a", "b", "request", body, session_id="s1"), 300, 10)
+    return out
+
+
+SECTIONS = {"transforms": transforms, "animation": animation, "simulation": simulation, "spatial": spatial, "reader": reader,
+            "motion": motion, "simulation_reuse": simulation_reuse, "communication": communication}
 
 if __name__ == "__main__":
-    wanted = sys.argv[1:] or [name for name in SECTIONS if name != "reader"]
+    wanted = sys.argv[1:] or list(SECTIONS)
     report = {"python": platform.python_version(), "machine": platform.machine(), "platform": platform.system()}
     for name in wanted:
         try:

@@ -11,6 +11,7 @@ from __future__ import annotations
 __version__ = "2.3.0"
 
 import copy
+import pickle
 import threading
 
 from collections import OrderedDict, deque
@@ -187,7 +188,9 @@ class ResultReuseCache:
     """Small LRU of finished runs keyed by a strict fingerprint of everything that determines them.
 
     The cache keeps results only; it never decides whether a request may use one (the agent does, from the request and the
-    model's registration). Entries are returned as deep copies so a caller cannot change what a later request will receive.
+    model's registration). Entries are stored as a private snapshot and every caller gets a fresh copy, so nobody can change what a later
+    request will receive. The snapshot is a pickle of this process's own result objects (never of outside data), which is several
+    times faster than a deep copy for long trajectories; a result that cannot be pickled falls back to a deep copy.
     """
 
     def __init__(self, max_entries: int) -> None:
@@ -210,12 +213,16 @@ class ResultReuseCache:
                 return None
             self._entries.move_to_end(key)
             self.hits += 1
-            return copy.deepcopy(found)
+        kind, payload = found
+        return pickle.loads(payload) if kind == "p" else copy.deepcopy(payload)
 
     def put(self, key: str, result: Any) -> None:
         if not self.enabled:
             return
-        stored = copy.deepcopy(result)
+        try:
+            stored = ("p", pickle.dumps(result, protocol=pickle.HIGHEST_PROTOCOL))
+        except Exception:                                    # not picklable (a local callable in metadata, say): copy instead
+            stored = ("d", copy.deepcopy(result))
         with self._lock:
             self._entries[key] = stored
             self._entries.move_to_end(key)

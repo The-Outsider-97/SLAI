@@ -166,13 +166,14 @@ class StructureEngine:
 
     def __init__(self) -> None:
         section = get_config_section("structure_engine") or {}
-        known = {"max_content_chars", "max_items", "max_pair_checks", "similarity_threshold", "relative_tolerance", "sentence_max_chars", "check_every"}
+        known = {"max_content_chars", "max_items", "max_pair_checks", "max_candidates", "similarity_threshold", "relative_tolerance", "sentence_max_chars", "check_every"}
         unknown = sorted(set(section) - known)
         if unknown:
             logger.warning("structure_engine ignores unknown config keys: %s", unknown)
         self.max_content_chars = coerce_int(section.get("max_content_chars", 5_000_000), 5_000_000, minimum=1_000)
         self.max_items = coerce_int(section.get("max_items", 2000), 2000, minimum=1)
         self.max_pair_checks = coerce_int(section.get("max_pair_checks", 200_000), 200_000, minimum=1)
+        self.max_candidates = coerce_int(section.get("max_candidates", 2000), 2000, minimum=1)
         self.similarity_threshold = min(1.0, max(0.1, coerce_float(section.get("similarity_threshold", 0.6), 0.6)))
         self.relative_tolerance = max(0.0, coerce_float(section.get("relative_tolerance", 1e-6), 1e-6))
         self.sentence_max_chars = coerce_int(section.get("sentence_max_chars", 1500), 1500, minimum=100)
@@ -188,7 +189,7 @@ class StructureEngine:
             "contradiction_kinds": ["numeric_mismatch", "bound_conflict", "modal_conflict"],
             "method": "rule-based text analysis; candidates are leads to verify, not verdicts",
             "limits": {"max_content_chars": self.max_content_chars, "max_items": self.max_items, "max_pair_checks": self.max_pair_checks,
-                       "similarity_threshold": self.similarity_threshold},
+                       "max_candidates": self.max_candidates, "similarity_threshold": self.similarity_threshold},
         }
 
     def analyze(self, document: Mapping[str, Any], *, should_cancel: Optional[Callable[[], bool]] = None,
@@ -213,7 +214,7 @@ class StructureEngine:
 
         reports = [self._analyze_one(doc, tick) for doc in documents]
         statements = [s for report in reports for s in report.pop("_statements")]
-        candidates, checks = self._contradictions(statements, tick)
+        candidates, checks, pair_limits = self._contradictions(statements, tick)
         # candidates are attached to the report of the document holding the first statement and listed again across documents
         by_document: Dict[str, List[Dict[str, Any]]] = {}
         for candidate in candidates:
@@ -225,7 +226,7 @@ class StructureEngine:
             report["contradiction_candidates"] = list(unique.values())[: self.max_items]
             report["information_states"]["inferred"] += len(report["contradiction_candidates"])
         cross = [c for c in candidates if c["a"]["source"]["document"] != c["b"]["source"]["document"]]
-        return {"documents": reports, "cross_document_candidates": cross[: self.max_items], "pair_checks": checks,
+        return {"documents": reports, "cross_document_candidates": cross[: self.max_items], "pair_checks": checks, "limits": pair_limits,
                 "engine_version": __version__, "elapsed_seconds": round(time.monotonic() - started, 6)}
 
     # ----------------------------------------------------------------- one document
@@ -542,7 +543,7 @@ class StructureEngine:
 
     # ------------------------------------------------------------- contradictions
 
-    def _contradictions(self, statements: List[Dict[str, Any]], tick) -> Tuple[List[Dict[str, Any]], int]:
+    def _contradictions(self, statements: List[Dict[str, Any]], tick) -> Tuple[List[Dict[str, Any]], int, List[str]]:
         index: Dict[str, List[int]] = {}
         for position, statement in enumerate(statements):
             for token in statement["tokens"]:
@@ -551,6 +552,7 @@ class StructureEngine:
         candidates: List[Dict[str, Any]] = []
         seen: Dict[str, int] = {}
         checks = 0
+        limits: List[str] = []
         for postings in index.values():
             if len(postings) > 400:                           # a word in nearly every sentence says nothing about similarity
                 continue
@@ -561,7 +563,8 @@ class StructureEngine:
                 tick()
                 checks += 1
                 if checks > self.max_pair_checks:
-                    return candidates, checks
+                    limits.append(f"pair_check_budget_exhausted_at_{self.max_pair_checks}")
+                    return candidates, checks, limits
                 a, b = statements[i], statements[j]
                 if a["text"] == b["text"] or not a["tokens"] or not b["tokens"]:
                     continue
@@ -573,7 +576,10 @@ class StructureEngine:
                 for found in self._compare(a, b, similarity):
                     found["id"] = _stable_id("cand", f"{found['kind']} {a['text'][:60]} {b['text'][:60]}", seen)
                     candidates.append(found)
-        return candidates, checks
+                if len(candidates) >= self.max_candidates:      # more leads than anyone can review: stop here and say so
+                    limits.append(f"contradiction_candidates_capped_at_{self.max_candidates}")
+                    return candidates, checks, limits
+        return candidates, checks, limits
 
     def _compare(self, a: Dict[str, Any], b: Dict[str, Any], similarity: float) -> Iterable[Dict[str, Any]]:
         confidence = "medium" if similarity >= 0.8 and not (a["hedged"] or b["hedged"]) else "low"

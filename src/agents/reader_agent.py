@@ -1236,10 +1236,10 @@ class ReaderAgent(BaseAgent):
             }),
             "metadata": json_safe({
                 "mode": "analyze", "file_count": len(task.files), "succeeded": succeeded, "failed": stage.failed_count,
-                "pair_checks": report.get("pair_checks", 0), "engine_version": report.get("engine_version"),
+                "pair_checks": report.get("pair_checks", 0), "limits": list(report.get("limits", [])), "engine_version": report.get("engine_version"),
                 "latency_ms": round(completed.elapsed_seconds * 1000.0, 3), "settings": self._settings_snapshot(),
             }),
-            "warnings": dedupe_preserve_order(self._collect_warnings(documents)),
+            "warnings": dedupe_preserve_order(list(self._collect_warnings(documents)) + list(report.get("limits", []))),
             "timing": completed.to_dict(),
         }
         if stage.errors:

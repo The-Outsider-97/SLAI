@@ -343,3 +343,27 @@ def test_agent_parse_cache_does_not_serve_stale_text(agent, tmp_path):
     os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
     two = agent.perform_task({"mode": "parse", "files": [str(path)], "include_content": True, "include_documents": True, "write_checkpoints": False})
     assert "first version" in str(one["payload"]) and "other version" in str(two["payload"]) and "first version" not in str(two["payload"])
+
+
+def test_candidate_budget_stops_collection_and_says_so(tmp_path):
+    lines = ["# Spec", ""]
+    for i in range(60):
+        lines.append(f"The unit {i} shall deliver exactly {5 + i % 7} L/min at nominal load.")
+    path = tmp_path / "many.md"
+    path.write_text("\n".join(lines), encoding="utf-8")
+    engine = StructureEngine()
+    engine.max_candidates = 25
+    result = engine.analyze_many([ParserEngine().parse(str(path))])
+    assert "contradiction_candidates_capped_at_25" in result["limits"]
+    assert len(result["documents"][0]["contradiction_candidates"]) <= 25
+    full = StructureEngine().analyze_many([ParserEngine().parse(str(path))])
+    assert not any(item.startswith("contradiction_candidates_capped") for item in full["limits"]) or len(full["documents"][0]["contradiction_candidates"]) >= 25
+
+
+def test_pair_check_budget_is_reported():
+    engine = StructureEngine()
+    engine.max_pair_checks = 5
+    docs = [{"content": "\n".join(f"The valve {i} shall close within {i + 1} s on every cycle." for i in range(20)),
+             "metadata": {"path": "mem.txt"}}]
+    result = engine.analyze_many(docs)
+    assert any(item.startswith("pair_check_budget_exhausted_at_5") for item in result["limits"])
