@@ -570,7 +570,7 @@ class CompressionEngine:
             writer = pypdf.PdfWriter(clone_from=reader)
             for page in writer.pages:
                 page.compress_content_streams()
-            writer.compress_identical_objects(remove_identicals=True, remove_orphans=True)
+            writer.compress_identical_objects()
             with staged.open("wb") as handle:
                 writer.write(handle)
         except CompressionError:
