@@ -51,7 +51,11 @@ def det3(m) -> float:
     )
 
 
-def require_transform(values) -> tuple[float, ...]:
+_LIMIT = 1e12   # the bound ``finite`` applies to every component
+
+
+def _require_transform_general(values) -> tuple[float, ...]:
+    """The reference validation, for anything that is not already a tuple of 16 floats (lists, ints, bad input)."""
     out = vector(values, 16, "transform")
     for index, target in ((12, 0.0), (13, 0.0), (14, 0.0), (15, 1.0)):
         if abs(out[index] - target) > 1e-10:
@@ -71,6 +75,43 @@ def require_transform(values) -> tuple[float, ...]:
     if abs(det3(normalized)) < 1e-12:
         raise ValidationError("singular spatial transform")
     return out
+
+
+def require_transform(values) -> tuple[float, ...]:
+    """Validate a flat row-major 4x4 affine transform and return it as a tuple of floats.
+
+    Validation is the same as ``_require_transform_general``; a tuple or list of 16 floats (what every transform SGEO produces or
+    stores already is, and by far the commonest input) takes a path that avoids the per-component helper calls and the temporary tuples. The
+    result is a tuple of the same floats (the input itself when it already is a tuple, which is immutable).
+    """
+    kind = type(values)
+    if kind is list:      # scene objects store their transform as a list
+        values = tuple(values)
+    elif kind is not tuple:
+        return _require_transform_general(values)
+    if len(values) != 16:
+        return _require_transform_general(values)
+    for v in values:
+        if type(v) is not float or not -_LIMIT <= v <= _LIMIT:   # NaN fails the range test, so it is rejected here as well
+            return _require_transform_general(values)
+    m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15 = values
+    if abs(m12) > 1e-10:
+        raise ValidationError("only affine homogeneous transforms are supported", context={"index": 12})
+    if abs(m13) > 1e-10:
+        raise ValidationError("only affine homogeneous transforms are supported", context={"index": 13})
+    if abs(m14) > 1e-10:
+        raise ValidationError("only affine homogeneous transforms are supported", context={"index": 14})
+    if abs(m15 - 1.0) > 1e-10:
+        raise ValidationError("only affine homogeneous transforms are supported", context={"index": 15})
+    scale = max(abs(m0), abs(m1), abs(m2), abs(m4), abs(m5), abs(m6), abs(m8), abs(m9), abs(m10))
+    if scale == 0.0:
+        raise ValidationError("singular spatial transform")
+    # Every normalised linear entry has magnitude <= 1, so the "linear part overflows" test of the reference cannot fire.
+    n0, n1, n2, n4, n5, n6, n8, n9, n10 = (m0 / scale, m1 / scale, m2 / scale, m4 / scale, m5 / scale,
+                                           m6 / scale, m8 / scale, m9 / scale, m10 / scale)
+    if abs(n0 * (n5 * n10 - n6 * n9) - n1 * (n4 * n10 - n6 * n8) + n2 * (n4 * n9 - n5 * n8)) < 1e-12:
+        raise ValidationError("singular spatial transform")
+    return values
 
 
 def require_transform2d(values) -> tuple[float, ...]:
@@ -106,9 +147,15 @@ def require_transform2d(values) -> tuple[float, ...]:
 
 def compose(left, right) -> tuple[float, ...]:
     a, b = require_transform(left), require_transform(right)
-    return require_transform(tuple(
-        sum(a[4 * r + k] * b[4 * k + c] for k in range(4))
-        for r in range(4) for c in range(4)
+    a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15 = a
+    b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15 = b
+    # Each entry is still the builtin ``sum`` of the four products, as before: ``sum`` is what fixes the order of the additions
+    # and, from Python 3.12, compensates them, so the result is the same bit for bit on every interpreter.
+    return require_transform((
+        sum((a0*b0, a1*b4, a2*b8, a3*b12)), sum((a0*b1, a1*b5, a2*b9, a3*b13)), sum((a0*b2, a1*b6, a2*b10, a3*b14)), sum((a0*b3, a1*b7, a2*b11, a3*b15)),
+        sum((a4*b0, a5*b4, a6*b8, a7*b12)), sum((a4*b1, a5*b5, a6*b9, a7*b13)), sum((a4*b2, a5*b6, a6*b10, a7*b14)), sum((a4*b3, a5*b7, a6*b11, a7*b15)),
+        sum((a8*b0, a9*b4, a10*b8, a11*b12)), sum((a8*b1, a9*b5, a10*b9, a11*b13)), sum((a8*b2, a9*b6, a10*b10, a11*b14)), sum((a8*b3, a9*b7, a10*b11, a11*b15)),
+        sum((a12*b0, a13*b4, a14*b8, a15*b12)), sum((a12*b1, a13*b5, a14*b9, a15*b13)), sum((a12*b2, a13*b6, a14*b10, a15*b14)), sum((a12*b3, a13*b7, a14*b11, a15*b15)),
     ))
 
 
@@ -501,4 +548,4 @@ __all__ = [
     "invert_transform2d",
     "transform_point2d",
     "is_rigid2d",
-]
+]

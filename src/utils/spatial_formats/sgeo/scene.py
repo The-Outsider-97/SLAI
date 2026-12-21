@@ -9,6 +9,7 @@ from itertools import product
 from threading import RLock
 from ..common.errors import ReferenceError
 from ..common import ValidationError, ResourceLimitError, new_id, require_id, assert_unique, require_unit, require_metadata
+from ..common.helpers import json_copy
 from ..common.transforms import IDENTITY, compose, require_transform, transform_point
 from ..common.modifiers import validate_modifiers
 from ..container.versions import CURRENT_VERSION, schema_id
@@ -81,14 +82,14 @@ class Scene:
         clone.unit=self.unit
         clone.document_id=self.document_id
         clone.revision=self.revision
-        clone.objects=deepcopy(self.objects)
-        clone.metadata=deepcopy(self.metadata)
+        clone.objects=json_copy(self.objects)
+        clone.metadata=json_copy(self.metadata)
         clone.document_kind=self.document_kind
-        clone.families=deepcopy(self.families)
-        clone.materials=deepcopy(self.materials)
-        clone.images=deepcopy(self.images)
+        clone.families=json_copy(self.families)
+        clone.materials=json_copy(self.materials)
+        clone.images=json_copy(self.images)
         clone.image_data=dict(self.image_data)
-        clone.modifiers=deepcopy(self.modifiers)
+        clone.modifiers=json_copy(self.modifiers)
         clone._modifier_cache=dict(getattr(self, "_modifier_cache", {}))
         return clone
 
@@ -602,19 +603,23 @@ class Scene:
         """Return detached world matrices, computing each parent chain once."""
         with self._mutation_lock:
             self.validate()
-            nodes={obj["id"]:obj for obj in self.objects}
-            matrices={}
-            for oid in nodes:
-                chain=[]
-                cursor=oid
-                while cursor is not None and cursor not in matrices:
-                    chain.append(cursor)
-                    cursor=nodes[cursor].get("parent")
-                matrix=matrices.get(cursor,IDENTITY)
-                for key in reversed(chain):
-                    matrix=compose(matrix,nodes[key].get("transform",IDENTITY))
-                    matrices[key]=matrix
-            return matrices
+            return self._world_matrices()
+
+    def _world_matrices(self):
+        """World matrices of an already validated scene. The caller owns the validation; nothing is checked twice."""
+        nodes={obj["id"]:obj for obj in self.objects}
+        matrices={}
+        for oid in nodes:
+            chain=[]
+            cursor=oid
+            while cursor is not None and cursor not in matrices:
+                chain.append(cursor)
+                cursor=nodes[cursor].get("parent")
+            matrix=matrices.get(cursor,IDENTITY)
+            for key in reversed(chain):
+                matrix=compose(matrix,nodes[key].get("transform",IDENTITY))
+                matrices[key]=matrix
+        return matrices
 
     def world_transform(self, object_id):
         require_id(object_id)
@@ -626,16 +631,19 @@ class Scene:
     def bounds_by_object(self):
         """Snapshot broad-phase world AABBs for all geometric objects."""
         with self._mutation_lock:
-            matrices=self.world_transforms()
-            bounds={}
-            for obj in self.objects:
-                if obj.get("geometry") is None:
-                    continue
-                minimum,maximum=local_bounds(obj["geometry"])
-                corners=[transform_point(matrices[obj["id"]],p) for p in product(*zip(minimum,maximum))]
-                bounds[obj["id"]]=(tuple(min(p[i] for p in corners) for i in range(3)),
-                                    tuple(max(p[i] for p in corners) for i in range(3)))
-            return bounds
+            return self._bounds_from(self.world_transforms())
+
+    def _bounds_from(self, matrices):
+        """World AABBs of the geometric objects, from the matrices of the same (already validated) scene."""
+        bounds={}
+        for obj in self.objects:
+            if obj.get("geometry") is None:
+                continue
+            minimum,maximum=local_bounds(obj["geometry"])
+            corners=[transform_point(matrices[obj["id"]],p) for p in product(*zip(minimum,maximum))]
+            bounds[obj["id"]]=(tuple(min(p[i] for p in corners) for i in range(3)),
+                                tuple(max(p[i] for p in corners) for i in range(3)))
+        return bounds
 
     def world_bounds(self, object_id):
         require_id(object_id)
