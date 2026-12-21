@@ -1716,6 +1716,10 @@ simulation_agent:
   store_request_payloads: true
   retain_full_results_in_sim_memory: false
 
+  # Opt-in reuse of stored results for identical, seeded runs of registered models (0 disables).
+  # A request must still pass options: {reuse: true}.
+  result_reuse_max_entries: 64
+
   # Full trajectories remain outside SharedMemory by default.
   include_trajectory_in_shared_memory: false
   max_shared_trajectory_steps: 64

@@ -36,6 +36,7 @@ from __future__ import annotations
 
 __version__ = "2.4.0"
 
+import dataclasses
 import math
 import uuid
 
@@ -50,6 +51,7 @@ from .base.utils.base_helpers import *
 from .base.utils.main_config_loader import get_config_section
 from .simulation import *
 from .simulation.utils.simulation_errors import *
+from .simulation.utils.simulation_helpers import NotFingerprintable, strict_fingerprint
 from logs.logger import PrettyPrinter, get_logger  # pyright: ignore[reportMissingImports]
 
 
@@ -398,6 +400,8 @@ class SimulationAgent(BaseAgent):
         self.rollout_engine = RolloutEngine()
         self.scenario_engine = ScenarioEngine()
         self.analysis = SimulationAnalysis()
+        self.reuse_cache = ResultReuseCache(self.result_reuse_max_entries)
+        self._model_generation: dict[str, int] = {}
 
         self._last_operation: Optional[str] = None
         self._last_run_id: Optional[str] = None
@@ -465,6 +469,9 @@ class SimulationAgent(BaseAgent):
         self.retain_full_results_in_sim_memory = coerce_bool(
             self._cfg("retain_full_results_in_sim_memory", False), False
         )
+
+        # 0 disables reuse entirely; a request must still opt in with options={"reuse": True}.
+        self.result_reuse_max_entries = coerce_int(self._cfg("result_reuse_max_entries", 64), 64, minimum=0, maximum=100_000)
 
         self.include_trajectory_in_shared_memory = coerce_bool(
             self._cfg("include_trajectory_in_shared_memory", False), False
@@ -559,11 +566,16 @@ class SimulationAgent(BaseAgent):
         replace: Optional[bool] = None,
     ) -> ModelDescriptor:
         """Register an externally constructed Simulation model."""
-        return self.model_registry.register(model, replace=replace)
+        descriptor = self.model_registry.register(model, replace=replace)
+        self._model_generation[descriptor.model_id] = self._model_generation.get(descriptor.model_id, 0) + 1
+        return descriptor
 
     def unregister_model(self, model_id: str) -> Optional[SimulationModel]:
         """Remove a model registration without closing the model."""
-        return self.model_registry.unregister(model_id)
+        removed = self.model_registry.unregister(model_id)
+        if removed is not None:
+            self._model_generation[str(model_id)] = self._model_generation.get(str(model_id), 0) + 1
+        return removed
 
     def registered_models(self) -> tuple[ModelDescriptor, ...]:
         return self.model_registry.descriptors()
@@ -726,6 +738,7 @@ class SimulationAgent(BaseAgent):
                 self.publish_results or self.publish_lifecycle_events
             ),
             "checkpointing_supported": self.supports_checkpointing,
+            "result_reuse": self.reuse_cache.stats(),
             "planning_or_action_selection": False,
             "optimization": False,
             "causal_discovery": False,
@@ -813,20 +826,73 @@ class SimulationAgent(BaseAgent):
         request: SimulationAgentRequest,
     ) -> SimulationResult:
         assert request.simulation is not None
-        return self.rollout_engine.rollout(
-            request.simulation,
-            self._resolve_model(request),
-        )
+        return self._rollout_or_reuse(request)
 
     def _dispatch_transition(
         self,
         request: SimulationAgentRequest,
     ) -> SimulationResult:
         assert request.simulation is not None
-        return self.rollout_engine.rollout(
-            request.simulation,
-            self._resolve_model(request),
-        )
+        return self._rollout_or_reuse(request)
+
+    # ------------------------------------------------------------------
+    # Opt-in reuse of validated results
+    # ------------------------------------------------------------------
+
+    def _rollout_or_reuse(self, request: SimulationAgentRequest) -> SimulationResult:
+        """Run a rollout, or return a stored result when the request opts in and the run is provably the same run.
+
+        Reuse is considered only when ``options={"reuse": True}`` is supplied and ``simulation_agent.result_reuse_max_entries``
+        is above zero. The key covers the registered model (id, version, registration generation, object identity and its
+        snapshot), the initial state, actions, parameters, interventions (their ids excluded), seed, mode, time step, horizons,
+        scenario id and metadata. A request is never reusable when it carries callables (termination or cancellation
+        predicates), a time budget, an unseeded stochastic run, or anything without an exact canonical form.
+        """
+        assert request.simulation is not None
+        model = self._resolve_model(request)
+        key = self._reuse_key(request, model) if request.options.get("reuse") is True else None
+        if key is not None:
+            stored = self.reuse_cache.get(key)
+            if stored is not None:
+                original = stored
+                return dataclasses.replace(
+                    stored,
+                    run_id=request.simulation.run_id,
+                    metadata={**dict(original.metadata), "reuse": {
+                        "reused": True, "reused_from_run_id": original.run_id, "fingerprint": key,
+                        "original_duration_seconds": original.runtime.duration_seconds,
+                        "note": "stored result of an identical run; no model transition was executed for this request",
+                    }},
+                )
+        result = self.rollout_engine.rollout(request.simulation, model)
+        if key is not None and result.trajectory.termination_reason not in {TerminationReason.CANCELLED, TerminationReason.ENGINE_LIMIT}:
+            self.reuse_cache.put(key, result)
+        return result
+
+    def _reuse_key(self, request: SimulationAgentRequest, model: SimulationModel) -> Optional[str]:
+        sim = request.simulation
+        assert sim is not None
+        if not self.reuse_cache.enabled or request.model is not None or request.model_id is None:
+            return None                                        # only registered models: an inline object has no stable identity
+        if sim.termination_condition is not None or sim.cancellation_check is not None or sim.timeout_seconds is not None:
+            return None
+        try:
+            descriptor = self.model_registry.describe(request.model_id)
+        except SimulationError:
+            return None
+        if sim.seed is None and (descriptor.stochastic or sim.mode is not SimulationMode.DETERMINISTIC):
+            return None                                        # an unseeded stochastic run is not reproducible
+        try:
+            return strict_fingerprint({
+                "model": [descriptor.model_id, descriptor.version, self._model_generation.get(descriptor.model_id, 0), id(model),
+                          descriptor.stochastic, descriptor.metadata],
+                "state": sim.initial_state, "actions": list(sim.actions), "parameters": dict(sim.parameters),
+                "interventions": [[iv.payload, iv.step, iv.time, dict(iv.metadata)] for iv in sim.interventions],
+                "seed": sim.seed, "mode": sim.mode, "time_step": sim.time_step, "horizon_steps": sim.horizon_steps,
+                "horizon_time": sim.horizon_time, "scenario_id": sim.scenario_id, "metadata": dict(sim.metadata),
+            })
+        except NotFingerprintable:
+            return None
 
     def _dispatch_monte_carlo(
         self,
