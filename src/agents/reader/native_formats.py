@@ -145,6 +145,82 @@ class NativeFormatReader:
                 source, f"{extension[1:].upper()} loader rejected the file: {type(exc).__name__}: {_clip(exc, 300)}",
                 cause=exc, context={"loader_error": type(exc).__name__, "format": extension[1:]}) from exc
 
+    # ------------------------------------------------------------------ identification and version negotiation
+
+    MIMETYPES = {
+        b"application/x-slai-sldc+zip": ("slai.sldc", ".sldc"),
+        b"application/x-slai-sgeo+zip": ("slai.sgeo", ".sgeo"),
+        b"application/x-slai-sdrw+zip": ("slai.sdrw", ".sdrw"),
+        b"application/vnd.slai.spt+zip": ("slai.spt", ".spt"),
+    }
+
+    def identify(self, raw: bytes, *, extension: Optional[str] = None) -> Dict[str, Any]:
+        """Say which SLAI format a package is, which version, and whether this build can read it, without parsing the document.
+
+        The answer comes from each format's own inspection (index-level integrity only) and its own supported-version and
+        required-feature tables; nothing is guessed from the file name. ``read_mode`` is ``native`` (read as stored),
+        ``upgrade_in_memory`` (an older version this build reads by upgrading in memory; the file itself is never rewritten) or
+        ``refused`` (unknown version or a required feature this build does not implement: reading it would silently drop
+        content, so the Reader declines).
+        """
+        import io
+        import zipfile
+
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                mimetype = archive.read("mimetype")[:128].strip() if "mimetype" in archive.namelist() else b""
+        except Exception as exc:
+            return {"format": None, "supported": False, "read_mode": "refused", "reason": f"not a readable package: {type(exc).__name__}"}
+        known = self.MIMETYPES.get(mimetype)
+        if known is None:
+            return {"format": None, "supported": False, "read_mode": "refused", "reason": "package declares no SLAI media type"}
+        format_id, expected_extension = known
+        result: Dict[str, Any] = {"format": format_id, "version": None, "document_id": None, "revision": None, "requires": [],
+                                  "unsupported_requires": [], "supported": False, "read_mode": "refused", "reason": None,
+                                  "extension_matches": None if extension is None else extension == expected_extension}
+        try:
+            if format_id in ("slai.sgeo", "slai.sdrw"):
+                from ...utils.spatial_formats.container.inspect import inspect_bytes
+                from ...utils.spatial_formats.container.versions import CURRENT_VERSION, FEATURES, SUPPORTED_VERSIONS
+
+                info = inspect_bytes(raw, verify="index", summary=False)
+                missing = sorted(set(info.requires) - FEATURES.get(info.format_version, frozenset()))
+                result.update(version=info.format_version, document_id=info.document_id, revision=info.revision,
+                              requires=list(info.requires), unsupported_requires=missing, current_version=CURRENT_VERSION,
+                              spatial_dimension=info.spatial_dimension, units=info.units)
+                if info.format_version not in SUPPORTED_VERSIONS:
+                    result["reason"] = f"version {info.format_version} is not one of {list(SUPPORTED_VERSIONS)}"
+                elif missing:
+                    result["reason"] = "requires features this build does not implement: " + ", ".join(missing)
+                else:
+                    result.update(supported=True, read_mode="native" if info.format_version == CURRENT_VERSION else "upgrade_in_memory")
+            elif format_id == "slai.sldc":
+                from ...utils import sldc
+
+                info = sldc.inspect_package(raw)
+                result.update(version=info.get("version"), document_id=info.get("document_id"), revision=info.get("revision_id"),
+                              requires=list(info.get("requires", ())), unsupported_requires=list(info.get("unsupported_requires", ())),
+                              current_version=sldc.FORMAT_VERSION, newer_than_known=bool(info.get("newer_than_known")))
+                if info.get("supported") and not result["unsupported_requires"]:
+                    result.update(supported=True, read_mode="native" if info.get("version") == sldc.FORMAT_VERSION else "upgrade_in_memory")
+                else:
+                    result["reason"] = ("requires features this build does not implement: " + ", ".join(result["unsupported_requires"])
+                                        if result["unsupported_requires"] else "version is not supported by this build")
+            else:
+                from ...utils.presentation_formats import spt_container
+
+                info = spt_container.inspect_package(raw)
+                result.update(version=info.get("version"), document_id=info.get("document_id"), revision=info.get("revision"),
+                              current_version=spt_container.VERSION, slides=info.get("slides"), supported=True,
+                              read_mode="native" if info.get("version") == spt_container.VERSION else "upgrade_in_memory")
+        except Exception as exc:                          # the loader's own refusal is the answer; keep its words
+            result["reason"] = f"{type(exc).__name__}: {_clip(exc, 300)}"
+            features = (getattr(exc, "context", None) or {}).get("features") if isinstance(getattr(exc, "context", None), Mapping) else None
+            if features:
+                result["unsupported_requires"] = sorted(str(item) for item in features)
+                result["reason"] = "requires features this build does not implement: " + ", ".join(result["unsupported_requires"])
+        return result
+
     # ------------------------------------------------------------------ SLDC
 
     def _sldc(self, raw: bytes, source: str) -> Dict[str, Any]:
