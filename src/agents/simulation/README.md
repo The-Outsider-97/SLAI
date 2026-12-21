@@ -78,6 +78,10 @@ flowchart TD
 
 A result preserves trajectory, model/run identity, concrete seed, RNG state information, termination reason, runtime metadata and warnings. Engine-limit termination is distinct from completing the requested horizon. Descriptive summaries do not constitute physical validation or proof of model fidelity.
 
+## Reusing finished results (opt-in)
+
+With `options: {"reuse": true}` a `rollout` for a **registered** model (by `model_id`) with a seed is answered from the stored result when everything that determines it is identical: model id, version and registration generation, state, actions, parameters, interventions, seed, mode, time step, horizons and metadata, all taken through a strict fingerprint that refuses anything it cannot fingerprint exactly (no `repr` fallback). It is not used for inline models, requests with termination or cancellation callables or a timeout, or stochastic runs without a seed. The reused result has a new `run_id` and `metadata["reuse"]` names the original run and how long it took; `capabilities()["result_reuse"]` shows hits and misses. Entries are private snapshots, so a caller cannot change what the next request receives. Size is bounded by `result_reuse_max_entries` (64; `0` turns the cache off). Measured effect is on the benchmark page of the audit report; a cheap model gains little because copying a long trajectory costs about as much as running it.
+
 ## Randomness and Repeatability
 
 The subsystem uses local NumPy generators and explicit seed helpers. Monte Carlo derives child seeds and preserves sample identity. Injecting an RNG into `BaseEngine.run()` requires its originating seed. A model marked stochastic cannot be used with a deterministic request mode.
@@ -96,6 +100,7 @@ Facade settings are in `simulation_agent` in [agents_config.yaml](../base/config
 | `publish_lifecycle_events`, `publish_results`, `publish_errors` | `true` | Shared publication channels |
 | `shared_memory_ttl_seconds` | `86400` | Publication retention |
 | `max_recent_runs` | `256` | Bounded local run history |
+| `result_reuse_max_entries` | `64` | Opt-in result reuse cache (`options.reuse`); `0` disables |
 | `store_request_payloads` | `true` | Retain request metadata/payload representation |
 | `retain_full_results_in_sim_memory` | `false` | Avoid retaining full result payloads by default |
 | `include_trajectory_in_shared_memory` | `false` | Keep full trajectories out of shared publication by default |
