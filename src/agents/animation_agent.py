@@ -31,6 +31,8 @@ from threading import RLock
 from time import perf_counter
 from typing import Any, cast
 
+import numpy as np
+
 from src.utils.spatial_formats.sgeo.animation import ANIMATION_KEY, ANIMATION_V2_KEY # type: ignore
 from .base_agent import BaseAgent
 from .base.utils.main_config_loader import get_config_section
@@ -40,6 +42,7 @@ from .animations.animation_evaluation import (
     evaluate_animation_frames,
     evaluate_animation_many,
 )
+from .animations.motion_analysis import MotionAnalysisError, analyze_motion
 from .animations.animation_memory import AnimationEditRecord, AnimationMemory
 from .animations.animation_protocols import (
     get_animation_edit_lock,
@@ -58,7 +61,7 @@ printer = PrettyPrinter()
 
 _READ_OPERATIONS = frozenset({
     "evaluate", "evaluate_many", "evaluate_frames", "get_animation", "recent_edits", "edit_counts",
-    "capabilities", "status", "playback_status", "solve_ik", "forward_kinematics",
+    "capabilities", "status", "playback_status", "solve_ik", "forward_kinematics", "analyze_motion",
 })
 _TRANSPORT_OPERATIONS = frozenset({"play", "pause", "stop", "seek", "advance", "set_playback_rate", "set_loop"})
 _BATCH_OPERATION = "edit_batch"
@@ -78,6 +81,7 @@ class _AgentPolicy:
     max_recent_edits: int
     max_result_objects: int
     max_result_samples: int
+    max_result_findings: int
     max_history_records: int
     max_request_id_length: int
     result_key_prefix: str
@@ -114,7 +118,7 @@ class _AgentPolicy:
                 raise AnimationConfigurationError(f"animation_agent.{key} must be bool")
         for key in (
             "shared_memory_ttl_seconds", "max_bound_scenes", "max_recent_edits", "max_result_objects",
-            "max_result_samples", "max_history_records", "max_request_id_length",
+            "max_result_samples", "max_result_findings", "max_history_records", "max_request_id_length",
         ):
             if type(values[key]) is not int or values[key] < 1:
                 raise AnimationConfigurationError(f"animation_agent.{key} must be a positive integer")
@@ -276,6 +280,8 @@ class AnimationAgent(BaseAgent):
                     result = self._get_animation(request, scene)
                 elif op == "upgrade_animation":
                     result = self._upgrade_animation(request, scene)
+                elif op == "analyze_motion":
+                    result = self._analyze_motion(request, scene)
                 elif op in {"solve_ik", "apply_ik", "forward_kinematics"}:
                     result = self._kinematics(request, scene)
                 elif op == _BATCH_OPERATION or op in SUPPORTED_EDITS:
@@ -371,6 +377,81 @@ class AnimationAgent(BaseAgent):
             lock_scene=payload.get("lock_scene", False),
         )
         return self._batch_result(request, batch)
+
+    def _analyze_motion(self, request: AnimationRequest, scene: Any) -> dict[str, Any]:
+        """Sample the scene through the existing evaluators and analyse the resulting world transforms.
+
+        The sample times are any of ``times``, ``start``/``end``/``step`` (seconds) or ``start_frame``/``end_frame`` with an
+        optional rational frame rate. Limits come from the request; the agent has no built-in notion of acceptable motion.
+        """
+        payload = request.payload
+        lock_scene = payload.get("lock_scene", False)
+        if "times" in payload:
+            batch = evaluate_animation_many(scene, payload["times"], expected_revision=request.expected_revision, lock_scene=lock_scene)
+        elif "start_frame" in payload and "end_frame" in payload:
+            num, den = payload.get("fps_num"), payload.get("fps_den")
+            if (num is None) != (den is None):
+                raise AnimationValidationError("fps_num and fps_den must be supplied together")
+            batch = evaluate_animation_frames(
+                scene, payload["start_frame"], payload["end_frame"],
+                timebase=Timebase(cast(int, num), cast(int, den)) if num is not None else None,
+                expected_revision=request.expected_revision, lock_scene=lock_scene)
+        elif {"start", "end", "step"} <= set(payload):
+            start, end, step = payload["start"], payload["end"], payload["step"]
+            if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in (start, end, step)) or step <= 0 or end < start:
+                raise AnimationValidationError("analyze_motion needs numeric start <= end and a positive step")
+            count = int(round((end - start) / step)) + 1
+            batch = evaluate_animation_many(scene, (start + i * step for i in range(count)),
+                                            expected_revision=request.expected_revision, lock_scene=lock_scene)
+        else:
+            raise AnimationValidationError("analyze_motion requires times, start/end/step, or start_frame/end_frame")
+        first = batch.states[0]
+        available = first.ids(include_hidden=True)
+        wanted = payload.get("object_ids")
+        if wanted is None:
+            ids = tuple(available)
+        else:
+            if not isinstance(wanted, (list, tuple)) or any(not isinstance(i, str) for i in wanted):
+                raise AnimationValidationError("object_ids must be a list of identifiers")
+            unknown = sorted(set(wanted) - set(available))
+            if unknown:
+                raise AnimationValidationError("analyze_motion refers to unknown objects", context={"unknown": unknown[:20]})
+            ids = tuple(dict.fromkeys(wanted))
+        if len(ids) > self._policy.max_result_objects:
+            raise AnimationValidationError("analyze_motion object count exceeds animation_agent.max_result_objects",
+                                           context={"count": len(ids), "limit": self._policy.max_result_objects})
+        if not ids:
+            raise AnimationValidationError("scene has no objects to analyse")
+        try:
+            matrices = np.array([[state.world_transform(i) for i in ids] for state in batch.states], dtype=float)
+            analysis = analyze_motion(
+                batch.timestamps, ids, matrices, limits=payload.get("limits"), jump_factor=payload.get("jump_factor", 8.0),
+                jump_floor=payload.get("jump_floor"), neighbourhood=payload.get("neighbourhood", 3),
+                declared_steps=self._declared_steps(scene), max_findings=self._policy.max_result_findings)
+        except MotionAnalysisError as exc:
+            raise AnimationValidationError(str(exc), cause=exc) from exc
+        return {"status": "ok", "request_id": request.request_id, "scene_id": request.scene_id, "revision": batch.revision,
+                "evaluation_ms": batch.elapsed_ms, **analysis}
+
+    @staticmethod
+    def _declared_steps(scene: Any) -> dict[str, set[str]]:
+        """Objects whose translation/rotation tracks use step interpolation: jumps there are declared, not accidental."""
+        metadata = getattr(scene, "metadata", None)
+        document = None
+        if isinstance(metadata, Mapping):
+            document = metadata.get(ANIMATION_V2_KEY) or metadata.get(ANIMATION_KEY)
+        if not isinstance(document, Mapping):
+            return {}
+        tracks: list[Any] = list(document.get("tracks") or [])
+        clips = document.get("clips")
+        for clip in (clips.values() if isinstance(clips, Mapping) else clips or ()):
+            if isinstance(clip, Mapping):
+                tracks.extend(clip.get("tracks") or [])
+        declared: dict[str, set[str]] = {}
+        for track in tracks:
+            if isinstance(track, Mapping) and track.get("interpolation") == "step" and track.get("property") in {"translation", "rotation_angle"}:
+                declared.setdefault(str(track.get("object_id")), set()).add(str(track["property"]))
+        return declared
 
     def _get_animation(self, request: AnimationRequest, scene: Any) -> dict[str, Any]:
         if not is_animation_scene_provider(scene):
@@ -645,6 +726,7 @@ class AnimationAgent(BaseAgent):
             "operational_memory": "AnimationMemory",
             "cross_agent_memory": "BaseAgent.shared_memory",
             "checkpointing": False,
+            "analysis": ["motion_plausibility", "discontinuity_detection"],
             "unsupported": ["learned_motion", "rigging", "retargeting", "choreography", "physics_simulation"],
         }
 

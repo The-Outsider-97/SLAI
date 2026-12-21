@@ -587,6 +587,7 @@ animation_agent:
   max_bound_scenes: 128
   max_result_objects: 2048
   max_result_samples: 128
+  max_result_findings: 200
   max_history_records: 128
   max_request_id_length: 128
   result_key_prefix: animation_agent.result
