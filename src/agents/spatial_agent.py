@@ -49,6 +49,7 @@ from .spatial.utils.spatial_helpers import *
 from .spatial.world.geometry import AABB, Mesh, OBB, Plane, PointCloud, Polygon, Ray, Segment, Sphere, Triangle
 from .spatial.world.topology import Topology
 from .spatial.world.occupancy import ESDFVolume, OccupancyGrid2D, OctreeOccupancy, TSDFVolume, VoxelGrid
+from .spatial.world.planning import MAX_INFLATION_CELLS, plan_grid_path_2d, plan_grid_path_3d
 from logs.logger import PrettyPrinter, configure_logging, get_logger  # pyright: ignore[reportMissingImports]
 
 logger = get_logger("Spatial Agent")
@@ -158,6 +159,8 @@ class SpatialAgent(BaseAgent):
             "relation_query": self._handle_relation_query,
             "visibility": self._handle_visibility,
             "collision": self._handle_collision,
+            "collision_pairs": self._handle_collision_pairs,
+            "path_plan": self._handle_path_plan,
             "register_map": self._handle_register_map,
             "get_map": self._handle_get_map,
             "remove_map": self._handle_remove_map,
@@ -218,6 +221,11 @@ class SpatialAgent(BaseAgent):
         self.max_query_results = coerce_int(self._cfg("max_query_results", 128), 128, minimum=1, maximum=100_000)
         self.max_result_items = coerce_int(self._cfg("max_result_items", 256), 256, minimum=8, maximum=100_000)
         self.max_obstacles = coerce_int(self._cfg("max_obstacles", 512), 512, minimum=0, maximum=100_000)
+        self.max_collision_objects = coerce_int(self._cfg("max_collision_objects", 2048), 2048, minimum=2, maximum=100_000)
+        self.max_path_expansions = coerce_int(self._cfg("max_path_expansions", 500_000), 500_000, minimum=1, maximum=50_000_000)
+        self.path_deadline_seconds = float(self._cfg("path_deadline_seconds", 10.0))
+        if not 0.0 < self.path_deadline_seconds <= 3600.0:
+            raise BaseConfigurationError("spatial_agent.path_deadline_seconds must be in (0, 3600]", component=self.name)
         self.max_points_per_request = coerce_int(self._cfg("max_points_per_request", 100_000), 100_000, minimum=3, maximum=5_000_000)
         self.result_key_prefix = str(self._cfg("result_key_prefix", "spatial_agent.result")).strip()
         self.event_channel = str(self._cfg("event_channel", "spatial_agent.events")).strip()
@@ -344,6 +352,7 @@ class SpatialAgent(BaseAgent):
             "shared_memory_publication": self.publish_shared_memory,
             "perception": False,
             "planning": False,
+            "geometric_path_query": True,
             "action_selection": False,
             "raw_sensor_interpretation": False,
         }
@@ -690,12 +699,16 @@ class SpatialAgent(BaseAgent):
                 "collision geometry must be expressed in a common frame",
                 context={"source_frame": first_frame, "target_frame": second_frame},
             )
-        result = self.compute.collision_state(first, second)
+        exact = payload.get("exact", True)
+        if not isinstance(exact, bool):
+            raise SpatialValidationError("exact must be a boolean", context={"exact": exact})
+        result = self.compute.collision_state(first, second, exact=exact)
         details = dict(result.details or {})
-        if "candidate_triangle_pairs" in details:
-            pairs = tuple(details["candidate_triangle_pairs"])
-            details["candidate_triangle_pairs"] = pairs[: self.max_result_items]
-            details["candidate_triangle_pairs_truncated"] = len(pairs) > self.max_result_items
+        for key in ("candidate_triangle_pairs", "intersecting_triangle_pairs"):
+            if key in details:
+                pairs = tuple(details[key])
+                details[key] = pairs[: self.max_result_items]
+                details[f"{key}_truncated"] = bool(details.get(f"{key}_truncated")) or len(pairs) > self.max_result_items
         return {
             "collides": result.collides,
             "distance": result.distance,
@@ -703,6 +716,78 @@ class SpatialAgent(BaseAgent):
             "details": to_json_safe(details),
             "frame_id": first_frame or second_frame,
         }
+
+    def _handle_collision_pairs(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """Every touching pair among the stored entities that have geometry (or among ``entity_ids``)."""
+        frame_id = self._optional_str(payload, "frame_id")
+        requested = payload.get("entity_ids")
+        if requested is None:
+            entities = [entity for entity in self.index.memory.list_entities(frame_id=frame_id) if entity.geometry is not None]
+        else:
+            if not isinstance(requested, Sequence) or isinstance(requested, (str, bytes)):
+                raise SpatialValidationError("entity_ids must be a list of entity ids")
+            entities = [self._require_entity(validate_identifier(str(item), name="entity_ids")) for item in requested]
+            missing = [entity.entity_id for entity in entities if entity.geometry is None]
+            if missing:
+                raise SpatialValidationError("entities without geometry cannot be collision-tested", context={"entity_ids": missing[: self.max_result_items]})
+        frames = {entity.frame_id for entity in entities}
+        if len(frames) > 1:
+            raise SpatialFrameError("collision geometry must be expressed in a common frame", context={"frames": sorted(frames)})
+        if len(entities) > self.max_collision_objects:
+            raise SpatialValidationError("too many objects for one collision_pairs request",
+                                         context={"count": len(entities), "max_collision_objects": self.max_collision_objects})
+        exact = payload.get("exact", True)
+        if not isinstance(exact, bool):
+            raise SpatialValidationError("exact must be a boolean", context={"exact": exact})
+        report = self.compute.collision.pairs({entity.entity_id: entity.geometry for entity in entities}, exact=exact,
+                                              max_pairs=self.max_result_items)
+        report["frame_id"] = next(iter(frames), None)
+        report["exact"] = exact
+        return to_json_safe(report)
+
+    def _handle_path_plan(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """Cheapest grid path between two points on a registered occupancy map (a geometric query, not a decision)."""
+        record = self.mapping.get(self._required_str(payload, "map_id"))
+        representation = record.representation
+        start, goal = self._required(payload, "start"), self._required(payload, "goal")
+        options: dict[str, Any] = {}
+        for key in ("allow_unknown", "allow_uncertain"):
+            value = payload.get(key, False)
+            if not isinstance(value, bool):
+                raise SpatialValidationError(f"{key} must be a boolean", context={key: value})
+            options[key] = value
+        for key, low, high in (("inflate_cells", 0, MAX_INFLATION_CELLS), ("max_expansions", 1, self.max_path_expansions)):
+            value = payload.get(key)
+            if value is not None:
+                if type(value) is not int or not low <= value <= high:
+                    raise SpatialValidationError(f"{key} must be an integer in {low}..{high}", context={key: value})
+                options[key] = value
+        deadline = payload.get("deadline_seconds", self.path_deadline_seconds)
+        if deadline is not None:
+            if isinstance(deadline, bool) or not isinstance(deadline, (int, float)) or not 0.0 < float(deadline) <= self.path_deadline_seconds:
+                raise SpatialValidationError("deadline_seconds must be in (0, configured maximum]",
+                                             context={"deadline_seconds": deadline, "maximum": self.path_deadline_seconds})
+            options["deadline_seconds"] = float(deadline)
+        if "connectivity" in payload:
+            options["connectivity"] = payload["connectivity"] if type(payload["connectivity"]) is int else -1
+        if isinstance(representation, OccupancyGrid2D):
+            plan = plan_grid_path_2d(representation, start, goal, **options)
+        elif isinstance(representation, VoxelGrid):
+            plan = plan_grid_path_3d(representation, start, goal, bounds_min=self._required(payload, "bounds_min"),
+                                     bounds_max=self._required(payload, "bounds_max"), **options)
+        else:
+            raise SpatialValidationError("path_plan needs an OccupancyGrid2D or VoxelGrid map",
+                                         context={"map_id": record.map_id, "representation": type(representation).__name__})
+        result = plan.to_dict()
+        for key in ("cells", "waypoints"):
+            items = result[key]
+            result[key] = items[: self.max_result_items]
+            result[f"{key}_truncated"] = len(items) > self.max_result_items
+        result["map_id"] = record.map_id
+        result["frame_id"] = record.frame_id
+        result["semantics"] = ("geometric query on the registered occupancy map; unknown cells are blocked unless allow_unknown; "
+                               "'unreachable' means every reachable cell was searched")
+        return to_json_safe(result)
 
     def _handle_register_map(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         map_id = self._required_str(payload, "map_id")

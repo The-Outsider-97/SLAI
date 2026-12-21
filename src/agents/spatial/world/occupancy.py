@@ -111,6 +111,13 @@ class OccupancyGrid2D:
             return OccupancyState.OCCUPIED
         return OccupancyState.UNCERTAIN
 
+    def probability_array(self) -> np.ndarray:
+        """Occupancy probability of every cell as a (height, width) array; NaN where the cell is unknown."""
+        probabilities = np.full_like(self._log_odds, np.nan)
+        mask = ~np.isnan(self._log_odds)
+        probabilities[mask] = 1.0 / (1.0 + np.exp(-self._log_odds[mask]))
+        return probabilities
+
     def occupied_cells(self) -> np.ndarray:
         probabilities = np.full_like(self._log_odds, np.nan)
         mask = ~np.isnan(self._log_odds)

@@ -1777,6 +1777,9 @@ spatial_agent:
   max_query_results: 128
   max_result_items: 256
   max_obstacles: 512
+  max_collision_objects: 2048
+  max_path_expansions: 500000
+  path_deadline_seconds: 10.0
   max_points_per_request: 100000
   result_key_prefix: spatial_agent.result
   event_channel: spatial_agent.events

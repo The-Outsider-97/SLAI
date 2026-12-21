@@ -66,10 +66,10 @@ class SpatialCompute:
             return self.calculator.manhattan_distance(first, second)
         raise SpatialValidationError("unsupported spatial metric", context={"metric": metric})
 
-    def collision_state(self, a: Any, b: Any) -> CollisionResult:
+    def collision_state(self, a: Any, b: Any, *, exact: bool = True) -> CollisionResult:
         first = self._geometry(a)
         second = self._geometry(b)
-        return self.collision.test(first, second)
+        return self.collision.test(first, second, exact=exact)
 
     def intersects(self, a: Any, b: Any) -> bool:
         result = self.collision_state(a, b)

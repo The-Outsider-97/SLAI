@@ -139,6 +139,28 @@ def spatial() -> dict:
     diagonal = sphere_mesh((1.5, 1.5, 0), 24, 48)  # bounding boxes overlap, the surfaces are 0.12 apart
     out["mesh_pair_bounds_overlap_no_contact"] = {"collides": bool(engine.test(mesh_a, diagonal).collides)}
 
+    from src.agents.spatial.world.geometry import Sphere
+    rng_np = np.random.default_rng(5)
+    for count in (300, 2000):
+        centres = rng_np.uniform(0, 60, size=(count, 3))
+        spheres = {f"s{i}": Sphere(centres[i], 1.0) for i in range(count)}
+        report = engine.pairs(spheres)
+        out[f"collision_pairs_{count}_spheres"] = {**timed(lambda: engine.pairs(spheres), 5, 1), "colliding": report["colliding_count"], "candidates": report["candidate_pairs"]}
+        if count == 300:      # what a caller had to do before: test every pair
+            names = list(spheres)
+            out["collision_all_pairs_loop_300_spheres"] = timed(lambda: [engine.test(spheres[a], spheres[b]) for i, a in enumerate(names) for b in names[i + 1:]], 3, 1)
+
+    from src.agents.spatial.world.occupancy import OccupancyGrid2D
+    from src.agents.spatial.world.planning import plan_grid_path_2d
+    size = 256
+    grid = OccupancyGrid2D(size, size)
+    grid._log_odds[:] = -3.0
+    blocked = rng_np.random((size, size)) < 0.25
+    blocked[0, 0] = blocked[-1, -1] = False
+    grid._log_odds[blocked] = 3.0
+    plan = plan_grid_path_2d(grid, (0.5, 0.5), (size - 0.5, size - 0.5))
+    out["path_plan_256x256_25pct_blocked"] = {**timed(lambda: plan_grid_path_2d(grid, (0.5, 0.5), (size - 0.5, size - 0.5)), 3, 1), "status": plan.status, "expansions": plan.expansions}
+
     rng = random.Random(3)
     for count in (500, 5000):
         memory = SpatialMemory()
