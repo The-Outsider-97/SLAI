@@ -50,6 +50,7 @@ from .base.utils.base_errors import *
 from .base.utils.base_helpers import *
 from .base.utils.main_config_loader import get_config_section
 from .simulation import *
+from .simulation.information_states import describe_information_states
 from .simulation.utils.simulation_errors import *
 from .simulation.utils.simulation_helpers import NotFingerprintable, strict_fingerprint
 from logs.logger import PrettyPrinter, get_logger  # pyright: ignore[reportMissingImports]
@@ -472,6 +473,8 @@ class SimulationAgent(BaseAgent):
 
         # 0 disables reuse entirely; a request must still opt in with options={"reuse": True}.
         self.result_reuse_max_entries = coerce_int(self._cfg("result_reuse_max_entries", 64), 64, minimum=0, maximum=100_000)
+        # perform_task adds an "information_states" block (stated / assumed / calculated / estimated); a request can switch it off with options.information_states = false.
+        self.include_information_states = coerce_bool(self._cfg("include_information_states", True), True)
 
         self.include_trajectory_in_shared_memory = coerce_bool(
             self._cfg("include_trajectory_in_shared_memory", False), False
@@ -710,7 +713,23 @@ class SimulationAgent(BaseAgent):
                 "SimulationAgent task_data must be a mapping or SimulationAgentRequest.",
                 component=self.name,
             )
-        return self._outcome_to_dict(self.simulate(request))
+        outcome = self.simulate(request)
+        result = self._outcome_to_dict(outcome)
+        wanted = request.options.get("information_states", self.include_information_states)
+        if wanted and "information_states" not in result:
+            result["information_states"] = self._information_states(request, outcome, payload if isinstance(task_data, Mapping) else None)
+        return result
+
+    def _information_states(self, request: SimulationAgentRequest, outcome: SimulationOutcome, raw: Optional[Mapping[str, Any]]) -> dict[str, Any]:
+        try:
+            try:
+                model = self._resolve_model(request)
+            except Exception:  # the run already succeeded; a model that cannot be re-resolved only loses the built-in-constants list
+                model = None
+            return describe_information_states(request, outcome, raw_request=raw, model=model)
+        except Exception as exc:
+            logger.warning("Could not describe information states: %s", type(exc).__name__)
+            return {"schema": "simulation_agent.information_states.v1", "unavailable": type(exc).__name__}
 
     def predict(self, state: Any, context: Any = None) -> dict[str, Any]:
         """Compatibility route for BaseAgent/factory prediction-style dispatch."""

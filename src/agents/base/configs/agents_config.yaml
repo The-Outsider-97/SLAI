@@ -1724,6 +1724,9 @@ simulation_agent:
   # A request must still pass options: {reuse: true}.
   result_reuse_max_entries: 64
 
+  # perform_task adds an information_states block (stated / assumed / calculated / estimated) to its result.
+  include_information_states: true
+
   # Full trajectories remain outside SharedMemory by default.
   include_trajectory_in_shared_memory: false
   max_shared_trajectory_steps: 64
