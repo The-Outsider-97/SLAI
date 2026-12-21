@@ -94,10 +94,10 @@ def new_message(sender: str, recipient: str, kind: str, payload: dict[str, Any],
                 session_id: str, task_id: str | None = None, correlation_id: str | None = None,
                 classification: str = 'internal') -> dict[str, Any]:
     record = dict(schema=SCHEMA, id=uuid4().hex, timestamp=datetime.now(timezone.utc).isoformat(),
-                  sender=sender, recipient=recipient, kind=kind, payload=payload_copy(payload),
+                  sender=sender, recipient=recipient, kind=kind, payload=payload,
                   session_id=session_id, task_id=task_id, correlation_id=correlation_id,
                   classification=classification)
-    return validate_message(record)
+    return validate_message(record)             # validates and copies the payload exactly once
 
 
 def validate_message(record: dict[str, Any]) -> dict[str, Any]:
