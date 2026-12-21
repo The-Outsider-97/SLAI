@@ -199,3 +199,16 @@ def test_results_validate_as_native_documents(tmp_path):
     drawing, _ = scene_to_drawing(_solid_scene())
     drawing.validate()
     drawing.save(tmp_path / "proj.sdrw")
+
+
+def test_block_definitions_and_inserts_are_reported_as_dropped():
+    unused = SDRWDocument.new("B", unit="mm")
+    unused.add_line((0, 0), (1, 0))
+    unused.define_block("B1", [{"kind": "line", "geometry": {"start": [0, 0], "end": [1, 1]}}])
+    _, report = drawing_to_scene(unused)
+    assert any("block definition" in item for item in report.dropped)
+    used = SDRWDocument.new("B2", unit="mm")
+    used.define_block("B1", [{"kind": "line", "geometry": {"start": [0, 0], "end": [1, 1]}}])
+    used.add_insert("B1", (5, 5))
+    _, report = drawing_to_scene(used)
+    assert any("insert" in item for item in report.dropped)

@@ -144,8 +144,9 @@ def drawing_to_scene(drawing, *, elevation: float = 0.0, extrude: float | None =
             dropped[kind] = dropped.get(kind, 0) + 1
 
     drops = [f"{n} {kind} entit{'y' if n == 1 else 'ies'} (no 3D counterpart in this adapter)" for kind, n in sorted(dropped.items())]
-    if source["blocks"] and "insert" not in dropped:
-        drops.append(f"{len(source["blocks"])} block definition(s) (only model-space entities are lifted)")
+    block_count = len(source["blocks"])
+    if block_count and "insert" not in dropped:
+        drops.append(f"{block_count} block definition(s) (only model-space entities are lifted)")
     hidden = [layer["name"] for layer in source["layers"] if not layer.get("visible", True)]
     if hidden:
         drops.append("layer visibility for layers: " + ", ".join(hidden[:10]))
