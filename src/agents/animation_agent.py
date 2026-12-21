@@ -61,7 +61,7 @@ printer = PrettyPrinter()
 
 _READ_OPERATIONS = frozenset({
     "evaluate", "evaluate_many", "evaluate_frames", "get_animation", "recent_edits", "edit_counts",
-    "capabilities", "status", "playback_status", "solve_ik", "forward_kinematics", "analyze_motion",
+    "capabilities", "status", "playback_status", "solve_ik", "forward_kinematics", "analyze_motion", "generate_joint_motion",
 })
 _TRANSPORT_OPERATIONS = frozenset({"play", "pause", "stop", "seek", "advance", "set_playback_rate", "set_loop"})
 _BATCH_OPERATION = "edit_batch"
@@ -282,7 +282,7 @@ class AnimationAgent(BaseAgent):
                     result = self._upgrade_animation(request, scene)
                 elif op == "analyze_motion":
                     result = self._analyze_motion(request, scene)
-                elif op in {"solve_ik", "apply_ik", "forward_kinematics"}:
+                elif op in {"solve_ik", "apply_ik", "forward_kinematics", "generate_joint_motion"}:
                     result = self._kinematics(request, scene)
                 elif op == _BATCH_OPERATION or op in SUPPORTED_EDITS:
                     result = self._edit(request, scene)
@@ -526,6 +526,8 @@ class AnimationAgent(BaseAgent):
                 "transforms_truncated": len(keys) > limit,
                 "transforms": {key: list(matrices[key]) for key in keys[:limit]},
             }
+        if request.operation == "generate_joint_motion":
+            return self._generate_joint_motion(request, scene)
         payload = request.payload
         if "end_effector" not in payload or "target" not in payload:
             raise AnimationValidationError("solve_ik requires end_effector and target")
@@ -569,6 +571,34 @@ class AnimationAgent(BaseAgent):
                 tolerance=payload.get("tolerance", 1e-5),
             )
         return {"request_id": request.request_id, "scene_id": scene_id, **result}
+
+    def _generate_joint_motion(self, request: AnimationRequest, scene: Any) -> dict[str, Any]:
+        """Ask the SGEO scene for a verified joint-motion *proposal*; nothing is committed here.
+
+        Payload: ``end_effector`` plus either ``waypoints`` (``[{time, target}, ...]``) or ``target`` and ``duration``;
+        optional ``max_iterations`` and ``tolerance``. Commit a proposal with ``set_animation_v2`` and the revision it
+        reports, so a scene that changed in between is refused rather than overwritten.
+        """
+        payload = request.payload
+        if "end_effector" not in payload:
+            raise AnimationValidationError("generate_joint_motion requires end_effector")
+        common = {"expected_revision": request.expected_revision, "max_iterations": payload.get("max_iterations", 200),
+                  "tolerance": payload.get("tolerance", 1e-5)}
+        if "waypoints" in payload:
+            if "target" in payload or "duration" in payload:
+                raise AnimationValidationError("give either waypoints or target with duration, not both")
+            generate = getattr(scene, "generate_joint_path_motion", None)
+            if not callable(generate):
+                raise AnimationUnsupportedOperationError("provider does not generate waypoint motion")
+            result = generate(payload["end_effector"], payload["waypoints"], **common)
+        else:
+            if "target" not in payload or "duration" not in payload:
+                raise AnimationValidationError("generate_joint_motion requires waypoints, or target and duration")
+            generate = getattr(scene, "generate_joint_motion", None)
+            if not callable(generate):
+                raise AnimationUnsupportedOperationError("provider does not generate joint motion")
+            result = generate(payload["end_effector"], payload["target"], payload["duration"], **common)
+        return {"request_id": request.request_id, "scene_id": request.scene_id, "committed": False, **result}
 
     def _edit(self, request: AnimationRequest, scene: Any) -> dict[str, Any]:
         if not is_animation_scene_provider(scene):
@@ -727,6 +757,9 @@ class AnimationAgent(BaseAgent):
             "cross_agent_memory": "BaseAgent.shared_memory",
             "checkpointing": False,
             "analysis": ["motion_plausibility", "discontinuity_detection"],
+            "motion_generation": {"operation": "generate_joint_motion", "modes": ["goal_and_duration", "timed_waypoints"],
+                                  "result": "verified proposal; commit with set_animation_v2",
+                                  "scope": "position IK of one end effector within joint limits; no collision avoidance or dynamics"},
             "unsupported": ["learned_motion", "rigging", "retargeting", "choreography", "physics_simulation"],
         }
 

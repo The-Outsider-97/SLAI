@@ -92,9 +92,30 @@ def forward_kinematics(scene, joints: list, values: dict | None = None) -> dict:
     return candidate.world_transforms()
 
 
+def monotone_tangents(times, values) -> list:
+    """Time-derivative tangents of a shape-preserving cubic (Fritsch-Carlson / PCHIP) through ``values``.
+
+    The curve never leaves the range of the two keys it joins, so it cannot overshoot a joint limit that the keys respect;
+    it comes to rest at the first and last key and at every local extremum.
+    """
+    n = len(values)
+    if n != len(times) or n < 2:
+        raise ValidationError("tangents need at least two matching times and values")
+    spans = [times[k + 1] - times[k] for k in range(n - 1)]
+    if any(span <= 0 for span in spans):
+        raise ValidationError("keyframe times must increase strictly")
+    slopes = [(values[k + 1] - values[k]) / spans[k] for k in range(n - 1)]
+    tangents = [0.0] * n
+    for k in range(1, n - 1):
+        if slopes[k - 1] * slopes[k] > 0:
+            w1, w2 = 2 * spans[k] + spans[k - 1], spans[k] + 2 * spans[k - 1]
+            tangents[k] = (w1 + w2) / (w1 / slopes[k - 1] + w2 / slopes[k])
+    return tangents
+
+
 def solve_inverse_kinematics(
     scene, joints: list, end_effector: str, target,
-    *, max_iterations: int = 200, tolerance: float = 1e-5,
+    *, max_iterations: int = 200, tolerance: float = 1e-5, start: dict | None = None,
 ) -> dict:
     """Bounded local IK using SLAI Optimization; no authored-state mutation.
 
@@ -125,6 +146,14 @@ def solve_inverse_kinematics(
     if len(chain) > 32:
         raise ResourceLimitError("IK chain exceeds supported 32 degrees of freedom")
     originals = {item: by_object[item].get("value", 0) for item in chain}
+    if start is not None:  # warm start (for example the previous pose of a path): must name chain joints and respect their limits
+        if not isinstance(start, dict) or set(start) - set(chain):
+            raise ValidationError("IK start values must map joints of the end effector's chain")
+        for item, value in start.items():
+            value = finite(value, "IK start value", limit=1e9)
+            if not by_object[item]["lower"] <= value <= by_object[item]["upper"]:
+                raise ValidationError("IK start value violates joint limits", context={"object_id": item})
+            originals[item] = value
     ancestry = []
     cursor = oid
     while cursor is not None:

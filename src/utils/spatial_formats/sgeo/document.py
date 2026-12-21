@@ -403,6 +403,15 @@ class SceneDocument(SpatialDocument):
             max_iterations=max_iterations, tolerance=tolerance,
         )
 
+    def generate_joint_path_motion(self, end_effector, waypoints, *, expected_revision=None,
+                                   max_iterations=200, tolerance=1e-5):
+        """Propose verified joint motion through timed waypoints without modifying this document."""
+        self._live()
+        return self._model.generate_joint_path_motion(
+            end_effector, waypoints, expected_revision=expected_revision,
+            max_iterations=max_iterations, tolerance=tolerance,
+        )
+
     def retarget_rig_motion(self, source_scene, source_clips, joint_map, *,
                             translation_scales=None):
         """Propose multiple synchronized joint clips using native SGEO validation."""
@@ -433,12 +442,12 @@ class SceneDocument(SpatialDocument):
 
     def solve_inverse_kinematics(self, end_effector, target, *,
                                  expected_revision=None, max_iterations=200,
-                                 tolerance=1e-5):
+                                 tolerance=1e-5, start=None):
         """Return a non-mutating native SGEO IK solution and diagnostics."""
         self._live()
         return self._model.solve_inverse_kinematics(
             end_effector, target, expected_revision=expected_revision,
-            max_iterations=max_iterations, tolerance=tolerance,
+            max_iterations=max_iterations, tolerance=tolerance, start=start,
         )
 
     def apply_inverse_kinematics(self, end_effector, target, *,

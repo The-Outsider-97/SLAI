@@ -304,6 +304,28 @@ def reader_isolation() -> dict:
     return out
 
 
+def motion_generation() -> dict:
+    """Waypoint joint-motion proposals for a 2-link arm: IK per waypoint (warm started), curve construction and verification."""
+    from math import cos, pi, sin
+    from src.utils.spatial_formats.common.ids import new_id
+    from src.utils.spatial_formats.common.transforms import from_translation
+    from src.utils.spatial_formats.sgeo.scene import Scene
+
+    scene = Scene()
+    root = scene.add_object(name="shoulder")
+    elbow = scene.add_object(name="elbow", parent=root, transform=from_translation(1, 0, 0))
+    tip = scene.add_object(name="tool", parent=elbow, transform=from_translation(1, 0, 0))
+    joints = [{"id": new_id(), "object_id": oid, "kind": "revolute", "axis": [0, 0, 1], "lower": -pi, "upper": pi, "value": 0} for oid in (root, elbow)]
+    scene.set_animation({"duration": 120, "tracks": [], "joints": joints}, version=2)
+    out = {}
+    for count in (1, 4, 12):
+        waypoints = [{"time": 1.0 + i, "target": [1.2 * cos(0.3 + 0.1 * i), 1.2 * sin(0.3 + 0.1 * i), 0.0]} for i in range(count)]
+        proposal = scene.generate_joint_path_motion(tip, waypoints, max_iterations=300, tolerance=1e-3)
+        out[f"waypoints_{count}"] = {**timed(lambda: scene.generate_joint_path_motion(tip, waypoints, max_iterations=300, tolerance=1e-3), 3, 1),
+                                    "status": proposal["status"], "max_waypoint_error": proposal.get("max_waypoint_error")}
+    return out
+
+
 def motion() -> dict:
     """Motion plausibility analysis over 100 objects x 600 samples (vectorised); absent before this work."""
     import numpy as np
@@ -374,7 +396,7 @@ def communication() -> dict:
 
 
 SECTIONS = {"transforms": transforms, "animation": animation, "simulation": simulation, "spatial": spatial, "spatial_incremental": spatial_incremental, "reader": reader,
-            "reader_isolation": reader_isolation, "motion": motion, "simulation_reuse": simulation_reuse, "communication": communication}
+            "reader_isolation": reader_isolation, "motion": motion, "motion_generation": motion_generation, "simulation_reuse": simulation_reuse, "communication": communication}
 
 if __name__ == "__main__":
     wanted = sys.argv[1:] or list(SECTIONS)

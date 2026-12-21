@@ -304,10 +304,16 @@ def apply_animation_batch(
         # For native SGEO this ensures validation before the real commit;
         # for other providers their public validation hook is preferred.
         requested_v2 = any(op == "set_animation_v2" for op, _ in normalized)
-        if requested_v2 and not isinstance(scene, SGEOScene):
+        # A native Scene validates itself; a provider (such as SGEOAnimationAdapter) may declare that it commits version-2 animation and
+        # validates it through validate_animation, which keeps the schema check with the authoritative scene.
+        v2_capable = isinstance(scene, SGEOScene) or getattr(scene, "supports_animation_v2", False) is True
+        if requested_v2 and not v2_capable:
             raise AnimationUnsupportedOperationError("v2 schema upgrade requires native SGEO scene")
         if requested_v2 and candidate is not None:
-            validate_animation_v2(candidate, scene)
+            if isinstance(scene, SGEOScene):
+                validate_animation_v2(candidate, scene)
+            else:
+                scene.validate_animation(candidate)
         else:
             _validate_candidate(scene, candidate, required=dry_run)
         if dry_run:

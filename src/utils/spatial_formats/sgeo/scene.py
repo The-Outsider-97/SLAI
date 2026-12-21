@@ -417,8 +417,11 @@ class Scene:
 
     def solve_inverse_kinematics(self, end_effector, target, *,
                                  expected_revision=None, max_iterations=200,
-                                 tolerance=1e-5):
-        """Return validated joint proposals without editing authoritative state."""
+                                 tolerance=1e-5, start=None):
+        """Return validated joint proposals without editing authoritative state.
+
+        ``start`` (joint values by object id) warm-starts the solver, so consecutive targets of a path stay on one branch.
+        """
         from .kinematics import solve_inverse_kinematics
         from .animation import ANIMATION_V2_KEY
         if expected_revision is not None and (
@@ -435,7 +438,7 @@ class Scene:
             candidate = self._detached_copy()
         result = solve_inverse_kinematics(
             candidate, spec.get("joints", []), end_effector, target,
-            max_iterations=max_iterations, tolerance=tolerance,
+            max_iterations=max_iterations, tolerance=tolerance, start=start,
         )
         return {"revision": candidate.revision, **result}
 
@@ -528,6 +531,83 @@ class Scene:
         return {**solution, "status": "proposed", "animation": spec,
                 "duration": seconds, "endpoint_position_error": endpoint_error,
                 "verified_endpoint": actual}
+
+    def generate_joint_path_motion(self, end_effector, waypoints, *, expected_revision=None,
+                                   max_iterations=200, tolerance=1e-5):
+        """Build (without committing) joint motion that carries the end effector through timed waypoints.
+
+        ``waypoints`` is a list of ``{"time": seconds, "target": [x, y, z]}`` with strictly increasing positive times; the
+        motion starts from the joints' declared values at time 0. Each waypoint is solved by the IK solver warm-started from
+        the previous pose, so the arm stays on one branch, and each joint gets a shape-preserving cubic through its solved
+        values (no overshoot of its limits; at rest at the ends and at local extrema). Every waypoint is verified by
+        evaluating the resulting animation at its time. The first waypoint that cannot be solved ends the attempt and is
+        reported; the proposal is not a claim of collision avoidance, dynamics or path optimality between waypoints.
+        """
+        from .animation import ANIMATION_V2_KEY, validate_animation_v2, evaluate_scene
+        from .kinematics import monotone_tangents
+        from ..common.helpers import finite
+        from ..common.errors import ConflictError
+        from math import hypot
+        if not isinstance(waypoints, (list, tuple)) or not 1 <= len(waypoints) <= 256:
+            raise ValidationError("waypoints must be a list of 1 to 256 entries")
+        times, targets = [], []
+        for item in waypoints:
+            if not isinstance(item, dict) or set(item) != {"time", "target"}:
+                raise ValidationError("each waypoint needs exactly time and target")
+            seconds = finite(item["time"], "waypoint time", limit=1e7)
+            if seconds <= 0 or (times and seconds <= times[-1]):
+                raise ValidationError("waypoint times must be positive and strictly increasing")
+            times.append(seconds)
+            targets.append(item["target"])
+        solutions, start = [], None
+        for index, goal in enumerate(targets):
+            solution = self.solve_inverse_kinematics(
+                end_effector, goal, expected_revision=expected_revision,
+                max_iterations=max_iterations, tolerance=tolerance, start=start,
+            )
+            if solution["status"] != "solved":
+                return {**solution, "animation": None, "failed_waypoint": index, "solved_waypoints": index}
+            if solutions and solution["revision"] != solutions[0]["revision"]:
+                raise ConflictError("scene changed during motion generation")
+            solutions.append(solution)
+            start = solution["joint_values"]
+        with self._mutation_lock:
+            if self.revision != solutions[0]["revision"]:
+                raise ConflictError("scene changed during motion generation")
+            preview_scene = self._detached_copy()
+        spec = deepcopy(preview_scene.metadata[ANIMATION_V2_KEY])
+        if times[-1] > spec["duration"]:
+            raise ValidationError("generated motion exceeds existing animation duration")
+        if any(spec.get(key) for key in ("tracks", "instances", "layers", "drivers", "constraints", "transitions")):
+            raise ValidationError("joint motion generation requires a clean articulated animation baseline")
+        defaults = {joint["object_id"]: joint.get("value", 0.0) for joint in spec.get("joints", [])}
+        moved = sorted(solutions[0]["joint_values"])
+        largest_step = 0.0
+        for oid in moved:
+            keyed_times = [0.0, *times]
+            keyed_values = [defaults[oid], *(solution["joint_values"][oid] for solution in solutions)]
+            largest_step = max(largest_step, *(abs(b - a) for a, b in zip(keyed_values, keyed_values[1:])))
+            tangents = monotone_tangents(keyed_times, keyed_values)
+            spec["tracks"].append({
+                "object_id": oid, "property": "joint", "interpolation": "cubic",
+                "keyframes": [{"time": t, "value": v, "in_tangent": m, "out_tangent": m}
+                              for t, v, m in zip(keyed_times, keyed_values, tangents)],
+            })
+        validate_animation_v2(spec, preview_scene)
+        preview_scene.metadata[ANIMATION_V2_KEY] = spec
+        preview_scene.validate()
+        errors = []
+        for seconds, goal in zip(times, targets):
+            world = evaluate_scene(preview_scene, seconds).world_transform(end_effector)
+            errors.append(hypot(world[3] - goal[0], world[7] - goal[1], world[11] - goal[2]))
+        if max(errors) > tolerance:
+            raise ValidationError("generated trajectory failed waypoint verification",
+                                  context={"errors": errors, "tolerance": tolerance})
+        return {"status": "proposed", "revision": solutions[0]["revision"], "end_effector": end_effector,
+                "animation": spec, "duration": times[-1], "waypoint_times": times,
+                "waypoint_position_errors": errors, "max_waypoint_error": max(errors),
+                "max_joint_step_between_waypoints": largest_step, "joints_moved": moved,
+                "solver_attempts": [solution.get("attempts") for solution in solutions]}
 
     def add_object(self, *, name="", geometry=None, parent=None, transform=None, metadata=None, object_id=None,
                    material=None):
