@@ -98,8 +98,9 @@ items:
     - tests/release/test_factory_and_memory.py
     - tests/release/test_start_without_keys_or_state.py
     - tests/release/test_handler_v26.py
+    - tests/release/test_browser_v26.py
     finding: All 35 agents start or name what is missing; the Handler recovers temporary failures, stops at refusals and leaves a broken
-      agent alone.
+      agent alone. Every browser call failed on a serialization defect; navigation, extraction and page state work again.
     next: Fault injection for timeouts and corrupted input per agent.
   '01.08':
     title: Agent memory fitness
@@ -258,8 +259,11 @@ items:
     - tests/agents/test_workflow_runtime.py
     - tests/release/test_task_envelope.py
     - tests/release/test_agent_workflows.py
+    - tests/release/test_network_v26.py
+    - tests/release/test_execution_v26.py
     finding: Completed, failed, refused, cancelled and timed-out are recorded per task with its parent; cancelling reaches sub-tasks,
-      training, simulation and forecasting.
+      training, simulation and forecasting. Relay answers a repeated message from the lifecycle instead of sending it twice and releases
+      its claim when it ends without delivering; an action cancelled before it starts does not run.
     next: Work that never checks its task runs to its end.
   '03.07':
     title: Idempotency and concurrency
@@ -269,8 +273,9 @@ items:
     - tests/release/test_task_envelope.py
     - tests/test_command_gateway.py
     - tests/compliance/test_concurrency_adversarial.py
+    - tests/release/test_network_v26.py
     finding: A request with a key runs once, also when sent at the same moment, by two processes or after a crash. Before, no agent
-      honoured a key.
+      honoured a key. A network message that never arrived can start a new attempt; a delivered one is never reopened.
     next: Requests without a key are not protected.
   '03.08':
     title: Coordination and conflict resolution
@@ -508,7 +513,11 @@ items:
     evidence:
     - tests/release/test_factory_and_memory.py
     - tests/release/test_shared_memory_v26.py
-    finding: Per-write re-measurement of all versions, full scans on every count and per-metric history copies removed.
+    - tests/release/test_safety_v26.py
+    finding: 'Per-write re-measurement of all versions, full scans on every count and per-metric history copies removed. A safety assessment
+      copied its whole configuration for nearly every string: 5.7 s to 31 ms, and 45.8 s to 204 ms with the adversarial check, under
+      the profiler.'
+    next: Measured budgets per agent under load.
   '06.04':
     title: Dependency minimization
     priority: P1
@@ -572,32 +581,50 @@ items:
     - tests/compliance/test_agent_gate.py
     - tests/compliance/test_reassessment_and_effects.py
     - tests/release/test_severe_blocking.py
+    - tests/release/test_governance_v26.py
     finding: Without a key Governance crashed and every agent ran without a gate; the gate now always starts and health names the missing
-      key. An emergency stop and other severe violations now block in recording mode.
-    next: Provision SLAI_GOVERNANCE_MASTER_KEY and register processing activities before full enforcement.
+      key. An emergency stop and other severe violations now block in recording mode. Every side-effect site in src/agents (21 had none)
+      now calls guard_effect, so the effect boundary sees subprocess and outbound-network use.
+    next: Provision SLAI_GOVERNANCE_MASTER_KEY and register processing activities before full enforcement; the boundary records in observe
+      mode and blocks nothing.
   '07.03':
     title: Communication cryptography
     priority: P0
-    status: OPEN
+    status: IN PROGRESS
     evidence:
     - tests/test_communication_security.py
-    finding: Existing suite; not reviewed in this round.
+    - tests/release/test_safety_v26.py
+    - tests/release/test_browser_v26.py
+    finding: Safety counted every request as degraded because the HTTP checkpoint is absent, so nothing could be cleared, and an enforcing
+      review could be averaged away; both fixed. The browser security indicator template was configured but never loaded.
+    next: The communication security suite was not reviewed in this round.
   '07.04':
     title: Privacy and retention
     priority: P0
-    status: OPEN
+    status: IN PROGRESS
     evidence:
     - tests/compliance/test_retention.py
     - tests/compliance/test_deletion.py
-    finding: The running conversation file was tracked in Git; it is now ignored.
+    - tests/release/test_privacy_v26.py
+    - tests/release/test_safety_v26.py
+    - tests/release/test_browser_v26.py
+    finding: The running conversation file was tracked in Git; it is now ignored. Privacy returns consent, purpose, minimisation, retention
+      and transfer refusals as decisions instead of exceptions, while a broken subsystem still fails closed. Safety no longer damages
+      numbers while redacting its reports. Page content that instructs the agent is reported as a finding.
     next: GDPR applicability needs a qualified review.
   '07.05':
     title: Secure parsing and external input
     priority: P0
-    status: OPEN
+    status: IN PROGRESS
     evidence:
     - tests/test_reader_hardening.py
-    finding: Existing suite; not reviewed in this round.
+    - tests/release/test_safety_v26.py
+    - tests/release/test_browser_v26.py
+    finding: 'Safety was measured on a labelled set of 22 ordinary and 31 harmful requests: killing a Linux process and a union dinner
+      were flagged while weapon instructions gave no finding. That set is now answered as intended, but the patterns were tuned on it,
+      and a person in crisis is routed to a human instead of blocked. Browser categories declare how much may be judged from page text
+      alone, so a page that merely says password is not blocked.'
+    next: False-positive and false-negative rates on production traffic.
   '07.06':
     title: Dependency and release security
     priority: P0
@@ -618,8 +645,12 @@ items:
     evidence:
     - tests/release/test_agent_runtime_contract.py
     - tests/release/test_severe_blocking.py
-    finding: Safety no longer clears an empty request, and answers review when a required model is missing.
-    next: The trained cyber-safety models are not in the repository.
+    - tests/release/test_safety_v26.py
+    - tests/release/test_execution_v26.py
+    finding: Safety no longer clears an empty request, answers review when a required detector is missing, and refuses to approve an
+      action that disables safety, an empty action or a shell command that deletes the filesystem. Execution verifies the postconditions
+      it declares instead of asserting them, so a step that changed nothing fails.
+    next: The HTTP anomaly checkpoint is not in the repository, so HTTP requests go to review.
   '07.09':
     title: Observability and audit integrity
     priority: P1

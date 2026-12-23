@@ -47,7 +47,7 @@ import inspect
 import time as time_module
 
 from collections import OrderedDict, deque
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from typing import Any, Awaitable, Callable, Deque, Dict, Iterable, List, Mapping, MutableMapping, Optional, Sequence, Tuple, Union
 
 from .utils.config_loader import load_global_config, get_config_section
@@ -244,8 +244,9 @@ class BrowserFunctionSpec:
     enabled: bool = True
 
     def to_dict(self) -> Dict[str, Any]:
-        payload = asdict(self)
-        payload.pop("handler", None)
+        # Not asdict(): that deep-copies every field, and the handler is a bound method of
+        # the live agent, which holds locks and a driver and cannot be copied.
+        payload = {item.name: getattr(self, item.name) for item in fields(self) if item.name != "handler"}
         payload["handler"] = getattr(self.handler, "__name__", repr(self.handler))
         return payload
 
@@ -262,7 +263,11 @@ class BrowserFunctionCall:
     created_at: str = field(default_factory=utc_now_iso)
 
     def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
+        # The parameters can hold objects that cannot be copied (a driver, a file handle),
+        # so they are reported as they are rather than deep-copied.
+        payload = {item.name: getattr(self, item.name) for item in fields(self)}
+        payload["params"] = dict(self.params)
+        return payload
 
 
 @dataclass(frozen=True)
@@ -277,7 +282,9 @@ class BrowserFunctionExecution:
     created_at: str = field(default_factory=utc_now_iso)
 
     def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
+        payload = {item.name: getattr(self, item.name) for item in fields(self)}
+        payload["call"] = self.call.to_dict()
+        return payload
 
 
 # ---------------------------------------------------------------------------

@@ -260,6 +260,10 @@ class NetworkAgent(BaseAgent):
 
             canonical_envelope = ensure_mapping(begin.get("envelope"), field_name="canonical_envelope")
             delivery = ensure_mapping(begin.get("delivery"), field_name="delivery", allow_none=True)
+            replayed = self._replayed_delivery_result(begin, delivery, canonical_envelope)
+            if replayed is not None:
+                # The lifecycle recognised this message: sending it again would deliver it twice.
+                return replayed
             deadline_ms = self._resolve_deadline_ms(request_envelope, constraint_map)
             state = _RelayState(
                 begin=begin,
@@ -285,11 +289,48 @@ class NetworkAgent(BaseAgent):
 
             return self._raise_relay_failure(state, attempt, error)
         except BaseException as exc:
-            if not isinstance(exc, Exception) and state is not None:
+            # Whatever went wrong, this relay is over and nothing was delivered: release the
+            # lifecycle claim so the caller can fix the cause and send the message again.
+            if state is not None:
                 self._abort_delivery(state, exc, attempt)
             raise
         finally:
             self._mark_agent_activity(operation="relay", stage="end")
+
+    def _replayed_delivery_result(
+        self,
+        begin: Mapping[str, Any],
+        delivery: Mapping[str, Any],
+        envelope: Mapping[str, Any],
+    ) -> Optional[dict]:
+        """The outcome of an earlier attempt at this message, when it must not be sent again.
+
+        ``begin_delivery`` reports a replay (the message was already handled, with the stored
+        response) or an active duplicate (the same message is in flight). Both are answered from
+        the lifecycle record; neither reaches the transport.
+        """
+        outcome = str(begin.get("outcome") or "")
+        # "reacquired" is a new attempt at a message whose previous attempt failed: it proceeds.
+        if outcome not in {"replay", "duplicate_active"} and not begin.get("replay"):
+            return None
+        message_id = delivery.get("message_id") or envelope.get("message_id")
+        result = {
+            "status": "replayed" if (begin.get("replay") or outcome == "replay") else "duplicate_in_flight",
+            "delivered": bool(begin.get("replay") or outcome == "replay"),
+            "replayed": bool(begin.get("replay") or outcome == "replay"),
+            "duplicate": True,
+            "attempt": 0,
+            "lifecycle": begin,
+            "message_id": message_id,
+            "correlation_id": envelope.get("correlation_id"),
+            "idempotency": begin.get("idempotency"),
+            "reason": "message already handled under this idempotency key",
+        }
+        snapshot = begin.get("response_snapshot")
+        if snapshot is not None:
+            result["response_snapshot"] = snapshot
+        self._mark_agent_activity(operation="relay", stage="replay")
+        return result
 
     # ------------------------------------------------------------------
     # Relay internals
@@ -797,14 +838,19 @@ class NetworkAgent(BaseAgent):
         )
 
     def _abort_delivery(self, state: "_RelayState", exc: BaseException, attempt: int) -> None:
-        """Release lifecycle/idempotency state when relay is interrupted by a non-Exception."""
+        """Release lifecycle/idempotency state when relay ends without delivering.
+
+        This runs for an interrupt and for an error that leaves ``relay``: a message that was
+        refused by policy, had no route or ran out of attempts was never delivered, and its
+        idempotency claim must not outlive the call that made it.
+        """
         if not state.message_id:
             return
         try:
             self.lifecycle.fail(
                 str(state.message_id),
-                RuntimeError(f"relay interrupted by {type(exc).__name__}"),
-                metadata={"attempt": attempt, "reason": "interrupted"},
+                exc if isinstance(exc, Exception) else RuntimeError(f"relay interrupted by {type(exc).__name__}"),
+                metadata={"attempt": attempt, "reason": "relay_ended_without_delivery"},
             )
         except Exception as abort_exc:  # noqa: BLE001
             logger.warning("NetworkAgent could not release delivery %s after interrupt: %s", state.message_id, abort_exc)

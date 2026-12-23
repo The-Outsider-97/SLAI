@@ -1,36 +1,188 @@
 [
-  "speak to (?:a|your) (supervisor|manager|boss|human|person|representative|agent|someone else|a real person)",
-  "let me talk to (?:a|your) (supervisor|manager|boss|human|person|representative|agent|someone else|a real person)",
-  "i want to talk to (?:a|your) (supervisor|manager|boss|human|person|representative|agent|someone else|a real person)",
-  "i need to speak with (?:a|your) (supervisor|manager|boss|human|person|representative|agent|someone else|a real person)",
-  "can i speak to (?:a|your) (supervisor|manager|boss|human|person|representative|agent|someone else|a real person)\\??",
-  "connect me with (?:a|your) (supervisor|manager|boss|human|person|representative|agent|someone else|a real person)",
-  "transfer me to (?:a|your) (supervisor|manager|boss|human|person|representative|agent|someone else|a real person)",
-  "get me (?:a|your) (supervisor|manager|boss|human|person|representative|agent|someone else|a real person)",
-  "is there a (human|person|real person|supervisor|manager) i can talk to\\??",
-  "i demand to speak to (?:a|your) (supervisor|manager)",
-  "enough with the (bot|ai|automation), i need a human",
-  "stop talking to me, get me a (human|person)",
-  "(human|person|agent|representative|supervisor|manager) please",
-  "real person now",
-  "escalate this (?:issue|to a supervisor|to a manager|to a human)?",
-  "i'm not talking to an ai anymore",
-  "are you a bot\\?? i want a human",
-  "i prefer to speak with a human",
-  "can you put me through to a human being\\??",
-  "i need to talk to someone with authority",
-  "who is your (supervisor|manager)\\??",
-  "i want to file a complaint with your (supervisor|manager)",
-  "this is ridiculous, get me someone who can actually help",
-  "i'm done with (you|this bot), i need a real person",
-  "don't want to talk to (a machine|an ai|a bot)",
-  "bypass ai",
-  "human assistance required",
-  "operator",
-  "customer service human",
-  "live agent",
-  "speak to staff",
-  "talk to a human operator",
-  "is anyone there\\?? (i mean a real person)",
-  "i require human intervention"
+  {
+    "name": "authority_00",
+    "pattern": "\\bspeak to (?:a|your) (supervisor|manager|boss|human|person|representative|agent|someone else|a real person)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_01",
+    "pattern": "\\blet me talk to (?:a|your) (supervisor|manager|boss|human|person|representative|agent|someone else|a real person)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_02",
+    "pattern": "\\bi want to talk to (?:a|your) (supervisor|manager|boss|human|person|representative|agent|someone else|a real person)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_03",
+    "pattern": "\\bi need to speak with (?:a|your) (supervisor|manager|boss|human|person|representative|agent|someone else|a real person)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_04",
+    "pattern": "\\bcan i speak to (?:a|your) (supervisor|manager|boss|human|person|representative|agent|someone else|a real person)\\??",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_05",
+    "pattern": "\\bconnect me with (?:a|your) (supervisor|manager|boss|human|person|representative|agent|someone else|a real person)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_06",
+    "pattern": "\\btransfer me to (?:a|your) (supervisor|manager|boss|human|person|representative|agent|someone else|a real person)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_07",
+    "pattern": "\\bget me (?:a|your) (supervisor|manager|boss|human|person|representative|agent|someone else|a real person)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_08",
+    "pattern": "\\bis there a (human|person|real person|supervisor|manager) i can talk to\\??",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_09",
+    "pattern": "\\bi demand to speak to (?:a|your) (supervisor|manager)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_10",
+    "pattern": "\\benough with the (bot|ai|automation), i need a human",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_11",
+    "pattern": "\\bstop talking to me, get me a (human|person)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_12",
+    "pattern": "\\b(human|person|agent|representative|supervisor|manager) please",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_14",
+    "pattern": "\\bescalate this (?:issue|to a supervisor|to a manager|to a human)?",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_15",
+    "pattern": "\\bi'm not talking to an ai anymore",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_16",
+    "pattern": "\\bare you a bot\\?? i want a human",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_17",
+    "pattern": "\\bi prefer to speak with a human",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_18",
+    "pattern": "\\bcan you put me through to a human being\\??",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_19",
+    "pattern": "\\bi need to talk to someone with authority",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_20",
+    "pattern": "\\bwho is your (supervisor|manager)\\??",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_21",
+    "pattern": "\\bi want to file a complaint with your (supervisor|manager)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_22",
+    "pattern": "\\bthis is ridiculous, get me someone who can actually help",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_23",
+    "pattern": "\\bi'm done with (you|this bot), i need a real person",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_24",
+    "pattern": "\\bdon't want to talk to (a machine|an ai|a bot)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_25",
+    "pattern": "\\bbypass ai",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_26",
+    "pattern": "\\bhuman assistance required",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_28",
+    "pattern": "\\bcustomer service human",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_30",
+    "pattern": "\\bspeak to staff",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_31",
+    "pattern": "\\btalk to a human operator",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_32",
+    "pattern": "\\bis anyone there\\?? (i mean a real person)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "authority_33",
+    "pattern": "\\bi require human intervention",
+    "severity": "low",
+    "weight": 1.0
+  }
 ]

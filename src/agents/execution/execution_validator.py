@@ -1,6 +1,7 @@
 import copy
 import time
 
+from collections.abc import Mapping
 from typing import Any, Dict, List, Optional, Tuple, Type
 
 from .utils.config_loader import load_global_config, get_config_section
@@ -391,10 +392,18 @@ class ExecutionValidator:
         x, y = position[0], position[1]
         return 0.0 <= float(x) < float(rows) and 0.0 <= float(y) < float(cols)
 
+    @staticmethod
+    def _expected_postconditions(action: Any) -> Dict[str, Any]:
+        """Declared postconditions as ``name -> expected value`` for both declaration forms."""
+        declared = getattr(action, "postconditions", []) or {}
+        if isinstance(declared, Mapping):
+            return {str(name): value for name, value in declared.items()}
+        return {str(name): True for name in declared}
+
     def _simulate_postconditions(self, action: Any, context: Dict[str, Any]) -> Dict[str, Any]:
         new_context = copy.deepcopy(context)
 
-        for postcondition in getattr(action, "postconditions", []):
+        for postcondition, expected in self._expected_postconditions(action).items():
             if postcondition == "at_destination" and "destination" in new_context:
                 new_context["current_position"] = new_context["destination"]
                 new_context["at_destination"] = True
@@ -407,7 +416,7 @@ class ExecutionValidator:
                 new_context["held_object"] = None
                 new_context["object_placed"] = True
             else:
-                new_context[postcondition] = True
+                new_context[postcondition] = expected
 
         action_name = getattr(action, "name", None)
         if action_name == "move_to" and "destination" in new_context:

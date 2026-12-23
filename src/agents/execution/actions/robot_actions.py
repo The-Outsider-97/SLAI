@@ -117,6 +117,8 @@ class MotorAction(RobotAction):
             self.right_speed,
         )
 
+        self.context["motors_set"] = True
+
         if self.duration > 0:
             start = time.time()
             while time.time() - start < self.duration:
@@ -143,6 +145,8 @@ class AckermannAction(RobotAction):
 
         self._execute_robot_command("set_steering", steering)
         self._execute_robot_command("set_throttle", throttle)
+        self.context["steering_set"] = True
+        self.context["throttle_set"] = True
 
         if duration > 0:
             start = time.time()

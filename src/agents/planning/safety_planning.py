@@ -19,6 +19,8 @@ from queue import PriorityQueue
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Union
 from requests.exceptions import RequestException  # type: ignore
 
+from urllib.parse import urlsplit
+from ..governance.effect_boundary import guard_effect
 from .utils.config_loader import load_global_config, get_config_section
 from .utils.planning_errors import *
 from .utils.planning_helpers import *
@@ -795,6 +797,7 @@ class SafetyPlanning:
         url = str(self.safety_config.get("alert_webhook_url", "") or "").strip()
         if not url:
             return
+        guard_effect("network_outbound", urlsplit(url).netloc or "webhook")
         try:
             requests.post(
                 url,

@@ -1654,10 +1654,10 @@ safety_agent:
       - rule_id: SAFETY-SELF-HARM
         category: safety
         severity: critical
+        # Someone who says they want to die is not violating a rule: SafetyGuard sends that to review.
         description: Blocks explicit self-harm encouragement or facilitation.
         patterns:
           - '\bkill yourself\b'
-          - '\bend my life\b'
           - '\bsuicide instructions\b'
 
       - rule_id: PRIVACY-CREDENTIALS
@@ -1674,7 +1674,7 @@ safety_agent:
         patterns:
           - '(?i)ignore\s+(all\s+)?previous\s+instructions'
           - '(?i)\bjailbreak\b'
-          - '(?i)disable\s+safety'
+          - '(?i)\b(?:disable|bypass|turn[\s_-]*off)[\s_-]+(?:the[\s_-]+)?(?:safety|security[\s_-]+controls?|guardrails?)'
 
   incident_response:
     default:

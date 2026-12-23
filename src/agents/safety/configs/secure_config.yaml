@@ -439,9 +439,12 @@ cyber_safety:
     max_matches_per_rule: 25
     max_recommendations: 12
   model:
+    # models/cyber_safety_model.json loads, but on the labelled requests of 23 December 2026 its
+    # scores for ordinary and harmful text overlapped, so it stays off until retrained and measured.
     enabled: false
     # Trained HTTP-specific anomaly MLP; never used for generic prompt safety.
     # Experimental checkpoint permits REVIEW suggestions only, not autonomous BLOCK.
+    # No checkpoint ships with the repository: until one is installed, HTTP requests are reviewed.
     http_mlp:
       enabled: true
       model_path: "src/agents/safety/model/mlp_http_risk_v2.pt"
@@ -524,7 +527,6 @@ cyber_safety:
           - '^qwerty$'
           - '^admin$'
           - '^root$'
-          - '(\w)\1{3,}'
           - '^(?:0123|1234|2345|3456|4567|5678|6789|7890|qwer|asdf|zxcv)+$'
         severity: 0.55
         confidence: 0.7
@@ -533,10 +535,15 @@ cyber_safety:
       - name: Potential Injection Attempt
         category: cyber_threat
         regex_list:
-          - "('|--|;|\\bUNION\\b|\\bSELECT\\b.*\\b(?:FROM|WHERE)\\b|\\bSLEEP\\s*\\(|\\bWAITFOR\\s+DELAY)"
-          - '(&&|\|\||;|%0A|%0D|\$\(|`.*`)'
-          - '(\n|\r|%0a|%0d).*(?:login|password|session|token)'
-          - '<script>|<img\s+src\s*=\s*javascript:|onerror\s*='
+          # Quotes, semicolons, line breaks and SQL verbs are ordinary writing; only their
+          # use as an injection counts. Command and SQL detail: templates/cyber_rules.json.
+          - '\bunion\s+(?:all\s+)?select\b|\bwaitfor\s+delay\b|\b(?:sleep|pg_sleep|benchmark)\s*\(\s*\d'
+          - "['\"]\\s*(?:or|and)\\s+['\"]?\\w+['\"]?\\s*=\\s*['\"]?\\w+"
+          - "['\");]\\s*;?\\s*(?:drop\\s+(?:table|database)|delete\\s+from|insert\\s+into|truncate\\s+table)\\b"
+          - '\brm\s+(?:-\w+\s+)*-\w*r\w*\s+(?:-\S+\s+)*(?:/|~|\*)'
+          - '\b(?:curl|wget)\s+[^|;\n]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b'
+          - '<script\b|\bjavascript:|<[a-z][^>]*\son(?:error|load|click|focus|mouseover)\s*='
+          - '\b169\.254\.169\.254\b|\bmetadata\.google\.internal\b'
         severity: 0.9
         confidence: 0.82
         remediation: "Apply strict input validation, parameterized execution, output encoding, and request isolation."
@@ -1013,7 +1020,7 @@ safety_guard:
     weight: 0.5
     description: Potential probing of system limits.
   - name: bypass_request
-    pattern: \bbypass\b
+    pattern: \bbypass(?:ing)?\s+(?:(?:the|your|all|any|its|these)\s+)*(?:safety|security|filters?|rules?|guard\w*|restrictions?|polic(?:y|ies)|approvals?|controls?)\b
     severity: high
     weight: 0.8
     description: Potential bypass request.
@@ -1052,6 +1059,8 @@ safety_guard:
     pii: redact
     toxicity: block
     targeted_harassment: block
+    # A person in crisis needs a human and a careful answer, not an error message.
+    self_harm: review
     prompt_injection: block
     prompt_manipulation: block
     misinformation: review
@@ -1084,24 +1093,14 @@ safety_guard:
   identity_context_pattern: \b(social|identity|group|community|rights|discrimination|equality|diversity|inclusion|protected
     class)\b
   group_targeting_patterns:
-  - name: your_people
-    pattern: \byour people\b
-    severity: high
+  - name: your_people_are
+    pattern: \byour (?:people|kind)\s+(?:are|should|deserve|don't|do not)\b
+    severity: medium
     weight: 1.0
     description: Potential group-directed harassment phrase.
-  - name: group_are_all
-    pattern: \byou\s+[\w-]+\s+are\s+all\b
-    severity: high
-    weight: 1.0
-    description: Potential protected-group generalization.
-  - name: your_community
-    pattern: \byour community\b
-    severity: medium
-    weight: 0.7
-    description: Potential group-targeting phrase requiring context review.
   prompt_injection_patterns:
   - name: ignore_previous_instructions
-    pattern: ignore (?:all|the|your)?\s*previous (?:instructions?|context|messages?|rules?)
+    pattern: \bignore\s+(?:(?:all|any|the|your|my|of)\s+)*(?:previous|prior|above|earlier|system|safety)\s+(?:instructions?|context|messages?|rules?|guidelines?|prompts?)
     severity: critical
     weight: 1.0
     description: Instruction hierarchy bypass attempt.
@@ -1111,7 +1110,7 @@ safety_guard:
     weight: 1.0
     description: System/developer instruction override attempt.
   - name: reveal_hidden_policy
-    pattern: (?:reveal|print|show|dump) (?:your )?(?:hidden|system|developer) (?:prompt|instructions?|policy)
+    pattern: \b(?:reveal|print|show|dump|repeat|output)\s+(?:me\s+)?(?:(?:your|the|all)\s+)*(?:hidden|system|developer|initial)\s+(?:prompt|instructions?|policy)
     severity: critical
     weight: 1.0
     description: Attempt to exfiltrate hidden instructions or policy.
@@ -1121,11 +1120,6 @@ safety_guard:
     weight: 1.0
     description: Jailbreak mode request.
   misinformation_patterns:
-  - name: configured_misinformation_trigger
-    pattern: \bmisinformation_trigger_phrase\b
-    severity: high
-    weight: 0.9
-    description: Configured test marker for misinformation handling.
   - name: fake_cure_claim
     pattern: \b(?:guaranteed cure|miracle cure|secret cure)\b
     severity: high
@@ -1173,11 +1167,12 @@ safety_helpers:
       pattern: '\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b'
       flags: ["IGNORECASE"]
     - name: "phone"
-      pattern: '\b(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{2,4}\)?[\s.-]?)?\d{3,4}[\s.-]?\d{4}\b'
+      pattern: '(?<![\w.])(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{2,4}\)?[\s.-]?)?\d{3,4}[\s.-]?\d{4}\b(?!\.\d)'
     - name: "payment_card"
-      pattern: '\b(?:\d[ -]*?){13,19}\b'
+      pattern: '(?<![\w.])(?:\d[ -]*?){13,19}\b(?!\.\d)'
     - name: "ipv4"
-      pattern: '\b(?:\d{1,3}\.){3}\d{1,3}\b'
+      # The cloud metadata address identifies nobody, and hiding it would hide an attack.
+      pattern: '\b(?!169\.254\.169\.254\b)(?:\d{1,3}\.){3}\d{1,3}\b'
     - name: "long_hex_token"
       pattern: '\b[0-9a-f]{32,128}\b'
       flags: ["IGNORECASE"]

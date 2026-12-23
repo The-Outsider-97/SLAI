@@ -5,7 +5,7 @@ import yaml # type: ignore
 
 from pathlib import Path
 from functools import lru_cache
-from typing import Any, Dict, Optional, Union
+from typing import Any, Dict, Optional, Tuple, Union
 
 from logs.logger import get_logger, PrettyPrinter  # pyright: ignore[reportMissingImports]
 
@@ -94,7 +94,8 @@ def _load_yaml_file(path: Path) -> Dict[str, Any]:
 # Public API (backward compatible + deterministic caching)
 # ----------------------------------------------------------------------
 def load_global_config(config_path: Optional[Union[str, Path]] = None, *, force_reload: bool = False,
-                       cache_ttl: float = DEFAULT_CACHE_TTL_SECONDS) -> Dict[str, Any]:
+                       cache_ttl: float = DEFAULT_CACHE_TTL_SECONDS,
+                       section: Optional[str] = None) -> Dict[str, Any]:
     """
     Load the global configuration with deterministic caching.
 
@@ -108,6 +109,7 @@ def load_global_config(config_path: Optional[Union[str, Path]] = None, *, force_
         force_reload: If True, ignore cache and reload from disk.
         cache_ttl: Maximum seconds to keep cached data without checking mtime.
                   Set to 0 to disable TTL (use only mtime changes).
+        section: Copy and return only this top-level section (as ``{section: ...}``).
 
     Returns:
         Dictionary with the merged configuration.
@@ -155,7 +157,16 @@ def load_global_config(config_path: Optional[Union[str, Path]] = None, *, force_
             logger.debug(f"Using cached configuration from {abs_path_str}")
 
         # Return a copy to avoid accidental mutation of the cache
-        return deepcopy(_config_cache["data"] or {})
+        data = _config_cache["data"] or {}
+        if section is not None:
+            return {section: deepcopy(data[section])} if section in data else {}
+        return deepcopy(data)
+
+
+def config_revision() -> Tuple[Any, Any, Any]:
+    """Identify the cached file, so a derived value can tell when it is out of date."""
+    path = _resolve_config_path(None)
+    return str(path), _get_file_mtime(path), _config_cache["path"]
 
 
 def reload_config(config_path: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
@@ -207,7 +218,7 @@ def get_config_section(section_name: str, config: Optional[Dict[str, Any]] = Non
         The configuration section (always a dict), or the default if missing.
     """
     if config is None:
-        config = load_global_config(config_path)
+        config = load_global_config(config_path, section=section_name)
     section = config.get(section_name)
     if section is None:
         return deepcopy(default or {})
@@ -226,4 +237,5 @@ __all__ = [
     "clear_config_cache",
     "get_config_cache_info",
     "get_config_section",
+    "config_revision",
 ]

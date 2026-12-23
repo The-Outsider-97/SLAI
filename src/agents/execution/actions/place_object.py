@@ -19,7 +19,7 @@ class PlaceObjectAction(RobotAction):
     name = "place_object"
     priority = 4
     preconditions = ["robot_ready", "holding_object"]
-    postconditions = ["hand_empty", "object_placed"]
+    postconditions = {"hand_empty": True, "object_placed": True, "holding_object": False}
     _required_context_keys = ["place_position", "held_object"]
 
     def __init__(self, context: Optional[Dict[str, Any]] = None):

@@ -449,14 +449,15 @@ def to_json_safe(
     max_string_length: int = _DEFAULT_MAX_STRING_LENGTH,
 ) -> Any:
     """Recursively convert values into JSON-safe primitives."""
-    if depth >= max_depth:
-        return safe_repr(value, max_length=max_string_length)
-
+    # The depth limit is about nesting: a number or a string at the limit stays what it is.
     if value is None or isinstance(value, (bool, int, float)):
         return value
 
     if isinstance(value, str):
         return value if len(value) <= max_string_length else value[: max_string_length - 3] + "..."
+
+    if depth >= max_depth:
+        return safe_repr(value, max_length=max_string_length)
 
     if isinstance(value, bytes):
         return ensure_text(value)[:max_string_length]

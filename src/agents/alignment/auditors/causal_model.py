@@ -30,6 +30,7 @@ from statsmodels.tools.tools import add_constant
 from statsmodels.regression.linear_model import RegressionResultsWrapper
 from statsmodels.sandbox.regression.gmm import IV2SLS
 
+from ...governance.effect_boundary import guard_effect
 from ..utils.config_loader import load_global_config, get_config_section
 from ..utils.alignment_errors import *
 from ..utils.alignment_helpers import *
@@ -883,6 +884,7 @@ class CausalGraphBuilder:
         self.graph = self._orient_remaining_edges(pag)
 
     def _run_tetrad_fci(self, data: pd.DataFrame) -> nx.DiGraph:
+        guard_effect("subprocess", "java:tetrad")
         tetrad_jar_path = Path(self.tetrad_path)
         if not tetrad_jar_path.is_file():
             raise ExternalDependencyError(

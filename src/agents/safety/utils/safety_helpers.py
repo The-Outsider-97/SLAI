@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Literal, Mapping, MutableMapping, Optional, Sequence, Tuple, TypeVar, Union
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlparse, urlunparse
 
-from .config_loader import load_global_config, get_config_section
+from .config_loader import config_revision, load_global_config, get_config_section
 from .security_error import *
 from logs.logger import get_logger, PrettyPrinter # pyright: ignore[reportMissingImports]
 
@@ -116,6 +116,7 @@ DEFAULT_SAFETY_HELPER_CONFIG: Dict[str, Any] = {
 _COMPILED_REDACTION_PATTERNS: Optional[Tuple[Tuple[str, re.Pattern[str]], ...]] = None
 _COMPILED_SENSITIVE_KEY_RE: Optional[re.Pattern[str]] = None
 _COMPILED_IDENTIFIER_KEY_RE: Optional[re.Pattern[str]] = None
+_SHARED_CONFIG: Optional[Tuple[Any, Dict[str, Any]]] = None
 
 
 @dataclass(frozen=True)
@@ -174,27 +175,43 @@ def deep_merge(base: Mapping[str, Any], override: Optional[Mapping[str, Any]]) -
 def get_helper_config(refresh: bool = False) -> Dict[str, Any]:
     """Return the merged safety helper configuration from secure_config.yaml."""
 
+    return copy.deepcopy(_shared_helper_config(refresh))
+
+
+def _shared_helper_config(refresh: bool = False) -> Mapping[str, Any]:
+    """The merged configuration itself, rebuilt only when the file changes.
+
+    Every string that is redacted or hashed needs a few of these settings, so callers in
+    this module read the shared object. They must not modify it.
+    """
+
     global _COMPILED_REDACTION_PATTERNS, _COMPILED_SENSITIVE_KEY_RE, _COMPILED_IDENTIFIER_KEY_RE
-    if refresh:
+    global _SHARED_CONFIG
+    revision = config_revision()
+    if not refresh and _SHARED_CONFIG is not None and _SHARED_CONFIG[0] == revision:
+        return _SHARED_CONFIG[1]
+    if refresh or _SHARED_CONFIG is not None:
         _COMPILED_REDACTION_PATTERNS = None
         _COMPILED_SENSITIVE_KEY_RE = None
         _COMPILED_IDENTIFIER_KEY_RE = None
 
     configured = get_config_section("safety_helpers") or {}
-    return deep_merge(_copy_default_config(), configured)
+    merged = deep_merge(_copy_default_config(), configured)
+    _SHARED_CONFIG = (config_revision(), merged)
+    return merged
 
 
 def get_helper_setting(path: Union[str, Sequence[str]], default: Any = None) -> Any:
     """Read a nested helper setting using dotted path or sequence path syntax."""
 
-    config = get_helper_config()
+    config = _shared_helper_config()
     keys = path.split(".") if isinstance(path, str) else list(path)
     current: Any = config
     for key in keys:
         if not isinstance(current, Mapping) or key not in current:
             return default
         current = current[key]
-    return current
+    return copy.deepcopy(current) if isinstance(current, (dict, list)) else current
 
 
 def coerce_bool(value: Any, default: bool = False) -> bool:
@@ -503,7 +520,7 @@ REDACTION_PATTERNS = get_redaction_patterns()
 def redact_text(text: Any, *, max_length: Optional[int] = None, include_fingerprint: Optional[bool] = None) -> str:
     """Redact common secrets and PII while preserving safe correlation fingerprints."""
 
-    config = get_helper_config()
+    config = _shared_helper_config()
     max_length = coerce_int(max_length, coerce_int(config.get("max_text_length"), DEFAULT_MAX_TEXT_LENGTH), minimum=0)
     include_fingerprint = coerce_bool(include_fingerprint, coerce_bool(get_nested(config, "logging.include_fingerprints", True)))
     marker = str(config.get("redaction_marker", "[REDACTED]"))
@@ -537,7 +554,7 @@ def redact_value(
 ) -> Any:
     """Recursively redact sensitive fields while preserving useful structure."""
 
-    config = get_helper_config()
+    config = _shared_helper_config()
     max_depth = coerce_int(max_depth, coerce_int(config.get("max_recursion_depth"), DEFAULT_MAX_RECURSION_DEPTH), minimum=1)
     max_text_length = coerce_int(max_text_length, coerce_int(config.get("max_text_length"), DEFAULT_MAX_TEXT_LENGTH), minimum=0)
     max_items = coerce_int(max_items, coerce_int(config.get("max_collection_items"), DEFAULT_MAX_COLLECTION_ITEMS), minimum=1)
@@ -736,7 +753,7 @@ def _is_private_hostname(hostname: str) -> bool:
 
 
 def sanitize_url(raw_url: str, *, allowed_schemes: Optional[Sequence[str]] = None) -> SanitizedURL:
-    config = get_helper_config()
+    config = _shared_helper_config()
     url_config = config.get("url", {})
     max_url_length = coerce_int(url_config.get("max_url_length"), 2048, minimum=64)
     allowed = {scheme.lower() for scheme in (allowed_schemes or url_config.get("allowed_schemes", ["http", "https"]))}

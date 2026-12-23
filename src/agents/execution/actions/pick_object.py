@@ -21,7 +21,7 @@ class PickObjectAction(RobotAction):
     name = "pick_object"
     priority = 5
     preconditions = ["robot_ready", "hand_empty"]
-    postconditions = ["holding_object", "hand_empty"]  # hand_empty becomes False
+    postconditions = {"holding_object": True, "hand_empty": False}
     _required_context_keys = ["object_position", "object_properties", "target_object"]
 
     def __init__(self, context: Optional[Dict[str, Any]] = None):

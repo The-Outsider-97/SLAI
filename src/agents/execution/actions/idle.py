@@ -126,7 +126,7 @@ class IdleAction(BaseAction):
         if "interrupt_idle" in self.context:
             self.context["interrupt_idle"] = False
         # Apply rest benefit even if interrupted (as long as some time passed)
-        if self.time_elapsed > self.min_rest_threshold:
+        if success or self.time_elapsed > self.min_rest_threshold:
             self.context["has_rested"] = True
             logger.debug("Applied rest benefits")
 

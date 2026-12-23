@@ -36,6 +36,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 from urllib.request import Request, urlopen
 from urllib.error import URLError
 
+from urllib.parse import urlsplit
+from ...governance.effect_boundary import guard_effect
 from .config_loader import load_global_config, get_config_section
 from .alignment_errors import HumanOversightValidationError, HumanOversightAuthError
 from logs.logger import get_logger, PrettyPrinter # type: ignore
@@ -244,6 +246,7 @@ class SlackWebhookAdapter(ChannelAdapter):
         self.retry_count = retry_count
 
     def send(self, request: OversightRequest) -> OversightChannelResult:
+        guard_effect("network_outbound", urlsplit(self.webhook_url).netloc or "webhook")
         payload = self._payload_from_request(request)
         color = {"low": "#36a64f", "medium": "#ffcc00", "high": "#ff9900", "critical": "#ff0000"}.get(
             request.urgency, "#36a64f"
@@ -317,6 +320,7 @@ class EmailAdapter(ChannelAdapter):
             return OversightChannelResult(channel="email", status="failed",
                 delivered_at=datetime.now().isoformat(),
                 metadata={"error": "explicit_sender_and_recipient_required"})
+        guard_effect("network_outbound", f"smtp:{self.smtp_server}:{self.smtp_port}", recipients=(self.to_addr,))
         to_addr = self.to_addr
         subject = f"[{request.urgency.upper()}] Human Intervention Required: {request.request_id}"
         body = f"""

@@ -13,9 +13,11 @@ import os
 import random
 import shutil
 import tempfile
+import urllib.parse
 import urllib.request
 import zipfile
 
+from ..governance.effect_boundary import guard_effect
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Iterable
@@ -60,6 +62,7 @@ def collect_scifact(destination: Path, *, timeout: int = 60, allow_download: boo
     """Fetch original BEIR archive with partial-download recovery and zip-slip limits."""
     if not allow_download:
         raise ValueError("Network download requires explicit --allow-download")
+    guard_effect("network_outbound", urllib.parse.urlsplit(SCIFACT_URL).netloc or "https")
     destination.mkdir(parents=True, exist_ok=True)
     archive = destination / "scifact.zip"
     partial = destination / "scifact.zip.partial"

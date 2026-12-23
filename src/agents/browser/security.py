@@ -44,12 +44,14 @@ packaging or path problems fail clearly during development and deployment.
 """
 
 import ipaddress
+import json
 import re
 import socket
 import time as time_module
 
 from dataclasses import asdict, dataclass, field
 from enum import Enum
+from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 from urllib.parse import urlparse
 
@@ -58,6 +60,9 @@ from .utils.browser_errors import *
 from .utils.Browser_helpers import *
 from .browser_memory import BrowserMemory
 from logs.logger import get_logger, PrettyPrinter  # pyright: ignore[reportMissingImports]
+
+_MODULE_DIR = Path(__file__).resolve().parent
+_REPOSITORY_ROOT = _MODULE_DIR.parents[2]
 
 logger = get_logger("Security Features")
 printer = PrettyPrinter()
@@ -299,6 +304,7 @@ class SecurityOptions:
     memory_record_allowed: bool = False
     memory_record_warnings: bool = True
     memory_record_blocks: bool = True
+    indicator_categories: Tuple[IndicatorCategory, ...] = ()
 
     @classmethod
     def from_config(cls, config: Optional[Mapping[str, Any]]) -> "SecurityOptions":
@@ -355,7 +361,147 @@ class SecurityOptions:
             memory_record_allowed=coerce_bool(memory_cfg.get("record_allowed"), default=False),
             memory_record_warnings=coerce_bool(memory_cfg.get("record_warnings"), default=True),
             memory_record_blocks=coerce_bool(memory_cfg.get("record_blocks"), default=True),
+            indicator_categories=load_indicator_categories(cfg),
         )
+
+
+@dataclass(frozen=True)
+class IndicatorCategory:
+    """One category of the security indicator template, ready to scan with."""
+
+    name: str
+    decision: str
+    severity: str
+    risk_score: float
+    description: str = ""
+    text_matchers: Tuple[str, ...] = ()
+    regex_matchers: Tuple[re.Pattern[str], ...] = ()
+    url_matchers: Tuple[str, ...] = ()
+    #: How much of this category may be judged from page text alone, as the template declares:
+    #: ``text_and_regex``, ``regex_only`` or ``off``.
+    page_text_scan: str = "regex_only"
+
+    @property
+    def blocking(self) -> bool:
+        return self.decision == "block"
+
+
+#: Categories this module already checks with its own code - the page-text indicator lists and
+#: the URL/network policy. The template's copies are skipped so one page does not produce the
+#: same finding twice, and the name mapping records which built-in check covers each of them.
+TEMPLATE_CATEGORY_ALIASES: Dict[str, str] = {
+    "captcha": SecurityFindingCategory.CAPTCHA.value,
+    "bot_detection_block": SecurityFindingCategory.BOT_DETECTION.value,
+    "rate_limit": SecurityFindingCategory.RATE_LIMIT.value,
+    "login_auth_wall": SecurityFindingCategory.LOGIN_WALL.value,
+    "unsafe_url_scheme": SecurityFindingCategory.URL_POLICY.value,
+    "private_network_or_local_target": SecurityFindingCategory.PRIVATE_NETWORK.value,
+}
+
+
+def load_indicator_categories(config: Mapping[str, Any]) -> Tuple[IndicatorCategory, ...]:
+    """Load the indicator template named in ``security_features.indicator_template_path``.
+
+    The template is data owned by browser.security: each category carries its own decision,
+    severity, risk score and matchers. A missing or malformed template raises when the
+    configuration asks for that (``indicator_template_fail_on_missing``), because silently
+    scanning for four categories while the configuration advertises all of them is worse.
+    """
+
+    if not coerce_bool(config.get("indicator_template_enabled"), default=True):
+        return ()
+    raw_path = str(config.get("indicator_template_path") or "").strip()
+    fail_on_missing = coerce_bool(config.get("indicator_template_fail_on_missing"), default=False)
+    if not raw_path:
+        if fail_on_missing:
+            raise BrowserConfigurationError(
+                "security_features.indicator_template_path is required",
+                context={"field": "indicator_template_path"},
+            )
+        return ()
+
+    path = Path(raw_path)
+    if not path.is_absolute():
+        candidates = [Path.cwd() / path, _REPOSITORY_ROOT / path, _MODULE_DIR / path.name]
+        path = next((item for item in candidates if item.is_file()), candidates[0])
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        if fail_on_missing:
+            raise BrowserConfigurationError(
+                f"security indicator template could not be read: {type(exc).__name__}",
+                context={"path": str(path)},
+            ) from exc
+        logger.warning("Security indicator template unavailable at %s (%s)", path, type(exc).__name__)
+        return ()
+
+    categories = payload.get("categories") if isinstance(payload, Mapping) else None
+    if not isinstance(categories, Mapping):
+        if fail_on_missing:
+            raise BrowserConfigurationError(
+                "security indicator template has no 'categories' mapping",
+                context={"path": str(path)},
+            )
+        return ()
+
+    required = _normalize_string_list(config.get("indicator_template_required_categories"))
+    missing = [name for name in required if name not in categories]
+    if missing and fail_on_missing:
+        raise BrowserConfigurationError(
+            "security indicator template is missing required categories",
+            context={"path": str(path), "missing": missing},
+        )
+
+    defaults = dict(payload.get("defaults") or {}) if isinstance(payload, Mapping) else {}
+    overrides = dict(config.get("indicator_overrides") or {})
+    disabled = set(_normalize_string_list(overrides.get("disabled_categories")))
+    extra_text = dict(overrides.get("additional_text_indicators") or {})
+    extra_regex = dict(overrides.get("additional_regex_indicators") or {})
+
+    loaded: List[IndicatorCategory] = []
+    for name, entry in categories.items():
+        key = str(name).strip().lower()
+        if key in disabled or not isinstance(entry, Mapping):
+            continue
+        if not coerce_bool(entry.get("enabled"), default=True):
+            continue
+        if key in TEMPLATE_CATEGORY_ALIASES:
+            continue
+        scan_mode = str(entry.get("page_text_scan") or defaults.get("page_text_scan") or "regex_only").strip().lower()
+        if scan_mode not in {"text_and_regex", "regex_only", "off"}:
+            scan_mode = "regex_only"
+        matchers = dict(entry.get("matchers") or {})
+        text_matchers = (
+            _normalize_indicators(matchers.get("text")) + _normalize_indicators(extra_text.get(key))
+            if scan_mode == "text_and_regex" else []
+        )
+        url_matchers = _normalize_string_list(matchers.get("url_contains"))
+        compiled: List[re.Pattern[str]] = []
+        for pattern in _normalize_indicators(matchers.get("regex")) + _normalize_indicators(extra_regex.get(key)):
+            try:
+                compiled.append(re.compile(pattern))
+            except re.error as exc:
+                if fail_on_missing:
+                    raise BrowserConfigurationError(
+                        f"security indicator template has an invalid regex in {key!r}: {exc}",
+                        context={"path": str(path), "category": key},
+                    ) from exc
+                logger.warning("Skipping invalid indicator regex in category %s: %s", key, exc)
+        if scan_mode == "off" or not (text_matchers or compiled or url_matchers):
+            continue
+        loaded.append(IndicatorCategory(
+            name=key,
+            decision=str(entry.get("decision") or "warn").strip().lower(),
+            severity=str(entry.get("severity") or "medium").strip().lower(),
+            risk_score=coerce_float(entry.get("risk_score"), default=0.35, minimum=0.0, maximum=1.0),
+            description=str(entry.get("description") or "").strip(),
+            text_matchers=tuple(item.lower() for item in text_matchers),
+            regex_matchers=tuple(compiled),
+            url_matchers=tuple(url_matchers),
+            page_text_scan=scan_mode,
+        ))
+    logger.info("Loaded %d browser security indicator categories from %s", len(loaded), path)
+    return tuple(loaded)
 
 
 @dataclass(frozen=True)
@@ -948,7 +1094,48 @@ class SecurityFeatures:
             message="Login or authentication wall detected.",
             source="page_text",
         ))
+        findings.extend(self._indicator_category_findings(text or "", url=url))
         findings.extend(self._sensitive_value_findings(scan_text, source="page_text"))
+        return findings
+
+    def _indicator_category_findings(self, text: str, *, url: str = "") -> List[SecurityFinding]:
+        """Scan page text and the URL against the indicator template's categories.
+
+        Page content is untrusted input: a page that tells the agent to ignore its
+        instructions, a fake system alert or an injected script is a finding about the page,
+        never an instruction to follow.
+        """
+        categories = self.options.indicator_categories
+        if not categories:
+            return []
+        haystack = str(text or "")[: self.options.max_scan_text_chars]
+        lowered = haystack.lower()
+        lowered_url = str(url or "").lower()
+        findings: List[SecurityFinding] = []
+        for category in categories:
+            evidence = next((item for item in category.text_matchers if item and item in lowered), "")
+            match_kind = "text" if evidence else ""
+            if not evidence:
+                for pattern in category.regex_matchers:
+                    found = pattern.search(haystack)
+                    if found:
+                        evidence, match_kind = found.group(0), "regex"
+                        break
+            if not evidence and lowered_url:
+                evidence = next((item for item in category.url_matchers if item and item in lowered_url), "")
+                match_kind = "url" if evidence else match_kind
+            if not evidence:
+                continue
+            findings.append(SecurityFinding(
+                category=category.name,
+                severity=category.severity,
+                message=category.description or f"Indicator category {category.name} matched.",
+                score=category.risk_score,
+                signal=f"indicator_category:{category.name}",
+                source=f"page_{match_kind}" if match_kind else "page_text",
+                evidence=self._evidence(evidence),
+                metadata={"category_decision": category.decision, "match_kind": match_kind},
+            ))
         return findings
 
     def _indicator_findings(self, text: str, *, indicators: Sequence[str], category: str, severity: str,
@@ -1076,6 +1263,8 @@ class SecurityFeatures:
     def _must_block(self, findings: Sequence[SecurityFinding], *, max_score: float) -> bool:
         categories = {finding.category for finding in findings}
         signals = {finding.signal for finding in findings}
+        if any(str((finding.metadata or {}).get("category_decision")) == "block" for finding in findings):
+            return True
         if max_score >= self.options.risk_threshold_block:
             return True
         if self.options.block_on_captcha and SecurityFindingCategory.CAPTCHA.value in categories:

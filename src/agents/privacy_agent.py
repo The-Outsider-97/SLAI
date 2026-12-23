@@ -52,6 +52,23 @@ from .privacy.utils.privacy_helpers import combine_privacy_decisions
 from logs.logger import PrettyPrinter, get_logger # pyright: ignore[reportMissingImports]
 
 
+#: A control that says "no" has worked; only a control that could not reach its evidence has
+#: failed. The first group is reported as a privacy decision, the second fails closed and raises.
+POLICY_OUTCOME_ERRORS = frozenset({
+    PrivacyErrorType.CONSENT_VALIDATION_FAILED,
+    PrivacyErrorType.CONSENT_ARTIFACT_MISSING,
+    PrivacyErrorType.PURPOSE_LIMITATION_VIOLATION,
+    PrivacyErrorType.CROSS_CONTEXT_SHARING_BLOCKED,
+    PrivacyErrorType.DATA_MINIMIZATION_VIOLATION,
+    PrivacyErrorType.RETENTION_POLICY_VIOLATION,
+    PrivacyErrorType.RETENTION_OBLIGATION_MISSING,
+    PrivacyErrorType.DATA_EXPORT_BLOCKED,
+    PrivacyErrorType.CROSS_BORDER_TRANSFER_BLOCKED,
+    PrivacyErrorType.ENCRYPTION_POLICY_VIOLATION,
+    PrivacyErrorType.UNDER_REDACTION_DETECTED,
+})
+
+
 logger = get_logger("Privacy Agent")
 printer = PrettyPrinter()
 
@@ -1030,11 +1047,16 @@ class PrivacyAgent(BaseAgent):
                 },
             )
 
-            error_decision = (
-                PrivacyDecision.BLOCK.value
-                if self.fail_closed_on_subsystem_error
-                else PrivacyDecision.ESCALATE.value
-            )
+            policy_outcome = normalized.error_type in POLICY_OUTCOME_ERRORS
+            if policy_outcome:
+                assert normalized.decision is not None
+                error_decision = normalized.decision.value
+            else:
+                error_decision = (
+                    PrivacyDecision.BLOCK.value
+                    if self.fail_closed_on_subsystem_error
+                    else PrivacyDecision.ESCALATE.value
+                )
             assert normalized.severity is not None
             error_payload = {
                 "request_id": req_id,
@@ -1051,6 +1073,7 @@ class PrivacyAgent(BaseAgent):
                 "retryable": normalized.retryable,
                 "completed_stages": list(stages),
                 "audit_trail_ref": audit_ref,
+                "policy_outcome": policy_outcome,
                 "timestamp": time.time(),
             }
 
@@ -1059,7 +1082,7 @@ class PrivacyAgent(BaseAgent):
             assert normalized.severity is not None
             self._publish_event(
                 {
-                    "event_type": "privacy.runtime.error",
+                    "event_type": "privacy.runtime.policy_decision" if policy_outcome else "privacy.runtime.error",
                     "request_id": req_id,
                     "decision": error_decision,
                     "error_type": normalized.error_type.value,
@@ -1071,6 +1094,10 @@ class PrivacyAgent(BaseAgent):
                 }
             )
 
+            if policy_outcome:
+                # The request is refused, with the control's own reason; the caller gets a
+                # decision it can act on instead of an exception from a working control.
+                return error_payload
             if self.fail_closed_on_subsystem_error:
                 raise normalized from exc
             return error_payload

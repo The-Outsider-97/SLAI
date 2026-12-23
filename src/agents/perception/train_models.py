@@ -22,6 +22,8 @@ import torch
 from torch.utils.data import Dataset, DataLoader
 
 from ..perception_agent import PerceptionAgent
+from urllib.parse import urlsplit
+from ..governance.effect_boundary import guard_effect
 from .data_loader import MultiModalDataset
 from .perception_contracts import Modality
 
@@ -520,6 +522,7 @@ OXFORD_PETS_URL = "https://thor.robots.ox.ac.uk/~vgg/data/pets/"
 
 def _download(url: str, destination: Path, limit_bytes: int) -> dict[str, Any]:
     """Explicit bounded HTTPS download; resume only when Range is honored."""
+    guard_effect("network_outbound", urlsplit(url).netloc or "https")
     destination.parent.mkdir(parents=True, exist_ok=True)
     partial = destination.with_suffix(destination.suffix + ".part")
     offset = partial.stat().st_size if partial.exists() else 0

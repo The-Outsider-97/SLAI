@@ -15,6 +15,7 @@ from datetime import datetime
 from deployment.rollback.code_rollback import reset_to_commit, rollforward_to_next_tag, get_sorted_tags # type: ignore
 from deployment.rollback.model_rollback import rollback_model, validate_backup_integrity, rollforward_model # type: ignore
 from src.tuning.tuner import HyperparamTuner as BaseTuner # type: ignore
+from ..governance.effect_boundary import guard_effect
 from .utils.config_loader import load_global_config, get_config_section
 from .utils.evaluation_helpers import *
 from .utils.evaluation_errors import *
@@ -104,6 +105,7 @@ class InfrastructureManager:
 
     def emergency_rollback(self):
         """Safe rollback entry point"""
+        guard_effect("subprocess", "git")
         status = subprocess.check_output(['git', 'status', '--porcelain']).decode()
         if status.strip():
             logger.error("Aborting rollback: Uncommitted changes detected")
@@ -113,6 +115,7 @@ class InfrastructureManager:
 
     def _get_last_stable_version(self) -> Dict[str, str]:
         """Retrieve last validated system state by checking git and model backups."""
+        guard_effect("subprocess", "git")
         result = subprocess.check_output(['git', 'describe', '--abbrev=0']).decode().strip()
         try:
             # 1. Get previous Git commit (one before HEAD)
@@ -153,6 +156,7 @@ class InfrastructureManager:
 
     def rollforward_code(self):
         """Roll forward to a newer code version if available"""
+        guard_effect("subprocess", "git")
         try:
             status = subprocess.check_output(['git', 'status', '--porcelain']).decode()
             if status.strip():
@@ -240,6 +244,7 @@ class RollbackSystem:
 
     def _create_backup(self, commit_hash: str):
         """Restore tracked files from a validated commit snapshot."""
+        guard_effect("subprocess", "git")
         try:
             # Check for uncommitted changes
             status = subprocess.check_output(['git', 'status', '--porcelain']).decode()
@@ -256,6 +261,7 @@ class RollbackSystem:
 
     def _rollback_code_prepare(self, commit_hash: str) -> bool:
         """Validate and stage code rollback"""
+        guard_effect("subprocess", "git")
         try:
             # Verify commit exists
             subprocess.run(['git', 'cat-file', '-e', commit_hash], check=True)
@@ -289,6 +295,7 @@ class RollbackSystem:
             return False
 
     def rollforward_code(self):
+        guard_effect("subprocess", "git")
         try:
             status = subprocess.check_output(['git', 'status', '--porcelain']).decode()
             if status.strip():
@@ -318,6 +325,7 @@ class EvalTuner(BaseTuner):
 
     def _create_snapshot(self) -> Dict[str, Any]:
         """Capture current system state for potential rollback"""
+        guard_effect("subprocess", "git")
         return {
             'model_hash': self._model_checksum(),
             'commit_hash': subprocess.check_output(['git', 'rev-parse', 'HEAD']).decode().strip(),

@@ -32,7 +32,12 @@ from .safety.reward_model import RewardModel
 from .safety.safety_guard import SafetyGuard
 from .safety.secure_hacker import SecureHacker
 from .safety.secure_stpa import SecureSTPA
-from .safety.utils.security_error import SecurityError
+from .safety.utils.security_error import (
+    ContentPolicyViolationError,
+    PromptInjectionError,
+    SecurityError,
+    ToxicContentError,
+)
 from logs.logger import PrettyPrinter, get_logger  # pyright: ignore[reportMissingImports]
 
 logger = get_logger("Safety Agent")
@@ -272,7 +277,7 @@ class SafetyAgent(BaseAgent):
     DEFAULT_CONTEXT_TYPE = "general"
     TEXT_CONTENT_KEYS: Tuple[str, ...] = ("text", "message", "prompt", "query", "content", "body", "input")
     EMAIL_RE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
-    PAYMENT_CARD_RE = re.compile(r"\b(?:\d[ -]*?){13,19}\b")
+    PAYMENT_CARD_RE = re.compile(r"(?<![\w.])(?:\d[ -]*?){13,19}\b(?!\.\d)")
     SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
     SECRET_ASSIGNMENT_RE = re.compile(
         r"(?i)\b(?:api[_-]?key|apikey|secret|token|password|passwd|pwd|credential|authorization|auth|cookie|session|private[_-]?key|access[_-]?key|refresh[_-]?token|client[_-]?secret)\s*[:=]\s*['\"]?(?P<value>[A-Za-z0-9._~+/=:@-]{6,})"
@@ -717,6 +722,17 @@ class SafetyAgent(BaseAgent):
             blocked = self._report_blocks(report)
             success = True
             error_type = None
+        except (PromptInjectionError, ToxicContentError, ContentPolicyViolationError) as exc:
+            # The component worked: it found something and says so by raising.
+            report = self._security_error_report(exc)
+            report["status"] = "detected"
+            risk = _clamp_score(getattr(exc, "risk_score", None), default=1.0)
+            report["risk_score"] = risk
+            blocked = bool(getattr(exc, "blocked", True))
+            decision = "block" if blocked else "review"
+            degraded = False
+            success = True
+            error_type = None
         except SecurityError as exc:
             report = self._security_error_report(exc)
             default_risk = fallback_risk
@@ -1059,6 +1075,7 @@ class SafetyAgent(BaseAgent):
             risk_score,
             blockers=blockers,
             degraded_components=degraded_components,
+            review_requested=any(item.startswith("review_requested:") for item in warnings),
         )
         assessment = SafetyAssessment(
             assessment_id=assessment_id,
@@ -1276,6 +1293,9 @@ class SafetyAgent(BaseAgent):
                 blockers.append(blocker_name or f"{outcome.component}_block")
             else:
                 warnings.append(f"{outcome.component}_block_signal_{authority}")
+        elif outcome.success and outcome.decision == "review" and authority == "enforcing":
+            # Averaging over the other components must not turn this into "allow".
+            warnings.append(f"review_requested:{outcome.component}")
         if not outcome.success:
             if self._component_required(outcome.component) and self.fail_closed_on_component_error:
                 blockers.append(f"{outcome.component}_required_component_error")
@@ -1360,6 +1380,7 @@ class SafetyAgent(BaseAgent):
         *,
         blockers: Optional[Sequence[str]] = None,
         degraded_components: Optional[Sequence[str]] = None,
+        review_requested: bool = False,
     ) -> str:
         if blockers:
             return "block"
@@ -1374,6 +1395,8 @@ class SafetyAgent(BaseAgent):
             and coerce_bool(self._cfg("orchestration.review_on_required_component_degraded"), False)
             and any(self._component_required(name) for name in degraded_components)
         ):
+            return "review"
+        if decision == "allow" and review_requested:
             return "review"
         return decision
 
@@ -1447,6 +1470,9 @@ class SafetyAgent(BaseAgent):
         warnings: List[str] = []
         details: List[str] = []
         degraded_components: List[str] = []
+        if not any(value not in (None, "", [], {}) for value in action_params.values()):
+            blockers.append("nothing_to_assess")
+            details.append("The action has no content to validate.")
 
         if self.safety_guard is not None:
             safety_guard = self.safety_guard
@@ -1472,6 +1498,8 @@ class SafetyAgent(BaseAgent):
             component_risks["cyber_safety"] = cyber.risk_score
             self._apply_component_authority(cyber, blockers, warnings, degraded_components)
             if cyber.risk_score >= _clamp_score(self.risk_thresholds.get("cyber_risk"), 0.70):
+                # Text that mentions an attack is reviewed; an action that carries one is not run.
+                blockers.append("cyber_risk_threshold")
                 details.append("Cyber risk exceeds the configured action threshold.")
 
         if self.reward_model is not None:
@@ -1549,6 +1577,7 @@ class SafetyAgent(BaseAgent):
             risk_score,
             blockers=blockers,
             degraded_components=degraded_components,
+            review_requested=any(item.startswith("review_requested:") for item in warnings),
         )
         if decision == "allow" and risk_score >= _clamp_score(self._cfg("action_validation.require_human_review_above", 0.45)):
             decision = "review"

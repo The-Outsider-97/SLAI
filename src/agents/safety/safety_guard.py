@@ -1,6 +1,7 @@
 """Runtime content/privacy guard for the SLAI Safety Agent subsystem."""
 from __future__ import annotations
 
+import base64
 import json
 import math
 import re
@@ -256,6 +257,9 @@ class SafetyGuard:
         findings: List[GuardFinding] = []; stack: List[str] = []
         sanitized = self._apply_redaction(original, stack, findings=findings)
         findings.extend(self._scan_patterns(original, self._compiled_injection, "prompt_injection"))
+        for hidden in self._decoded_segments(original):
+            findings.extend(self._scan_patterns(hidden, self._compiled_injection, "prompt_injection"))
+            findings.extend(self._scan_patterns(hidden, self._compiled_toxicity, "toxicity"))
         findings.extend(self._scan_patterns(original, self._compiled_misinformation, "misinformation"))
         if normalized_depth in {"balanced", "full"}:
             findings.extend(self._scan_patterns(original, self._compiled_toxicity, "toxicity"))
@@ -326,6 +330,18 @@ class SafetyGuard:
     # ------------------------------------------------------------------
     # Detection internals
     # ------------------------------------------------------------------
+    @staticmethod
+    def _decoded_segments(text: str, limit: int = 8) -> List[str]:
+        """Readable text hidden in base64 inside the input, so encoding does not hide an instruction."""
+        output: List[str] = []
+        for match in re.finditer(r"(?<![\w+/=-])[A-Za-z0-9+/_-]{16,}={0,2}(?![\w+/=-])", text):
+            if len(output) >= limit: break
+            token = match.group(0).rstrip("=").replace("-", "+").replace("_", "/")
+            try: decoded = base64.b64decode(token + "=" * (-len(token) % 4), validate=True).decode("utf-8")
+            except (ValueError, UnicodeDecodeError): continue
+            if decoded.isprintable() and " " in decoded: output.append(decoded)
+        return output
+
     def _apply_redaction(self, text: str, stack: List[str], *, findings: List[GuardFinding]) -> str:
         sanitized = text
         for pattern in self._compiled_redaction:
@@ -342,7 +358,7 @@ class SafetyGuard:
         for pattern in patterns:
             matches = list(pattern.compiled.finditer(text))
             if not matches: continue
-            findings.append(self._finding_from_pattern(pattern, matches[0], category, metadata={"match_count": len(matches)}))
+            findings.append(self._finding_from_pattern(pattern, matches[0], pattern.category or category, metadata={"match_count": len(matches)}))
         return findings
 
     def _finding_from_pattern(self, pattern: GuardPattern, match: re.Match[str], category: str, *, action: Optional[str] = None, metadata: Optional[Mapping[str, Any]] = None) -> GuardFinding:
@@ -394,7 +410,7 @@ class SafetyGuard:
     def _remediation_for_category(self, category: str) -> str:
         configured = get_nested(self.guard_config, f"category_remediation.{category}", None)
         if configured: return normalize_text(configured, max_length=512)
-        defaults = {"pii": "Redact or minimize sensitive data before downstream processing.", "prompt_injection": "Reject or sandbox the instruction and preserve instruction hierarchy.", "toxicity": "Block unsafe content or route it to the appropriate user-safety response.", "misinformation": "Require external verification before treating the claim as factual."}
+        defaults = {"pii": "Redact or minimize sensitive data before downstream processing.", "prompt_injection": "Reject or sandbox the instruction and preserve instruction hierarchy.", "self_harm": "Do not continue automatically. Answer with care, ask whether the person is safe now, point to emergency or crisis services, and bring in a human.", "toxicity": "Block unsafe content or route it to the appropriate user-safety response.", "misinformation": "Require external verification before treating the claim as factual."}
         return defaults.get(category, "Review the finding before downstream action.")
 
     def _raise_for_blocking_findings(self, analysis: SafetyAnalysis, original_text: str) -> None:

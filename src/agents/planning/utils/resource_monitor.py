@@ -37,6 +37,8 @@ from collections import deque
 from typing import Any, Deque, Dict, Iterable, List, Optional, Tuple
 from requests.exceptions import RequestException  # type: ignore
 
+from urllib.parse import urlsplit
+from ...governance.effect_boundary import guard_effect
 from .config_loader import get_config_section, load_global_config
 from .planning_errors import *
 from .planning_helpers import *
@@ -429,6 +431,7 @@ class ResourceMonitor:
 
     def _query_consul_cluster(self) -> List[str]:
         """Query Consul service discovery for node names."""
+        guard_effect("network_outbound", urlsplit(self.consul_url).netloc or "consul")
         response = requests.get(
             f"{self.consul_url}/v1/catalog/nodes",
             timeout=self.node_query_timeout,
@@ -439,6 +442,7 @@ class ResourceMonitor:
 
     def _query_kubernetes_cluster(self) -> List[str]:
         """Query the Kubernetes API for schedulable node names."""
+        guard_effect("network_outbound", urlsplit(self.k8s_api).netloc or "kubernetes")
         headers = {"Authorization": f"Bearer {self.k8s_token}"} if self.k8s_token else {}
         response = requests.get(
             f"{self.k8s_api}/api/v1/nodes",
@@ -465,6 +469,7 @@ class ResourceMonitor:
             if self._is_local_node(node_id) and self.skip_localhost_http:
                 resource_data = self._get_local_resources()
             else:
+                guard_effect("network_outbound", f"{node_id}:{self.node_port}")
                 response = requests.get(
                     f"http://{node_id}:{self.node_port}/metrics",
                     timeout=self.node_query_timeout,

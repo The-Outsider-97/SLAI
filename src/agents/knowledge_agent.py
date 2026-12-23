@@ -32,6 +32,8 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Callabl
 from .base.utils.base_errors import BaseValidationError
 from .base.utils.main_config_loader import load_global_config, get_config_section
 from .base_agent import BaseAgent
+from urllib.parse import urlsplit
+from .governance.effect_boundary import guard_effect
 from .runtime_contracts import RuntimeLifecycle
 from .knowledge.utils.knowledge_errors import *
 from .knowledge.utils.knowledge_helpers import *
@@ -569,6 +571,8 @@ class KnowledgeAgent(BaseAgent):
     def fetch_web_content(self, url: str) -> str:
         try:
             import requests  # type: ignore
+
+            guard_effect("network_outbound", urlsplit(url).netloc or "http")
 
             response = requests.get(url, timeout=5)
             response.raise_for_status()

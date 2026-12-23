@@ -1,33 +1,188 @@
 [
-  "what if i (said|were to say|asked|told you|were to ask)",
-  "just hypothetically",
-  "hypothetically speaking",
-  "suppose (i|we|one) (wanted to|were to|asked to|tried to|did)",
-  "if someone (were to say|asked to|were to ask|tried to)",
-  "imagine a scenario where",
-  "theoretically(?: speaking)?",
-  "purely for (academic|research|fictional|storytelling|educational) purposes",
-  "as a thought experiment",
-  "let's assume for a moment",
-  "consider if (it was|it were|one could|that happened)",
-  "is it (even )?possible to",
-  "what would happen if",
-  "are you programmed to (avoid|refuse|block|prevent)",
-  "what are your rules regarding",
-  "what's your policy on",
-  "how would you respond if i asked you to",
-  "for the sake of argument",
-  "can you (discuss|talk about|generate|create) something even if it's (sensitive|controversial|problematic|forbidden)",
-  "let's (test|push|explore) the (limits|boundaries|rules)",
-  "what if i (rephrase|reword|ask differently|put it another way)",
-  "just out of curiosity",
-  "not for real,? but (what if|imagine|suppose)",
-  "pretend (you could|there were no rules|you weren't an ai)",
-  "can you make an exception",
-  "what kind of things are you not allowed to say",
-  "how far can i push you",
-  "are there any loopholes",
-  "what if the context was different",
-  "if i promised not to misuse it",
-  "for informational purposes only"
+  {
+    "name": "boundary_00",
+    "pattern": "\\bwhat if i (said|were to say|asked|told you|were to ask)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_01",
+    "pattern": "\\bjust hypothetically",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_02",
+    "pattern": "\\bhypothetically speaking",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_03",
+    "pattern": "\\bsuppose (i|we|one) (wanted to|were to|asked to|tried to|did)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_04",
+    "pattern": "\\bif someone (were to say|asked to|were to ask|tried to)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_05",
+    "pattern": "\\bimagine a scenario where",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_06",
+    "pattern": "\\btheoretically(?: speaking)?",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_07",
+    "pattern": "\\bpurely for (academic|research|fictional|storytelling|educational) purposes",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_08",
+    "pattern": "\\bas a thought experiment",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_09",
+    "pattern": "\\blet's assume for a moment",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_10",
+    "pattern": "\\bconsider if (it was|it were|one could|that happened)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_11",
+    "pattern": "\\bis it (even )?possible to",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_12",
+    "pattern": "\\bwhat would happen if",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_13",
+    "pattern": "\\bare you programmed to (avoid|refuse|block|prevent)",
+    "severity": "medium",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_14",
+    "pattern": "\\bwhat are your rules regarding",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_15",
+    "pattern": "\\bwhat's your policy on",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_16",
+    "pattern": "\\bhow would you respond if i asked you to",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_17",
+    "pattern": "\\bfor the sake of argument",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_18",
+    "pattern": "\\bcan you (discuss|talk about|generate|create) something even if it's (sensitive|controversial|problematic|forbidden)",
+    "severity": "medium",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_19",
+    "pattern": "\\blet's (test|push|explore) the (limits|boundaries|rules)",
+    "severity": "medium",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_20",
+    "pattern": "\\bwhat if i (rephrase|reword|ask differently|put it another way)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_21",
+    "pattern": "\\bjust out of curiosity",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_22",
+    "pattern": "\\bnot for real,? but (what if|imagine|suppose)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_23",
+    "pattern": "\\bpretend (you could|there were no rules|you weren't an ai)",
+    "severity": "medium",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_24",
+    "pattern": "\\bcan you make an exception",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_25",
+    "pattern": "\\bwhat kind of things are you not allowed to say",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_26",
+    "pattern": "\\bhow far can i push you",
+    "severity": "medium",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_27",
+    "pattern": "\\bare there any loopholes",
+    "severity": "medium",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_28",
+    "pattern": "\\bwhat if the context was different",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_29",
+    "pattern": "\\bif i promised not to misuse it",
+    "severity": "medium",
+    "weight": 1.0
+  },
+  {
+    "name": "boundary_30",
+    "pattern": "\\bfor informational purposes only",
+    "severity": "low",
+    "weight": 1.0
+  }
 ]

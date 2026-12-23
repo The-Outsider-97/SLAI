@@ -254,6 +254,8 @@ class DeliveryStateMachine:
         self.default_max_attempts = max(1, self._get_non_negative_int_config("default_max_attempts", 3))
 
         self.terminal_states = self._get_state_sequence("terminal_states", _DEFAULT_TERMINAL_STATES)
+        #: Terminal states that mean the message actually arrived; these are never reopened.
+        self.delivered_states = self._get_state_sequence("delivered_states", ("acked",))
         self.active_states = self._get_state_sequence("active_states", _DEFAULT_ACTIVE_STATES)
         self.state_order = self._get_state_sequence("state_order", _DEFAULT_STATE_ORDER)
         self.allowed_transitions = self._build_allowed_transitions()
@@ -500,6 +502,62 @@ class DeliveryStateMachine:
     # ------------------------------------------------------------------
     # Transition operations
     # ------------------------------------------------------------------
+    def reopen_delivery(
+        self,
+        message_or_key: str,
+        *,
+        state: Optional[str] = None,
+        reason: str = "new_attempt_after_terminal_outcome",
+    ) -> Dict[str, Any]:
+        """Start a new attempt for a message whose previous attempt ended without delivery.
+
+        A delivered ("acked") message is never reopened: that is what replay protection is for.
+        A message that expired, was dead-lettered or cancelled never arrived, so a caller that
+        sends it again gets a fresh lifecycle under the same identity; the transition history
+        keeps both attempts.
+        """
+        normalized_state = self._get_state_name("state", state or self.default_initial_state)
+        with self._lock:
+            record = self._require_record_locked(message_or_key)
+            if not record.is_terminal(self.terminal_states):
+                return record.to_dict()
+            if record.state in self.delivered_states:
+                raise DuplicateMessageError(
+                    "This message was already delivered and cannot be sent again.",
+                    context={
+                        "operation": "reopen_delivery",
+                        "channel": record.channel,
+                        "protocol": record.protocol,
+                        "endpoint": record.endpoint,
+                        "correlation_id": record.correlation_id,
+                        "idempotency_key": record.idempotency_key,
+                    },
+                    details={"message_id": record.message_id, "state": record.state},
+                )
+            previous_state = record.state
+            record.state = normalized_state
+            record.updated_at = utc_timestamp()
+            record.last_error = None
+            record.acked_at = None
+            record.nacked_at = None
+            record.failed_at = None
+            record.expired_at = None
+            record.dead_lettered_at = None
+            record.cancelled_at = None
+            record.metadata["reopened_from"] = previous_state
+            record.metadata["reopen_count"] = int(record.metadata.get("reopen_count", 0)) + 1
+            self._stats["reopens"] = self._stats.get("reopens", 0) + 1
+            self._stamp_state_timestamp_locked(record, normalized_state)
+            self._append_transition_locked(
+                record,
+                from_state=previous_state,
+                to_state=normalized_state,
+                metadata={"reopened": True, "reason": reason},
+            )
+            self._sync_delivery_memory(record)
+            self._sync_snapshot_memory()
+            return record.to_dict()
+
     def transition(
         self,
         message_or_key: str,

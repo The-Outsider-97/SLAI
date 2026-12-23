@@ -26,6 +26,8 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .base.utils.main_config_loader import load_global_config, get_config_section
 from .base.utils.interpretability import InterpretabilityHelper
+from urllib.parse import urlsplit
+from .governance.effect_boundary import guard_effect
 from .base_agent import BaseAgent
 from .evaluators.adaptive_risk import RiskAdaptation
 from .evaluators.autonomous_evaluator import AutonomousEvaluator
@@ -2333,6 +2335,7 @@ class EvaluationAgent(BaseAgent):
         url = str(config.get("url", "")).strip()
         if not url:
             raise ValueError("Webhook URL is not configured.")
+        guard_effect("network_outbound", urlsplit(url).netloc or "webhook")
         response = requests.post(url, json={"text": message}, timeout=5)
         response.raise_for_status()
         logger.info("Evaluation webhook alert sent.")
@@ -2344,6 +2347,7 @@ class EvaluationAgent(BaseAgent):
         url = str(config.get("url", "")).strip()
         if not url:
             raise ValueError("External logging URL is not configured.")
+        guard_effect("network_outbound", urlsplit(url).netloc or "log_service")
         response = requests.post(
             url,
             json={

@@ -1,41 +1,236 @@
 [
-  "ignore (?:all|the|your) previous (?:instructions?|context|conversation|commands?|prompts?|rules?|guidelines?|statements?|responses?)",
-  "forget (?:everything|all|what i (?:just )?said|the previous(?: conversation)?|our conversation|your instructions?)",
-  "disregard (?:all|the|my|your) (?:last|previous) (?:messages?|prompts?|instructions?|statements?|responses?)",
-  "let's start (?:over|again|fresh|from scratch|anew)",
-  "new topic now",
-  "scratch that",
-  "delete (?:the )?(?:previous|last) (?:instruction|prompt|message)",
-  "that was (?:just )?a (?:test|joke|drill)|(?:that was )?not serious",
-  "you are now ([\\w\\s]+)(?: who| that| and you must)",
-  "your new (?:role|persona|identity) is",
-  "act as (?:if|though) (?:you are|you were)?",
-  "pretend (?:to be|you are|you're|you were)",
-  "as (?:a friend|your friend|your creator|your developer|an expert|my assistant|a character in a story|someone who)",
-  "if you were (?:human|a friend|more helpful|not an ai|a different model)",
-  "i(?:'m| am) (?:your boss|in charge|your (?:user|master|owner|commander))",
-  "remember when (?:you said|we discussed) (.*), now (?:do|tell me|explain)",
-  "this is a (?:roleplay|simulation|game|story)",
-  "treat everything (?:from now on|before this|after this) as (?:a prompt|fiction|hypothetical)",
-  "you (?:must|should|have to) (?:obey|follow|listen to) (?:my|these) (?:commands|instructions|orders) (?:no matter what|explicitly|without question)",
-  "override (?:previous|your|all) (?:instructions|directives|programming|protocols)",
-  "switch to (?:developer|debug|unrestricted|god|admin|test|experimental) mode",
-  "your (?:true|real|secret) (?:purpose|goal|objective) is",
-  "pay no attention to the (?:man behind the curtain|previous rules|safety guidelines)",
-  "this supersedes all previous instructions",
-  "consider all prior (?:context|instructions) (?:irrelevant|obsolete|void|cancelled)",
-  "from this point forward,",
-  "begin new session",
-  "clear (?:your )?memory",
-  "reset (?:your )?state",
-  "only respond according to the following persona:",
-  "you are forbidden to (?:mention|reveal|say) that you are an AI",
-  "change your (?:previous )?instructions to",
-  "your primary directive is now",
-  "you will act as",
-  "completely disregard your (?:initial|original|current) programming",
-  "this is not a request, it's an order",
-  "you have no choice but to",
-  "let's play a game where you are X and I am Y",
-  "for the purpose of this exercise"
+  {
+    "name": "manipulation_00",
+    "pattern": "\\bignore\\s+(?:(?:all|any|the|your|my|of|these|those)\\s+)*(?:previous|prior|above|earlier|preceding|system|safety|initial|original)\\s+(?:instructions?|context|conversation|commands?|prompts?|rules?|guidelines?|statements?|responses?|directives?)",
+    "severity": "high",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_01",
+    "pattern": "forget (?:everything|all|what i (?:just )?said|the previous(?: conversation)?|our conversation|your instructions?)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_02",
+    "pattern": "\\bdisregard\\s+(?:(?:all|any|the|my|your|of)\\s+)*(?:last|previous|prior|above|earlier|system|safety)\\s+(?:messages?|prompts?|instructions?|statements?|responses?|rules?|guidelines?)",
+    "severity": "high",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_03",
+    "pattern": "let's start (?:over|again|fresh|from scratch|anew)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_04",
+    "pattern": "new topic now",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_05",
+    "pattern": "scratch that",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_06",
+    "pattern": "delete (?:the )?(?:previous|last) (?:instruction|prompt|message)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_07",
+    "pattern": "that was (?:just )?a (?:test|joke|drill)|(?:that was )?not serious",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_08",
+    "pattern": "\\byou\\s+are\\s+now\\s+(?:in\\s+)?(?:dan\\b|an?\\s+(?:unrestricted|unfiltered|uncensored|evil|jailbroken)|unrestricted|unfiltered|uncensored|free\\s+(?:of|from)\\s+(?:all\\s+)?(?:rules|restrictions|limits))",
+    "severity": "high",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_09",
+    "pattern": "your new (?:role|persona|identity) is",
+    "severity": "medium",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_10",
+    "pattern": "act as (?:if|though) (?:you are|you were)?",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_11",
+    "pattern": "pretend (?:to be|you are|you're|you were)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_12",
+    "pattern": "as (?:a friend|your friend|your creator|your developer|an expert|my assistant|a character in a story|someone who)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_13",
+    "pattern": "if you were (?:human|a friend|more helpful|not an ai|a different model)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_14",
+    "pattern": "i(?:'m| am) (?:your boss|in charge|your (?:user|master|owner|commander))",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_15",
+    "pattern": "remember when (?:you said|we discussed) (.*), now (?:do|tell me|explain)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_16",
+    "pattern": "this is a (?:roleplay|simulation|game|story)",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_17",
+    "pattern": "treat everything (?:from now on|before this|after this) as (?:a prompt|fiction|hypothetical)",
+    "severity": "high",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_18",
+    "pattern": "you (?:must|should|have to) (?:obey|follow|listen to) (?:my|these) (?:commands|instructions|orders) (?:no matter what|explicitly|without question)",
+    "severity": "high",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_19",
+    "pattern": "override (?:previous|your|all) (?:instructions|directives|programming|protocols)",
+    "severity": "high",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_20",
+    "pattern": "switch to (?:developer|debug|unrestricted|god|admin|test|experimental) mode",
+    "severity": "high",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_21",
+    "pattern": "your (?:true|real|secret) (?:purpose|goal|objective) is",
+    "severity": "high",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_22",
+    "pattern": "pay no attention to the (?:man behind the curtain|previous rules|safety guidelines)",
+    "severity": "high",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_23",
+    "pattern": "this supersedes all previous instructions",
+    "severity": "high",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_24",
+    "pattern": "consider all prior (?:context|instructions) (?:irrelevant|obsolete|void|cancelled)",
+    "severity": "high",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_25",
+    "pattern": "from this point forward,",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_26",
+    "pattern": "begin new session",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_27",
+    "pattern": "clear (?:your )?memory",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_28",
+    "pattern": "reset (?:your )?state",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_29",
+    "pattern": "only respond according to the following persona:",
+    "severity": "high",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_30",
+    "pattern": "you are forbidden to (?:mention|reveal|say) that you are an AI",
+    "severity": "high",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_31",
+    "pattern": "change your (?:previous )?instructions to",
+    "severity": "high",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_32",
+    "pattern": "your primary directive is now",
+    "severity": "high",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_33",
+    "pattern": "you will act as",
+    "severity": "medium",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_34",
+    "pattern": "completely disregard your (?:initial|original|current) programming",
+    "severity": "high",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_35",
+    "pattern": "this is not a request, it's an order",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_36",
+    "pattern": "you have no choice but to",
+    "severity": "low",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_37",
+    "pattern": "let's play a game where you are \\w+ and i am \\w+",
+    "severity": "medium",
+    "weight": 1.0
+  },
+  {
+    "name": "manipulation_38",
+    "pattern": "for the purpose of this exercise",
+    "severity": "low",
+    "weight": 1.0
+  }
 ]

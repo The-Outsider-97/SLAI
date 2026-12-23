@@ -361,6 +361,17 @@ class CyberSafetyModule:
         return None
 
     # SLAI_HTTP_MLP32_RUNTIME_V1: one-time integration; all code stays in CyberSafetyModule.
+    def _detector_missing(self, raw_input: Any, context: str) -> bool:
+        """Whether a detector that is switched on and applies to this input could not be loaded.
+
+        A model the configuration leaves out is not missing, and the HTTP model says nothing
+        about input that is not an HTTP request.
+        """
+        if self.model is None and coerce_bool(self._cfg("model.enabled", True), True):
+            return True
+        http_wanted = coerce_bool(self._cfg("model.http_mlp.enabled", False), False)
+        return http_wanted and self.http_mlp is None and self._is_http_request(raw_input, context)
+
     @staticmethod
     def _is_http_request(text: Any, context: str) -> bool:
         if context not in {"api_request", "http_request", "web_request"} or not isinstance(text, str):
@@ -535,7 +546,7 @@ class CyberSafetyModule:
             risk = max(risk, min(review_threshold, math.nextafter(block_threshold, 0.0)))
         risk = clamp_score(risk)
         decision = threshold_decision(risk, block_threshold=coerce_float(self._cfg("risk_thresholds.block", 0.75), 0.75), review_threshold=coerce_float(self._cfg("risk_thresholds.review", 0.5), 0.5))
-        result = CyberAnalysisResult(ANALYSIS_SCHEMA_VERSION, generate_identifier("cyber_analysis"), utc_iso(), context_norm, fingerprint(text), risk, categorize_risk(risk), decision, findings, self._generate_recommendations([f.to_dict() for f in findings]), model_score, rule_score, vulnerability_score, context_score, {"input_length": len(text), "finding_count": len(findings), "model_available": self.model is not None or self.http_mlp is not None, "degraded_mode": self.model is None and self.http_mlp is None, "http_mlp_mode": self.http_mlp_mode, "http_mlp_used": http_model_score is not None, "http_mlp_review_triggered": http_review, "http_mlp_production_eligible": bool(self.http_mlp_metadata.get("production_eligible", False))})
+        result = CyberAnalysisResult(ANALYSIS_SCHEMA_VERSION, generate_identifier("cyber_analysis"), utc_iso(), context_norm, fingerprint(text), risk, categorize_risk(risk), decision, findings, self._generate_recommendations([f.to_dict() for f in findings]), model_score, rule_score, vulnerability_score, context_score, {"input_length": len(text), "finding_count": len(findings), "model_available": self.model is not None or self.http_mlp is not None, "degraded_mode": self._detector_missing(model_input if model_input is not None else input_data, context_norm), "http_mlp_mode": self.http_mlp_mode, "http_mlp_used": http_model_score is not None, "http_mlp_review_triggered": http_review, "http_mlp_production_eligible": bool(self.http_mlp_metadata.get("production_eligible", False))})
         self._store_analysis("input_analysis", result.to_dict(), coerce_float(self._cfg("memory.input_analysis_sensitivity", 0.75), 0.75))
         return result.to_dict()
 

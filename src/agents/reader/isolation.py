@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 
+from ..governance.effect_boundary import guard_effect
 from .utils import reader_error as _errors
 from .utils.reader_error import ParseFailureError, ReaderCancelledError, ReaderError, ReaderTimeoutError
 
@@ -183,6 +184,7 @@ def run_isolated_parse(
         kwargs["start_new_session"] = True
     else:  # pragma: no cover - windows
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    guard_effect("subprocess", "python:reader_isolation")
     command = [sys.executable, "-c", _BOOT, json.dumps([p for p in sys.path if isinstance(p, str)]), __name__, path, out_path, str(int(memory_limit_mb))]
     process = subprocess.Popen(command, **kwargs)
     with _live_lock:

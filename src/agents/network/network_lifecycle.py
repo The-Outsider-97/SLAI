@@ -563,6 +563,10 @@ class NetworkLifecycle:
         message_id = ensure_non_empty_string(str(envelope["message_id"]), field_name="message_id")
         existing = self.deliveries.get_delivery(message_id, include_history=True)
         if existing is not None:
+            # A previous attempt that ended without delivery must not freeze the message: the
+            # idempotency manager has already decided that this send may proceed.
+            if str(existing.get("state")) in set(self.deliveries.terminal_states):
+                return self.deliveries.reopen_delivery(message_id, state=initial_state)
             return existing
         return self.deliveries.register_delivery(
             envelope=envelope,

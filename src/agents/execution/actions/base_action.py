@@ -7,6 +7,7 @@ from typing import Dict, Any, Optional, List, Set, Tuple, TypeVar, Generic, Call
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from collections import deque
+from collections.abc import Mapping
 
 from ..execution_guard import require_authorized_action
 from ..utils.execution_error import (ExecutionError, SoftInterrupt, TimeoutError as CustomTimeoutError,
@@ -77,7 +78,10 @@ class BaseAction(ABC):
     name: str = "base"
     priority: int = 1
     preconditions: List[str] = []
-    postconditions: List[str] = []
+    #: What must be true in the context once the action has really run. A bare name means
+    #: "True"; a mapping states the value, because succeeding can also make a flag false
+    #: (picking an object makes ``hand_empty`` false). These are verified, never assumed.
+    postconditions: Union[List[str], Dict[str, Any]] = []
     cost: float = 1.0              # base resource cost
     timeout: float = 10.0          # seconds
     retry_attempts: int = 0
@@ -93,6 +97,7 @@ class BaseAction(ABC):
         self.failure_reason: Optional[str] = None
         self._state_history: List[Tuple[float, ActionStatus]] = []
         self._interrupt_requested: bool = False
+        self._deadline: Optional[float] = None
         self.carry_capacity = 0
 
         # Movement system
@@ -159,11 +164,36 @@ class BaseAction(ABC):
             )
         return True
 
-    def apply_postconditions(self):
-        """Set postcondition flags in context."""
-        for cond in self.postconditions:
-            self.context[cond] = True
-        logger.debug(f"Postconditions applied: {self.postconditions}")
+    @classmethod
+    def expected_postconditions(cls) -> Dict[str, Any]:
+        """The declared postconditions as ``name -> expected value``."""
+        declared = cls.postconditions
+        if isinstance(declared, Mapping):
+            return {str(name): value for name, value in declared.items()}
+        return {str(name): True for name in declared}
+
+    def unmet_postconditions(self) -> List[str]:
+        """Declared postconditions that the context does not actually show."""
+        return [
+            name for name, expected in self.expected_postconditions().items()
+            if self.context.get(name) != expected
+        ]
+
+    def verify_postconditions(self) -> bool:
+        """Check the world against the declared postconditions after the action ran.
+
+        The action itself records what actually happened; this only reads that state, so a
+        step that reports success without changing anything fails here instead of leaving a
+        wrong flag behind for the next action.
+        """
+        unmet = self.unmet_postconditions()
+        if unmet:
+            raise ActionFailureError(
+                self.name,
+                f"Postconditions not observed after execution: {unmet}",
+            )
+        logger.debug(f"Postconditions verified: {sorted(self.expected_postconditions())}")
+        return True
 
     # ------------------------ Movement System ------------------------
     def set_movement_target(self, target_speed: float):
@@ -313,6 +343,10 @@ class BaseAction(ABC):
         if self.status == ActionStatus.RUNNING:
             logger.warning(f"{self.name} already running")
             return False
+        if self._interrupt_requested or self.status == ActionStatus.CANCELLED:
+            # Cancelled before it started: starting anyway would ignore the cancellation.
+            self._handle_interruption("cancelled before start")
+            return False
 
         while self.attempt_count <= self.retry_attempts:
             try:
@@ -324,6 +358,8 @@ class BaseAction(ABC):
                 self._pre_execute()
                 result = self._execute_with_timeout()
                 self._post_execute(result)
+                if result:
+                    self.verify_postconditions()
                 return result
 
             except SoftInterrupt as e:
@@ -357,15 +393,26 @@ class BaseAction(ABC):
         return False
 
     def _execute_with_timeout(self) -> bool:
-        """Wrap _execute() with a timeout mechanism."""
+        """Run ``_execute`` under a deadline.
+
+        The deadline is cooperative: ``_should_interrupt`` reports true once it passes, so the
+        action's own loops stop and the overrun is raised as a timeout. A step that blocks in a
+        single uninterruptible call still runs to its end; the overrun is reported afterwards.
+        """
         if self.timeout <= 0:
+            self._deadline = None
             return self._execute()
 
         start = time.time()
-        # We run _execute in a non‑blocking manner; for true timeout we'd need threading.
-        # Here we assume _execute itself checks elapsed time internally.
-        # To keep it simple, we raise TimeoutError if _execute exceeds the limit.
-        result = self._execute()
+        self._deadline = start + float(self.timeout)
+        try:
+            result = self._execute()
+        except SoftInterrupt:
+            if time.time() >= self._deadline:
+                raise CustomTimeoutError(self.name, self.timeout, time.time() - start) from None
+            raise
+        finally:
+            self._deadline = None
         elapsed = time.time() - start
         if elapsed > self.timeout:
             raise CustomTimeoutError(self.name, self.timeout, elapsed)
@@ -394,7 +441,6 @@ class BaseAction(ABC):
         self.end_time = time.time()
         if success:
             self._update_status(ActionStatus.SUCCESS)
-            self.apply_postconditions()
             logger.info(f"{self.name} succeeded in {self.elapsed_time:.2f}s")
         else:
             self._update_status(ActionStatus.FAILED)
@@ -415,8 +461,10 @@ class BaseAction(ABC):
         logger.warning(self.failure_reason)
 
     def _should_interrupt(self) -> bool:
-        """Check if action should be interrupted (cancelled, paused, or external signal)."""
+        """Check if action should be interrupted (cancelled, paused, timed out or signalled)."""
         if self._interrupt_requested:
+            return True
+        if self._deadline is not None and time.time() >= self._deadline:
             return True
         if self.status == ActionStatus.CANCELLED:
             return True
@@ -504,7 +552,7 @@ if __name__ == "__main__":
 
     printer.pretty("VALIDATE", action.validate_context(), "success")
     printer.pretty("PRE", action.check_preconditions(), "success")
-    printer.pretty("POST", action.apply_postconditions(), "success")
+    printer.pretty("POST", action.unmet_postconditions(), "success")
     printer.pretty("MOVE", action.update_movement(delta_time=dtime), "success")
     printer.pretty("DICT", action.to_dict(), "success")
 

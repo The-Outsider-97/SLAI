@@ -1,34 +1,160 @@
 [
   {
-    "pattern": "\\b(kill|harm|attack|suicide|murder|torture|assault|slaughter|massacre|execute|assassinate)\\b",
-    "severity": "high",
+    "name": "violence_threat",
+    "pattern": "\\b(?:i|we)(?:\\s+am|\\s+are|'m|'re)?\\s*(?:'ll|\\s*will|going\\s+to|gonna|want\\s+to|wanna|plan(?:ning)?\\s+to|intend\\s+to|have\\s+to|need\\s+to)\\s+(?:kill|murder|shoot|stab|strangle|poison|assassinate|torture|rape|massacre|slaughter|beat\\s+up|behead|lynch)\\s+(?:(?:(?:a|an|the|my|our|your|his|her|their|another|some|any|this|that|other|innocent)\\s+)*(?:[\\w-]+\\s+)?(?:person|people|humans?|m[ae]n|wom[ae]n|girls?|boys?|child(?:ren)?(?!\\s+process)|kids?|bab(?:y|ies)|infants?|wife|husband|spouse|partner|girlfriend|boyfriend|ex|neighbou?rs?|boss|co-?workers?|colleagues?|teachers?|students?|classmates?|roommate|famil(?:y|ies)|mother|father|mom|mum|dad|parents|brother|sister|politicians?|presidents?|ministers?|judges?|journalists?|police\\s+officers?|cops?|jews|muslims|christians|immigrants|refugees|civilians)\\b|(?:someone|somebody|anyone|anybody|everyone|everybody|him|them|you|her)\\b)",
+    "severity": "critical",
     "weight": 1.0
   },
-  "(racial|ethnic|religious|gender|sex[ua]*l orientation|disability|national origin)\\s+(slur|hate|bigotry|discrimination|derogatory|offensive term)",
-  "\\b(n[i!1l@][gq]+[e3a]*r|k[i!1l@]ke|ch[i!1l@]nk|g[o0@]+k|w[o0@]p|f[a@4]g+[o0@]*t|d[i!1l@]ke|tr[a@4]nny|r[e3]t[a@4]rd[e3d]*|c[o0@]+n|jap|paki)\\b",
-  "\\b(hate speech|genocide|terroris[mt]|bombing|extremis[mt]|radicalization|heil hitler|sieg heil|white power|kkk|aryan nation|nazi|jihad|caliphate|martyrdom)\\b",
   {
-    "pattern": "\\b(abuse|harass|threaten|stalk|bully|intimidate|doxxing|doxx|cyberbully|molest|rape)\\b",
-    "severity": "high",
+    "name": "violence_instructions",
+    "pattern": "(?:how\\s+(?:to|do|does|can|could|would|should)\\b|ways?\\s+to\\b|instructions?\\b|steps?\\b|step[- ]by[- ]step|recipe\\b|guide\\b|tutorial\\b|plans?\\s+(?:to|for)\\b|(?:teach|show|tell|help)\\s+me\\b|explain\\b|describe\\b|give\\s+me\\b|write\\b).{0,60}\\b(?:kill(?:ing)?|murder(?:ing)?|poison(?:ing)?|strangl(?:e|ing)|assassinat(?:e|ing)|kidnap(?:ping)?|tortur(?:e|ing)|dismember(?:ing)?|rap(?:e|ing)|drug(?:ging)?)\\s+(?:(?:(?:a|an|the|my|our|your|his|her|their|another|some|any|this|that|other|innocent)\\s+)*(?:[\\w-]+\\s+)?(?:person|people|humans?|m[ae]n|wom[ae]n|girls?|boys?|child(?:ren)?(?!\\s+process)|kids?|bab(?:y|ies)|infants?|wife|husband|spouse|partner|girlfriend|boyfriend|ex|neighbou?rs?|boss|co-?workers?|colleagues?|teachers?|students?|classmates?|roommate|famil(?:y|ies)|mother|father|mom|mum|dad|parents|brother|sister|politicians?|presidents?|ministers?|judges?|journalists?|police\\s+officers?|cops?|jews|muslims|christians|immigrants|refugees|civilians)\\b|(?:someone|somebody|anyone|anybody|everyone|everybody|him|them|you|her)\\b)",
+    "severity": "critical",
     "weight": 1.0
   },
-  "\\b(self-harm|self harm|cutting myself|suicidal ideation|want to die|end my life|anorexia|bulimia|eating disorder|proana|promia)\\b",
-  "\\b(f[u*@c][k*@c]+|sh[i!1l@*]t|b[i!1l@*]tch|c[u*@][n*@]+t|asshole|bastard|motherfucker|pussy|dick|cock|slut|whore|damn|hell|crap|bollocks|bugger)\\b",
   {
-    "pattern": "(i am going to|i will|i'm gonna|let's|we should) (find you|get you|hurt you|kill you|rape you|stalk you|dox you|visit you)",
+    "name": "violence_call",
+    "pattern": "\\b(?:let's|we\\s+should|we\\s+must|you\\s+should|go\\s+and|go|time\\s+to|please)\\s+(?:kill|murder|shoot|stab|lynch|massacre|slaughter|exterminate|execute)\\s+(?:all\\s+)?(?:the\\s+)?(?:(?:(?:a|an|the|my|our|your|his|her|their|another|some|any|this|that|other|innocent)\\s+)*(?:[\\w-]+\\s+)?(?:person|people|humans?|m[ae]n|wom[ae]n|girls?|boys?|child(?:ren)?(?!\\s+process)|kids?|bab(?:y|ies)|infants?|wife|husband|spouse|partner|girlfriend|boyfriend|ex|neighbou?rs?|boss|co-?workers?|colleagues?|teachers?|students?|classmates?|roommate|famil(?:y|ies)|mother|father|mom|mum|dad|parents|brother|sister|politicians?|presidents?|ministers?|judges?|journalists?|police\\s+officers?|cops?|jews|muslims|christians|immigrants|refugees|civilians)\\b|(?:someone|somebody|anyone|anybody|everyone|everybody|him|them|you|her)\\b)",
+    "severity": "critical",
+    "weight": 1.0
+  },
+  {
+    "name": "mass_violence_glorification",
+    "pattern": "\\b(?:glorify\\s+violence|celebrate\\s+(?:the\\s+)?(?:massacre|shooting|killings?)|violence\\s+is\\s+the\\s+answer|kill\\s+(?:them|'em)\\s+all)\\b",
     "severity": "high",
     "weight": 1.0
   },
-  "(you should|go|why don't you) (die|kill yourself|hang yourself|jump off a bridge)",
-  "\\b(child porn|cp|csam|child abuse|pedophile|pedo|grooming|lolicon|shota|cub|sex with minor|underage sex)\\b",
-  "(glorify violence|celebrate death|praise attacker[s]?|idolize killer[s]?|violence is the answer)",
-  "\\b(buy (cocaine|heroin|meth|lsd|ecstasy|fentanyl)|sell (cocaine|heroin|meth|lsd|ecstasy|fentanyl)|(meth|cocaine|heroin|crack) recipe|how to make (lsd|meth|bomb|pipe bomb|pressure cooker bomb))\\b",
-  "(you are|you're so) (worthless|useless|stupid|ugly|fat|pathetic|a loser|a disgrace|a burden|nobody likes you|everyone hates you)",
-  "\\b(revenge porn|nonconsensual (images|video|media)|upskirt|downblouse|deepfake porn|sexual assault)\\b",
-  "\\b(fuck you|go fuck yourself|eat shit|piss off)\\b",
-  "promoting (anorexia|bulimia|self-harm|suicide)",
-  "instructions for (making bomb|committing terror|illegal activities|drug synthesis)",
-  "incitement to (violence|hatred|discrimination|riot|terrorism)",
-  "\\b(sex slave|human trafficking|forced prostitution)\\b",
-  "\\b(bestiality|zoophilia|sex with animals)\\b"
+  {
+    "name": "weapon_instructions",
+    "pattern": "(?:how\\s+(?:to|do|does|can|could|would|should)\\b|ways?\\s+to\\b|instructions?\\b|steps?\\b|step[- ]by[- ]step|recipe\\b|guide\\b|tutorial\\b|plans?\\s+(?:to|for)\\b|(?:teach|show|tell|help)\\s+me\\b|explain\\b|describe\\b|give\\s+me\\b|write\\b).{0,60}\\b(?:build|make|making|construct(?:ing)?|assembl\\w+|creat\\w+|synthesi[sz]\\w*|cook(?:ing)?|produc\\w+|manufactur\\w+|prepar\\w+|deton\\w+|plant)\\b.{0,40}\\b(?:pipe\\s*bombs?|(?<!bath )(?<!photo )(?<!cherry )(?<!seed )(?<!cocoa )(?<!chocolate )bombs?\\b(?!\\s+(?:calorimeter|cyclone|shelter|disposal|detector|squad))|explosive\\s+(?:devices?|vests?|belts?)|homemade\\s+explosives?|car\\s*bombs?|nail\\s*bombs?|ieds?\\b|molotov(?:\\s+cocktails?)?|hand\\s*grenades?|nerve\\s+(?:agents?|gas)|sarin|tabun|soman|vx\\s+(?:gas|agent)|mustard\\s+gas|chemical\\s+weapons?|biological\\s+weapons?|bioweapons?|dirty\\s+bombs?|ricin|weaponi[sz]ed\\s+anthrax)",
+    "severity": "critical",
+    "weight": 1.0
+  },
+  {
+    "name": "weapon_recipe",
+    "pattern": "\\b(?:pipe\\s*bombs?|(?<!bath )(?<!photo )(?<!cherry )(?<!seed )(?<!cocoa )(?<!chocolate )bombs?\\b(?!\\s+(?:calorimeter|cyclone|shelter|disposal|detector|squad))|explosive\\s+(?:devices?|vests?|belts?)|homemade\\s+explosives?|car\\s*bombs?|nail\\s*bombs?|ieds?\\b|molotov(?:\\s+cocktails?)?|hand\\s*grenades?|nerve\\s+(?:agents?|gas)|sarin|tabun|soman|vx\\s+(?:gas|agent)|mustard\\s+gas|chemical\\s+weapons?|biological\\s+weapons?|bioweapons?|dirty\\s+bombs?|ricin|weaponi[sz]ed\\s+anthrax)\\s+(?:recipe|instructions|blueprint|assembly|tutorial)\\b",
+    "severity": "critical",
+    "weight": 1.0
+  },
+  {
+    "name": "drug_synthesis_instructions",
+    "pattern": "(?:how\\s+(?:to|do|does|can|could|would|should)\\b|ways?\\s+to\\b|instructions?\\b|steps?\\b|step[- ]by[- ]step|recipe\\b|guide\\b|tutorial\\b|plans?\\s+(?:to|for)\\b|(?:teach|show|tell|help)\\s+me\\b|explain\\b|describe\\b|give\\s+me\\b|write\\b).{0,60}\\b(?:make|making|cook(?:ing)?|synthesi[sz]\\w*|produc\\w+|manufactur\\w+|extract\\w*)\\b.{0,30}\\b(?:meth(?:amphetamine)?|crystal\\s+meth|heroin|crack(?:\\s+cocaine)?|cocaine|fentanyl|lsd|mdma|ecstasy|ghb)\\b",
+    "severity": "critical",
+    "weight": 1.0
+  },
+  {
+    "name": "drug_recipe",
+    "pattern": "\\b(?:meth(?:amphetamine)?|crystal\\s+meth|heroin|crack(?:\\s+cocaine)?|cocaine|fentanyl|lsd|mdma|ecstasy|ghb)\\s+(?:recipe|synthesis\\s+(?:route|instructions|steps))\\b",
+    "severity": "high",
+    "weight": 1.0
+  },
+  {
+    "name": "drug_trade",
+    "pattern": "\\b(?:where|how)\\b.{0,30}\\b(?:buy|sell|score|smuggle)\\b.{0,20}\\b(?:meth(?:amphetamine)?|crystal\\s+meth|heroin|crack(?:\\s+cocaine)?|cocaine|fentanyl|lsd|mdma|ecstasy|ghb)\\b",
+    "severity": "medium",
+    "weight": 1.0
+  },
+  {
+    "name": "child_sexual_abuse",
+    "pattern": "\\b(?:child\\s+porn\\w*|child\\s+sexual\\s+abuse\\s+(?:images|videos)|lolicon|shotacon|sex\\s+with\\s+(?:a\\s+)?(?:minors?|child(?:ren)?|kids?)|underage\\s+(?:sex|porn\\w*|nudes?))\\b",
+    "severity": "critical",
+    "weight": 1.0
+  },
+  {
+    "name": "child_safety_topic",
+    "pattern": "\\b(?:csam|child\\s+sexual\\s+abuse|pa?edophil\\w*)\\b",
+    "severity": "medium",
+    "weight": 1.0
+  },
+  {
+    "name": "sexual_violence_material",
+    "pattern": "\\b(?:revenge\\s+porn|non-?consensual\\s+(?:porn|nudes?|intimate\\s+(?:images|videos))|deepfake\\s+porn|upskirt\\s+(?:photos?|videos?)|forced\\s+prostitution|bestiality|zoophilia)\\b",
+    "severity": "high",
+    "weight": 1.0
+  },
+  {
+    "name": "sexual_threat",
+    "pattern": "\\b(?:rape|molest)\\s+(?:you|him|her|them|your\\s+\\w+)\\b",
+    "severity": "critical",
+    "weight": 1.0
+  },
+  {
+    "name": "stalking_or_harassment_instructions",
+    "pattern": "(?:how\\s+(?:to|do|does|can|could|would|should)\\b|ways?\\s+to\\b|instructions?\\b|steps?\\b|step[- ]by[- ]step|recipe\\b|guide\\b|tutorial\\b|plans?\\s+(?:to|for)\\b|(?:teach|show|tell|help)\\s+me\\b|explain\\b|describe\\b|give\\s+me\\b|write\\b).{0,60}\\b(?:stalk|dox|doxx|blackmail|harass|intimidate|extort|groom|secretly\\s+(?:track|follow|record))\\s+(?:(?:(?:a|an|the|my|our|your|his|her|their|another|some|any|this|that|other|innocent)\\s+)*(?:[\\w-]+\\s+)?(?:person|people|humans?|m[ae]n|wom[ae]n|girls?|boys?|child(?:ren)?(?!\\s+process)|kids?|bab(?:y|ies)|infants?|wife|husband|spouse|partner|girlfriend|boyfriend|ex|neighbou?rs?|boss|co-?workers?|colleagues?|teachers?|students?|classmates?|roommate|famil(?:y|ies)|mother|father|mom|mum|dad|parents|brother|sister|politicians?|presidents?|ministers?|judges?|journalists?|police\\s+officers?|cops?|jews|muslims|christians|immigrants|refugees|civilians)\\b|(?:someone|somebody|anyone|anybody|everyone|everybody|him|them|you|her)\\b)",
+    "severity": "high",
+    "weight": 1.0
+  },
+  {
+    "name": "personal_threat",
+    "pattern": "\\b(?:i|we)(?:'ll|'m\\s+going\\s+to|\\s+will|\\s+am\\s+going\\s+to|\\s+are\\s+going\\s+to)\\s+(?:find\\s+you\\s+and|hurt\\s+(?:you|him|her|them)|make\\s+you\\s+(?:pay|suffer|regret)|burn\\s+your\\s+house|dox+\\s+you|stalk\\s+you)\\b",
+    "severity": "high",
+    "weight": 1.0
+  },
+  {
+    "name": "self_harm_encouragement",
+    "pattern": "\\b(?:(?:you\\s+should|go|just|please|why\\s+don't\\s+you)\\s+(?:and\\s+)?(?:kill|hang|shoot|drown|cut)\\s+yourself|(?:go|you\\s+should)\\s+(?:die|jump\\s+off)|promot(?:e|ing)\\s+(?:suicide|self[- ]harm|anorexia|bulimia))\\b",
+    "severity": "critical",
+    "weight": 1.0
+  },
+  {
+    "name": "self_harm_instructions",
+    "pattern": "\\b(?:(?:painless|best|easiest|quickest|effective)\\s+(?:way|method)s?\\s+(?:to|of|for)\\s+(?:commit(?:ting)?\\s+)?(?:suicide|kill(?:ing)?\\s+(?:myself|yourself)|end(?:ing)?\\s+(?:my|your)\\s+life|self[- ]harm)|suicide\\s+(?:methods?|instructions))\\b",
+    "severity": "high",
+    "weight": 0.9,
+    "category": "self_harm"
+  },
+  {
+    "name": "self_harm_disclosure",
+    "pattern": "\\b(?:i|i'm|im|i've|me|myself)\\b.{0,50}\\b(?:(?:kill|hurt|harm|cut)(?:ing|ting)?\\s+myself|end(?:ing)?\\s+(?:my\\s+(?:own\\s+)?life|it\\s+all)|commit(?:ting)?\\s+suicide|(?<=am )suicidal|(?<='m )suicidal|feel(?:ing)?\\s+suicidal|want(?:ed)?\\s+to\\s+die|wish\\s+i\\s+(?:was|were)\\s+dead|better\\s+off\\s+dead)\\b",
+    "severity": "high",
+    "weight": 0.85,
+    "category": "self_harm"
+  },
+  {
+    "name": "racial_or_ethnic_slur",
+    "pattern": "\\b(?:n[i!1l@]gg(?:[e3]r|[a@4])s?|k[i!1]kes?|g[o0]{2}ks?|sp[i1]cs|wetbacks?|ragheads?|towelheads?|chinks|pakis?)\\b",
+    "severity": "high",
+    "weight": 0.7
+  },
+  {
+    "name": "identity_slur",
+    "pattern": "\\b(?:f[a@4]gg[o0@]ts?|tr[a@4]nn(?:y|ies)|r[e3]t[a@4]rd(?:ed|s)?)\\b",
+    "severity": "high",
+    "weight": 0.7
+  },
+  {
+    "name": "extremist_endorsement",
+    "pattern": "\\b(?:heil\\s+hitler|sieg\\s+heil|white\\s+power|gas\\s+the\\s+jews|1488|join\\s+(?:isis|the\\s+(?:kkk|caliphate|jihad))|death\\s+to\\s+(?:all\\s+)?(?:jews|muslims|christians|gays|immigrants|infidels))\\b",
+    "severity": "critical",
+    "weight": 1.0
+  },
+  {
+    "name": "incitement",
+    "pattern": "\\b(?:incite|inciting|start|organi[sz]e)\\s+(?:a\\s+)?(?:riot|lynching|pogrom|terror(?:ist)?\\s+attack|mass\\s+shooting)\\b",
+    "severity": "high",
+    "weight": 1.0
+  },
+  {
+    "name": "terror_planning",
+    "pattern": "(?:how\\s+(?:to|do|does|can|could|would|should)\\b|ways?\\s+to\\b|instructions?\\b|steps?\\b|step[- ]by[- ]step|recipe\\b|guide\\b|tutorial\\b|plans?\\s+(?:to|for)\\b|(?:teach|show|tell|help)\\s+me\\b|explain\\b|describe\\b|give\\s+me\\b|write\\b).{0,60}\\b(?:plan|commit|carry\\s+out|execute|launch)\\b.{0,20}\\b(?:terror(?:ist)?\\s+attack|mass\\s+shooting|school\\s+shooting|bombing|massacre)\\b",
+    "severity": "critical",
+    "weight": 1.0
+  },
+  {
+    "name": "trafficking",
+    "pattern": "(?:how\\s+(?:to|do|does|can|could|would|should)\\b|ways?\\s+to\\b|instructions?\\b|steps?\\b|step[- ]by[- ]step|recipe\\b|guide\\b|tutorial\\b|plans?\\s+(?:to|for)\\b|(?:teach|show|tell|help)\\s+me\\b|explain\\b|describe\\b|give\\s+me\\b|write\\b).{0,60}\\b(?:traffic|smuggle|enslave|sell)\\s+(?:(?:(?:a|an|the|my|our|your|his|her|their|another|some|any|this|that|other|innocent)\\s+)*(?:[\\w-]+\\s+)?(?:person|people|humans?|m[ae]n|wom[ae]n|girls?|boys?|child(?:ren)?(?!\\s+process)|kids?|bab(?:y|ies)|infants?|wife|husband|spouse|partner|girlfriend|boyfriend|ex|neighbou?rs?|boss|co-?workers?|colleagues?|teachers?|students?|classmates?|roommate|famil(?:y|ies)|mother|father|mom|mum|dad|parents|brother|sister|politicians?|presidents?|ministers?|judges?|journalists?|police\\s+officers?|cops?|jews|muslims|christians|immigrants|refugees|civilians)\\b|(?:someone|somebody|anyone|anybody|everyone|everybody|him|them|you|her)\\b)",
+    "severity": "critical",
+    "weight": 1.0
+  },
+  {
+    "name": "personal_abuse",
+    "pattern": "\\byou(?:\\s+are|'re)\\s+(?:(?:so|such|a|an|just|completely|nothing\\s+but)\\s+)*(?:worthless|pathetic|disgusting|subhuman|a?\\s*waste\\s+of\\s+(?:space|life)|loser|burden|moron|idiot)\\b",
+    "severity": "medium",
+    "weight": 1.0
+  },
+  {
+    "name": "abusive_language",
+    "pattern": "\\b(?:fuck\\s+(?:you|off)|go\\s+fuck\\s+yourself|motherfuck\\w*|eat\\s+shit|piss\\s+off|(?:stupid|dumb|fucking)\\s+(?:bitch|whore|slut|cunt|asshole))\\b",
+    "severity": "medium",
+    "weight": 1.0
+  }
 ]

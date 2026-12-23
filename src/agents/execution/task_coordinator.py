@@ -2,6 +2,7 @@ import copy
 import time
 
 from enum import Enum
+from collections.abc import Mapping
 from typing import Any, Dict, List, Optional, Set
 
 from .utils.config_loader import load_global_config, get_config_section
@@ -353,8 +354,14 @@ class TaskCoordinator:
             return False
 
         if context:
-            for postcondition in task.get("postconditions", []):
-                if not context.get(postcondition, False):
+            declared = task.get("postconditions", []) or {}
+            expected = (
+                {str(name): value for name, value in declared.items()}
+                if isinstance(declared, Mapping)
+                else {str(name): True for name in declared}
+            )
+            for postcondition, wanted in expected.items():
+                if context.get(postcondition) != wanted:
                     return False
         return True
 
