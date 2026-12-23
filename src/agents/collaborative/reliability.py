@@ -36,6 +36,7 @@ from .utils.config_loader import load_global_config, get_config_section
 from .utils.collaboration_error import *
 from .utils.collaborative_helpers import *
 from ..base.failure_taxonomy import DEFAULT_FAILURE_TAXONOMY
+from ..base.modules.task_envelope import TaskRefused
 from ..runtime_contracts import is_retry_safe
 from logs.logger import get_logger, PrettyPrinter # pyright: ignore[reportMissingImports]
 
@@ -563,7 +564,10 @@ class ReliabilityManager:
                     logger.exception("Reliability telemetry failed after completion; operation will not be replayed")
                     return result
                 last_error = exc
-                breaker.record_failure(exc)
+                if isinstance(exc, TaskRefused):
+                    breaker.cancel_request()  # expired, repeated or cancelled: that says nothing about the agent's health
+                else:
+                    breaker.record_failure(exc)
                 retry_allowed = attempt < attempts_allowed and predicate(exc) and (breaker.allow_request() or policy.retry_on_circuit_open)
                 delay = self._sleep_backoff(attempt, policy=policy, sleep=should_sleep) if retry_allowed else 0.0
                 attempt_record = self._build_attempt_record(

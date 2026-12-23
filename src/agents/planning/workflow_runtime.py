@@ -17,6 +17,7 @@ from jsonschema import Draft202012Validator, ValidationError  # type: ignore
 from .utils.planning_errors import *
 from .utils.planning_helpers import *
 from .revision_workflow import RevisionWorkflowStore
+from ..base.modules.task_envelope import in_task
 from logs.logger import get_logger  # pyright: ignore[reportMissingImports]
 
 logger = get_logger("Revision Workflow Runner")
@@ -371,7 +372,7 @@ class RevisionWorkflowRunner:
                 break
             logger.debug("Round %d plan_id=%s group=%s", rounds, plan_id, group)
             with concurrent.futures.ThreadPoolExecutor(max_workers=min(self.max_parallel, len(group))) as pool:
-                futures = [pool.submit(self._run_task, plan_id, task_id, payloads.get(task_id, {}), auth)
+                futures = [pool.submit(in_task(self._run_task), plan_id, task_id, payloads.get(task_id, {}), auth)
                            for task_id in group]
                 for future in futures:
                     results.append(future.result())

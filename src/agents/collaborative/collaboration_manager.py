@@ -63,6 +63,7 @@ from .utils.config_loader import get_config_section, load_global_config
 from .utils.collaboration_error import *
 from .utils.collaborative_helpers import *
 from ..base.failure_taxonomy import DEFAULT_FAILURE_TAXONOMY
+from ..base.modules.task_envelope import in_task
 from logs.logger import get_logger, PrettyPrinter # pyright: ignore[reportMissingImports]
 
 logger = get_logger("Collaboration Manager")
@@ -498,7 +499,7 @@ class CollaborationManager:
 
         if self._shutdown:
             raise _manager_exception("Cannot submit async task after manager shutdown.", context={"task_type": task_type})
-        return self._executor.submit(self.run_task, task_type, task_data, retries)
+        return self._executor.submit(in_task(self.run_task), task_type, task_data, retries)
 
     def run_tasks(self, tasks: Iterable[Mapping[str, Any]], *, retries: Optional[int] = None, parallel: bool = False) -> Dict[str, Any]:
         """Run a batch of task mappings.
@@ -527,7 +528,8 @@ class CollaborationManager:
             return success_result(action="run_task", message="Task completed", data={"index": index, "task_type": task_type, "result": json_safe(result)})
 
         if parallel:
-            future_map = {self._executor.submit(_run_one, index, item): (index, item) for index, item in enumerate(items)}
+            run_one = in_task(_run_one)  # worker threads stay in the chain of the task that sent this batch
+            future_map = {self._executor.submit(run_one, index, item): (index, item) for index, item in enumerate(items)}
             for future in as_completed(future_map):
                 index, item = future_map[future]
                 try:
@@ -738,6 +740,8 @@ class CollaborationManager:
             task_type=task_type,
             payload=payload,
             retry_limit=retries,
+            task_id=payload.get("task_id"),  # what the caller calls this job; without it the trace starts here
+            correlation_id=payload.get("correlation_id"),
             source="collaboration_manager",
             metadata={"manager": "CollaborationManager"},
         )

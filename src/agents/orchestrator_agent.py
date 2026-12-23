@@ -81,6 +81,7 @@ from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Tuple
 
 from .base_agent import BaseAgent
+from .base.modules.task_envelope import once, split_envelope, task_scope
 from .governance.delegation_guard import check_delegable
 from .governance.agent_gate import governed_execution, gate_after
 from .base.utils.main_config_loader import get_config_section
@@ -675,12 +676,18 @@ class OrchestratorAgent(BaseAgent):
                 try:
                     if owns_retries:
                         return method(**dict(params))
-                    governed_input = params["task_data"] if len(params) == 1 and "task_data" in params else dict(params)
-                    # Direct delegation bypasses BaseAgent.execute, so Communication records it here.
-                    with observe_execution(getattr(agent, "name", None) or normalized, governed_input,
-                                           caller=getattr(self, "name", "orchestrator")):
-                        with governed_execution(normalized, governed_input) as decision:
-                            return gate_after(normalized, governed_input, method(**dict(params)), decision)
+                    # Direct delegation bypasses BaseAgent.execute, so the task envelope and the record are handled here.
+                    arguments, envelope = split_envelope(params)
+                    governed_input = arguments["task_data"] if len(arguments) == 1 and "task_data" in arguments else dict(arguments)
+                    caller = getattr(self, "name", "orchestrator")
+                    with task_scope(normalized, governed_input, envelope, caller=caller) as task:
+                        with observe_execution(getattr(agent, "name", None) or normalized, governed_input, caller=caller, task=task):
+                            with governed_execution(normalized, governed_input) as decision:
+                                result = once(task, governed_input, lambda: method(**dict(arguments)),
+                                              repeatable=is_retry_safe(method, arguments), is_failure=BaseAgent._is_failure_result)
+                                if BaseAgent._is_failure_result(result):
+                                    task.state = "failed"
+                                return gate_after(normalized, governed_input, result, decision)
                 except PermissionError:
                     # Authorization and output-release denials are terminal.
                     raise

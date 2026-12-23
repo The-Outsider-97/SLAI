@@ -563,9 +563,11 @@ class LearningMemory:
         with self.lock:
             checkpoint_dir = Path(self.memory_config.get("checkpoint_dir", "src/agents/learning/checkpoints/memory"))
             checkpoint_dir.mkdir(parents=True, exist_ok=True)
+            automatic = None
             if path is None:
                 timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-                path = checkpoint_dir / f"memory_{timestamp}.pt"
+                path = checkpoint_dir / f"memory_auto_{timestamp}.pt"
+                automatic = checkpoint_dir
             target = Path(path)
             target.parent.mkdir(parents=True, exist_ok=True)
             temp_fd, temp_path = tempfile.mkstemp(dir=str(target.parent), prefix=".tmp_memory_", suffix=".pt")
@@ -589,6 +591,8 @@ class LearningMemory:
                         candidate = compacted
                 os.replace(candidate, target)
                 logger.info("Memory checkpoint saved to %s", target)
+                if automatic is not None:
+                    self._drop_old_automatic_checkpoints(automatic)
                 return str(target)
             except Exception as exc:
                 raise CheckpointError(str(target), operation="save", cause=exc) from exc
@@ -599,6 +603,15 @@ class LearningMemory:
                     except OSError:
                         logger.warning("Could not remove a temporary LearningMemory checkpoint")
 
+    def _drop_old_automatic_checkpoints(self, directory: Path) -> None:
+        """Keep the newest automatic snapshots only.  Files that were given a name, and snapshots of earlier versions, are left alone."""
+        keep = coerce_int(self.memory_config.get("checkpoint_keep"), default=20, minimum=1)
+        for old in sorted(directory.glob("memory_auto_*.pt"))[:-keep]:  # the name holds the time, so this is their order
+            try:
+                old.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Could not remove an old automatic LearningMemory checkpoint")
+
     def load_checkpoint(self, path: Union[str, Path]) -> None:
         source = Path(path)
         if not source.exists():
@@ -606,8 +619,9 @@ class LearningMemory:
         with self.lock:
             if not self.safe_checkpoint_load:
                 raise CheckpointError(str(source), operation="load", message="Unrestricted checkpoint loading is disabled; migrate unsupported objects explicitly")
+            from .maml_rl import Transition as MetaTransition  # MAML stores its own kind of step in the same memory
             try:
-                checkpoint = load_checkpoint_restricted(source, Transition)
+                checkpoint = load_checkpoint_restricted(source, Transition, MetaTransition)
             except Exception as exc:
                 raise CheckpointError(str(source), operation="load", message="Restricted checkpoint load failed; original checkpoint retained", cause=exc) from exc
             if not isinstance(checkpoint, Mapping):

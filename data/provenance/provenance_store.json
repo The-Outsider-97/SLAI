@@ -10,6 +10,28 @@
       },
       "parameters": {},
       "started_at": "2026-10-12T11:45:57.509039Z"
+    },
+    "activity:70b77d5c9cbc17a0fc3faa72": {
+      "activity_id": "activity:70b77d5c9cbc17a0fc3faa72",
+      "activity_type": "derived",
+      "agent_id": null,
+      "ended_at": "2026-12-23T11:23:47.515487Z",
+      "metadata": {
+        "synthetic_from_lineage": true
+      },
+      "parameters": {},
+      "started_at": "2026-12-23T11:23:47.515487Z"
+    },
+    "activity:9ec98d765c22bda277cda472": {
+      "activity_id": "activity:9ec98d765c22bda277cda472",
+      "activity_type": "derived",
+      "agent_id": null,
+      "ended_at": "2026-12-23T11:24:34.666197Z",
+      "metadata": {
+        "synthetic_from_lineage": true
+      },
+      "parameters": {},
+      "started_at": "2026-12-23T11:24:34.666197Z"
     }
   },
   "agents": {
@@ -23,8 +45,38 @@
   },
   "checkpoints": {},
   "custody_records": {},
-  "dependencies": {},
+  "dependencies": {
+    "dependency:ab21ebd71fba0388d4e3bd4f": {
+      "artifact_id": "answer:1",
+      "dependency_id": "document:note",
+      "digest": null,
+      "metadata": {},
+      "record_id": "dependency:ab21ebd71fba0388d4e3bd4f",
+      "relationship": "derived_from",
+      "timestamp": "2026-12-23T11:20:20.538123Z",
+      "version": null
+    },
+    "dependency:ab6f2132c290e7d57c78bb8b": {
+      "artifact_id": "a:1",
+      "dependency_id": "d:1",
+      "digest": null,
+      "metadata": {},
+      "record_id": "dependency:ab6f2132c290e7d57c78bb8b",
+      "relationship": "derived_from",
+      "timestamp": "2026-12-23T11:20:47.224783Z",
+      "version": null
+    }
+  },
   "entities": {
+    "a:1": {
+      "created_at": "2026-12-23T11:20:47.217633Z",
+      "digest": null,
+      "entity_id": "a:1",
+      "entity_type": "answer",
+      "label": null,
+      "metadata": {},
+      "source_id": null
+    },
     "aidap-input-217a610dd1e7e6f4": {
       "created_at": "2026-10-19T10:39:47.781728Z",
       "digest": "sha256:940447474dd5efcd8d0036b881814a16c2ed5d757ea3b352217a610dd1e7e6f4",
@@ -45,6 +97,33 @@
       "label": "Opdracht_Geotechniek_Fundering_op_staal_Jean-Erolle_Remy_4653459.pdf",
       "metadata": {},
       "source_id": "aidap-source-unknown"
+    },
+    "answer:1": {
+      "created_at": "2026-12-23T11:20:20.531776Z",
+      "digest": null,
+      "entity_id": "answer:1",
+      "entity_type": "answer",
+      "label": null,
+      "metadata": {},
+      "source_id": null
+    },
+    "d:1": {
+      "created_at": "2026-12-23T11:20:47.221299Z",
+      "digest": null,
+      "entity_id": "d:1",
+      "entity_type": "document",
+      "label": null,
+      "metadata": {},
+      "source_id": null
+    },
+    "document:note": {
+      "created_at": "2026-12-23T11:20:20.525416Z",
+      "digest": null,
+      "entity_id": "document:note",
+      "entity_type": "document",
+      "label": null,
+      "metadata": {},
+      "source_id": null
     },
     "safety-dataset-3d29a874ae7a55a75fc4cab5": {
       "created_at": "2026-10-12T11:45:57.504750Z",
@@ -105,6 +184,38 @@
       "timestamp": "2026-10-12T11:45:57.509039Z",
       "transformation": "train",
       "transformation_id": "activity:6cbe8c868379befdbfb497db"
+    },
+    "lineage:a6680640d1af95b64fb1eecf": {
+      "agent_id": null,
+      "artifact_id": "answer:1",
+      "checkpoint_id": null,
+      "lineage_type": "artifact",
+      "metadata": {},
+      "model_id": null,
+      "parent_artifact_ids": [
+        "document:note"
+      ],
+      "record_id": "lineage:a6680640d1af95b64fb1eecf",
+      "source_ids": [],
+      "timestamp": "2026-12-23T11:23:47.515487Z",
+      "transformation": "derived",
+      "transformation_id": "activity:70b77d5c9cbc17a0fc3faa72"
+    },
+    "lineage:f5845da516280af05b91d00b": {
+      "agent_id": null,
+      "artifact_id": "answer:1",
+      "checkpoint_id": null,
+      "lineage_type": "artifact",
+      "metadata": {},
+      "model_id": null,
+      "parent_artifact_ids": [
+        "document:note"
+      ],
+      "record_id": "lineage:f5845da516280af05b91d00b",
+      "source_ids": [],
+      "timestamp": "2026-12-23T11:24:34.666197Z",
+      "transformation": "derived",
+      "transformation_id": "activity:9ec98d765c22bda277cda472"
     }
   },
   "relations": {
@@ -119,6 +230,51 @@
       "subject_id": "safety-mlp32-a611ce7656012ec5700bf282",
       "timestamp": "2026-10-12T11:45:57.509039Z"
     },
+    "relation:3323f44f39b5a2dce0ef3dd8": {
+      "activity_id": "activity:9ec98d765c22bda277cda472",
+      "metadata": {
+        "lineage_record_id": "lineage:f5845da516280af05b91d00b"
+      },
+      "object_id": "document:note",
+      "relation_id": "relation:3323f44f39b5a2dce0ef3dd8",
+      "relation_type": "wasDerivedFrom",
+      "subject_id": "answer:1",
+      "timestamp": "2026-12-23T11:24:34.666197Z"
+    },
+    "relation:4cb179ca2353c706c95d2787": {
+      "activity_id": "activity:9ec98d765c22bda277cda472",
+      "metadata": {
+        "lineage_record_id": "lineage:f5845da516280af05b91d00b"
+      },
+      "object_id": "activity:9ec98d765c22bda277cda472",
+      "relation_id": "relation:4cb179ca2353c706c95d2787",
+      "relation_type": "wasGeneratedBy",
+      "subject_id": "answer:1",
+      "timestamp": "2026-12-23T11:24:34.666197Z"
+    },
+    "relation:684d3a35e65ba35e7232b89d": {
+      "activity_id": null,
+      "metadata": {
+        "dependency_record_id": "dependency:ab21ebd71fba0388d4e3bd4f",
+        "relationship": "derived_from"
+      },
+      "object_id": "document:note",
+      "relation_id": "relation:684d3a35e65ba35e7232b89d",
+      "relation_type": "dependsOn",
+      "subject_id": "answer:1",
+      "timestamp": "2026-12-23T11:20:20.538123Z"
+    },
+    "relation:a1452a1f8d24529fa83acc59": {
+      "activity_id": "activity:70b77d5c9cbc17a0fc3faa72",
+      "metadata": {
+        "lineage_record_id": "lineage:a6680640d1af95b64fb1eecf"
+      },
+      "object_id": "document:note",
+      "relation_id": "relation:a1452a1f8d24529fa83acc59",
+      "relation_type": "wasDerivedFrom",
+      "subject_id": "answer:1",
+      "timestamp": "2026-12-23T11:23:47.515487Z"
+    },
     "relation:b3979f1e2ebaea3fcf756693": {
       "activity_id": "activity:6cbe8c868379befdbfb497db",
       "metadata": {
@@ -129,8 +285,32 @@
       "relation_type": "wasAttributedTo",
       "subject_id": "safety-mlp32-a611ce7656012ec5700bf282",
       "timestamp": "2026-10-12T11:45:57.509039Z"
+    },
+    "relation:ee99d8d025c94319baae21bc": {
+      "activity_id": "activity:70b77d5c9cbc17a0fc3faa72",
+      "metadata": {
+        "lineage_record_id": "lineage:a6680640d1af95b64fb1eecf"
+      },
+      "object_id": "activity:70b77d5c9cbc17a0fc3faa72",
+      "relation_id": "relation:ee99d8d025c94319baae21bc",
+      "relation_type": "wasGeneratedBy",
+      "subject_id": "answer:1",
+      "timestamp": "2026-12-23T11:23:47.515487Z"
+    },
+    "relation:f1a380ab8862092e30a430f8": {
+      "activity_id": null,
+      "metadata": {
+        "dependency_record_id": "dependency:ab6f2132c290e7d57c78bb8b",
+        "relationship": "derived_from"
+      },
+      "object_id": "d:1",
+      "relation_id": "relation:f1a380ab8862092e30a430f8",
+      "relation_type": "dependsOn",
+      "subject_id": "a:1",
+      "timestamp": "2026-12-23T11:20:47.224783Z"
     }
   },
+  "revision_events": {},
   "schema_version": "slai.provenance.store.v1",
   "sources": {
     "aidap-source-unknown": {
@@ -147,5 +327,5 @@
     }
   },
   "transformations": {},
-  "updated_at": "2026-10-19T10:45:19.863825Z"
+  "updated_at": "2026-12-23T11:24:34.670213Z"
 }

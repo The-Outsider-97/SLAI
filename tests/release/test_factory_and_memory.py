@@ -162,3 +162,21 @@ def test_two_spatial_agents_do_not_share_a_world(factory):
     first.perform_task(sphere("a"))
     second.perform_task(sphere("b"))
     assert second.perform_task({"operation": "collision_pairs"})["result"]["objects"] == 1
+
+
+def test_events_of_parallel_tasks_are_all_kept_and_only_new_ones_are_measured(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from src.agents.collaborative.shared_memory import SharedMemory
+
+    memory = SharedMemory()
+    memory.delete("events:test") if hasattr(memory, "delete") else None
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda n: memory.append_event("events:test", {"n": n}, limit=500), range(300)))
+    assert sorted(event["n"] for event in memory.get("events:test")) == list(range(300))
+    measured = []
+    original = SharedMemory._calculate_size
+    monkeypatch.setattr(SharedMemory, "_calculate_size", lambda self, value: measured.append(value) or original(self, value))
+    memory.append_event("events:test", {"n": 300}, limit=100)
+    assert measured == [{"n": 300}]
+    assert [event["n"] for event in memory.get("events:test")][-1] == 300 and len(memory.get("events:test")) == 100

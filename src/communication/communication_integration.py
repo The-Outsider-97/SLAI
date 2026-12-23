@@ -229,7 +229,7 @@ def _record(runtime: CommunicationRuntime, sender: str, recipient: str, kind: st
 
 
 @contextmanager
-def observe_execution(agent: str, input_data: Any, *, caller: str | None = None) -> Iterator[ExecutionOutcome]:
+def observe_execution(agent: str, input_data: Any, *, caller: str | None = None, task: Any = None) -> Iterator[ExecutionOutcome]:
     """Record a task and its response around one agent execution (metadata only, never content).
 
     A no-op until a runtime is installed. With execution_records='required' a
@@ -246,8 +246,11 @@ def observe_execution(agent: str, input_data: Any, *, caller: str | None = None)
     caller = safe_identifier(caller or (parent[0] if parent else RUNTIME_PRINCIPAL))
     session = _context_value(input_data, 'session_id') or (parent[1] if parent else uuid4().hex)
     execution = uuid4().hex
-    fields = dict(session_id=session, task_id=_context_value(input_data, 'task_id') or execution,
-                  correlation_id=_context_value(input_data, 'correlation_id') or execution)
+    # With a task (base/modules/task_envelope.py) the record carries its identity, so nested work shares one correlation id.
+    fields = dict(session_id=session, task_id=_context_value(input_data, 'task_id') or (safe_identifier(task.task_id) if task else execution),
+                  correlation_id=_context_value(input_data, 'correlation_id') or (safe_identifier(task.correlation_id) if task else execution))
+    if task is not None:
+        fields['classification'] = task.sensitivity
     _record(runtime, caller, agent, 'task', {'event': 'execution_requested', 'execution': execution}, **fields)
     token = _executing.set((agent, session))
     started = time.monotonic()

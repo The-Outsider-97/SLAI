@@ -42,6 +42,7 @@ from datetime import datetime, timedelta
 from threading import RLock
 from typing import Any, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from .base.modules.task_envelope import check_task
 from .base.utils.config_contract import assert_valid_config_contract
 from .base.utils.main_config_loader import get_config_section, load_global_config
 from .base_agent import BaseAgent
@@ -811,6 +812,7 @@ class LearningAgent(BaseAgent):
                 step_idx -= 1               # this step never ran
                 out_of_time = True
                 break
+            check_task()  # a cancelled or expired task stops here; training then falls back to the policy in use
             state_arr = self._prepare_state_array(state)
             action_id = self._agent_action(agent, state_arr, explore=train)
             if action_id < 0:
@@ -1523,8 +1525,8 @@ class LearningAgent(BaseAgent):
 
     def extract_performance_metrics(self, result: Any) -> Dict[str, Any]:
         """Normalise a task result dict into a flat metrics snapshot."""
-        if not isinstance(result, dict):
-            return {}
+        if not isinstance(result, dict) or not {"avg_reward", "episode_reward"} & set(result):
+            return {}  # health, signals and queries earn no reward; a zero here would count as a bad episode
         return {
             "avg_reward": coerce_float(
                 result.get("avg_reward", result.get("episode_reward", 0.0))

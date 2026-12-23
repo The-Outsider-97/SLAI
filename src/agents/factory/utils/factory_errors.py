@@ -455,6 +455,8 @@ class FactoryError(Exception):
             return exc
 
         error_cls = cls._map_exception(exc, operation=operation) or default_error_cls or cls
+        if isinstance(exc, PermissionError) and retryable is None:
+            retryable = False  # it is an OSError to Python, but trying again does not grant permission
         merged_context: Dict[str, Any] = {}
         if context:
             merged_context.update(dict(context))

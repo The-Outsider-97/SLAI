@@ -167,15 +167,21 @@ items:
   '03.01':
     title: Canonical task envelope
     priority: P0
-    status: OPEN
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_task_envelope.py
+    finding: 'One envelope, checked by every agent before any work: sender, recipient, capability, deadline, budget, sensitivity, key.'
+    next: Callers outside the Orchestrator and router may still send no envelope; their tasks get one without a stated sender.
   '03.02':
     title: Capability-aware routing
     priority: P0
     status: IN PROGRESS
     evidence:
     - tests/release/test_factory_and_memory.py
-    finding: route_agent(required_action=...) selects by offered action and availability and records every rejection.
-    next: Use it from Orchestrator and Collaborative.
+    - tests/release/test_task_envelope.py
+    finding: route_agent(required_action=...) selects by offered action and availability and records every rejection; a refused task
+      no longer counts against a healthy agent.
+    next: Use action-based selection from Orchestrator and Collaborative.
   '03.03':
     title: Centralized communication
     priority: P0
@@ -198,7 +204,9 @@ items:
     evidence:
     - tests/test_communication_host.py
     - tests/test_communication_security.py
-    finding: Revoked recipients are refused before a message is recorded or handed over.
+    - tests/release/test_task_envelope.py
+    finding: A sub-task cannot claim another sender, another job or a lower sensitivity; revoked recipients are refused.
+    next: The first caller of a job is stated, not proven, unless Governance identities are configured.
   '03.06':
     title: Lifecycle and failure propagation
     priority: P0
@@ -206,19 +214,30 @@ items:
     evidence:
     - tests/agents/test_coordination_factory_audit.py
     - tests/agents/test_workflow_runtime.py
-    finding: Existing suites; not reviewed in this round.
+    - tests/release/test_task_envelope.py
+    - tests/release/test_agent_workflows.py
+    finding: Completed, failed, refused, cancelled and timed-out are recorded per task with its parent; cancelling reaches sub-tasks,
+      training, simulation and forecasting.
+    next: Work that never checks its task runs to its end.
   '03.07':
     title: Idempotency and concurrency
     priority: P0
-    status: OPEN
+    status: IN PROGRESS
     evidence:
+    - tests/release/test_task_envelope.py
     - tests/test_command_gateway.py
     - tests/compliance/test_concurrency_adversarial.py
-    finding: Existing suites; not reviewed in this round.
+    finding: A request with a key runs once, also when sent at the same moment, by two processes or after a crash. Before, no agent
+      honoured a key.
+    next: Requests without a key are not protected.
   '03.08':
     title: Coordination and conflict resolution
     priority: P1
-    status: OPEN
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_task_envelope.py
+    finding: Loops are refused at once; depth and number of calls are limited.
+    next: Contradictory evidence between agents.
   '03.09':
     title: Decision and approval binding
     priority: P0
@@ -229,15 +248,28 @@ items:
   '03.10':
     title: Information and provenance exchange
     priority: P1
-    status: OPEN
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_agent_workflows.py
+    finding: A job is traceable through one correlation id, and Provenance links an answer to its document.
+    next: Units and uncertainty are not checked at every handoff.
   '03.11':
     title: Collaboration efficiency
     priority: P1
-    status: OPEN
+    status: IN PROGRESS
+    evidence:
+    - benchmarks/communication/task_overhead.py
+    finding: Cost of the envelope measured.
+    next: Budgets per workflow.
   '03.12':
     title: Representative workflow integration
     priority: P0
-    status: OPEN
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_agent_workflows.py
+    - tests/agents/test_workflow_runtime.py
+    finding: Reader, Knowledge, Provenance, Verification and Simulation, Prediction, Learning run as complete jobs with checked effects.
+    next: Language with trained models; Planning to Execution on a real system.
   '04.01':
     title: Feedback and reward contracts
     priority: P0

@@ -119,6 +119,35 @@ All of these rely on utilities and support modules in this directory.
 
 ---
 
+## The task envelope (`modules/task_envelope.py`)
+
+Every call to `BaseAgent.execute` runs as a task. A caller can add an envelope to its request; it is checked and removed before the agent sees the request:
+
+```python
+from src.agents.base.modules.task_envelope import new_envelope, current_task, cancel_task, task_trace
+
+envelope = new_envelope("reader", "parse", caller="desk", deadline_at=time.time() + 60,
+                        sensitivity="confidential", idempotency_key="import-2026-12-23",
+                        budget={"max_calls": 20, "max_depth": 4})
+reader.execute({"operation": "parse", "files": "note.txt", "task_envelope": envelope})
+
+current_task().envelope_for("knowledge", "retrieve")   # inside an agent: the envelope for a sub-task
+cancel_task(envelope["task_id"], "not needed")         # stops the task and everything under it at the next step
+task_trace(envelope["correlation_id"])                 # who asked whom, how long it took, how it ended; never content
+```
+
+| Rule | Effect |
+| --- | --- |
+| Required: `schema`, `task_id`, `correlation_id`, `caller`, `recipient`, `capability` | A missing, unknown or malformed field, another recipient or another capability: refused, no work done |
+| `deadline_at` | An expired task is not started. A sub-task cannot outlive its parent. A result that comes too late is returned and marked `late` |
+| `idempotency_key` (also as a plain request field) | The request runs once per caller, tenant and agent. A repeat gets the first outcome, also a failed one. If the outcome is unknown, for example after a crash, it is refused; only agents with `execution_is_idempotent = True` run it again |
+| `budget`, depth | At most 12 levels and 10,000 calls per job, or less when the budget says so. The same agent with the same request in one chain is a loop and is refused |
+| `caller`, `sensitivity` | A sub-task cannot claim another sender or a lower sensitivity |
+
+Refusals are `TaskRefused`, a `PermissionError`: no retry mechanism repeats them and they do not count against the agent's health. Long-running code should call `check_task()` between steps, and hand work to threads with `in_task(function)`.
+
+Keys are remembered in `data/runtime/task_register.sqlite3` (`base_agent.task_register_path`) for seven days, as digests and states, without requests or results. Requests without a key are not protected against repetition.
+
 ## Usage guidance for agent authors
 
 When implementing a new agent that inherits `BaseAgent`:

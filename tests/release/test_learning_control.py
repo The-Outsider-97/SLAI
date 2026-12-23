@@ -247,3 +247,31 @@ def test_a_reward_that_is_not_a_number_stops_before_learning():
     env.reset(seed=0)
     with pytest.raises(NaNException):
         env.step(0)
+
+
+# ------------------------------------------------------------------ memory snapshots
+def test_every_learners_memory_snapshot_can_be_read_back_and_old_ones_are_dropped(tmp_path):
+    from src.agents.learning.learning_memory import LearningMemory, Transition
+    from src.agents.learning.maml_rl import Transition as MetaTransition
+
+    memory = LearningMemory()
+    memory.memory_config = {**memory.memory_config, "checkpoint_dir": str(tmp_path), "checkpoint_keep": 3}
+    named = tmp_path / "memory_20260101_000000_000000.pt"  # a snapshot of an earlier version
+    named.write_bytes(b"kept")
+    memory.add(Transition(np.zeros(4), 0, 1.0, np.zeros(4), False))
+    memory.add(MetaTransition(np.zeros(4), 1, 0.5, torch.tensor(0.1), None))
+    paths = [memory.save_checkpoint() for _ in range(6)]
+    assert sorted(p.name for p in tmp_path.glob("memory_auto_*.pt")) == sorted(p.replace("\\", "/").rsplit("/", 1)[1] for p in paths[-3:])
+    assert named.read_bytes() == b"kept"
+    other = LearningMemory()
+    other.load_checkpoint(paths[-1])
+    assert other.size() == 2
+
+
+def test_a_successful_task_does_not_degrade_the_agent():
+    agent = LearningAgent(SharedMemory(), None)
+    agent.execute({"mode": "health"})
+    assert "avg_reward" not in agent.performance_metrics
+    agent.execute({"mode": "evaluate", "episodes": 1, "max_steps": 5})
+    assert len(agent.performance_metrics["avg_reward"]) == 1
+    assert agent.runtime_status()["health"] == "healthy", agent.runtime_status()

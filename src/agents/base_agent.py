@@ -41,6 +41,7 @@ from .base.utils.main_config_loader import load_global_config, get_config_sectio
 from .base.utils.base_errors import *
 from .base.issue_handler import *
 from .base.lazy_agent import LazyAgent
+from .base.modules import task_envelope as tasks
 from .base.light_metric_store import LightMetricStore
 from .base.failure_taxonomy import DEFAULT_FAILURE_TAXONOMY, FailureTaxonomy
 from .base.success_taxonomy import DEFAULT_SUCCESS_TAXONOMY, SuccessTaxonomy
@@ -54,6 +55,20 @@ from src.communication.communication_integration import observe_execution, safe_
 from src.communication.communication_manager import installed_communication
 
 logger = get_logger("SLAI Base Agent")
+
+
+def _open_task_register() -> tasks.TaskRegister:
+    """Where keyed requests are remembered: ``base_agent.task_register_path``, or memory only when that is null or ``off``."""
+    section = get_config_section("base_agent") or {}
+    value = os.environ.get("SLAI_TASK_REGISTER") or section.get("task_register_path")
+    if value is None or str(value).strip().lower() == "off":
+        return tasks.TaskRegister()
+    path = Path(str(value)).expanduser()
+    return tasks.TaskRegister(path if path.is_absolute() else Path(__file__).resolve().parents[2] / path)
+
+
+tasks.configure(register=_open_task_register)
+
 printer = PrettyPrinter()
 
 torch = None
@@ -938,14 +953,23 @@ class BaseAgent(abc.ABC):
         # The authorisation scope stays open for the whole execution: side effects (subprocess, network, file, export) inherit
         # it at the effect boundary instead of being evaluated again, and a revocation mid-run is seen at the next effect.
         # Communication records the request and its outcome (metadata only) when a runtime is installed; otherwise a no-op.
-        with observe_execution(self.name, input_data) as observed:
-            with governed_execution(self.name, input_data) as decision:
-                result = self._execute_governed(input_data)
-                if self._is_failure_result(result):
-                    observed.failed()
-                    return result
-                # Marking and release conditions are enforced inside the scope: the authorisation is still live for them.
-                return gate_after(self.name, input_data, result, decision)
+        # The task envelope is checked first and removed; the agent sees only its own request (base/modules/task_envelope.py).
+        input_data, envelope = tasks.split_envelope(input_data)
+        key = input_data.get("idempotency_key") if isinstance(input_data, Mapping) else None
+        with tasks.task_scope(self.name, input_data, envelope, idempotency_key=str(key) if key not in (None, "") else None) as task:
+            with observe_execution(self.name, input_data, task=task) as observed:
+                with governed_execution(self.name, input_data) as decision:
+                    # Every call is authorised; only then may a repeated request receive the earlier outcome.
+                    context = input_data.get("governance_context") if isinstance(input_data, Mapping) else None
+                    tenant = context.get("tenant_id") if isinstance(context, Mapping) else getattr(context, "tenant_id", None)
+                    result = tasks.once(task, input_data, lambda: self._execute_governed(input_data), tenant=str(tenant or ""),
+                                        repeatable=bool(getattr(self, "execution_is_idempotent", False)), is_failure=self._is_failure_result)
+                    if self._is_failure_result(result):
+                        task.state = "failed"
+                        observed.failed()
+                        return result
+                    # Marking and release conditions are enforced inside the scope: the authorisation is still live for them.
+                    return gate_after(self.name, input_data, result, decision)
 
     def _execute_governed(self, input_data: Any) -> Any:
         """Execute with accurate outcomes and side-effect-safe retries."""
@@ -1023,10 +1047,12 @@ class BaseAgent(abc.ABC):
                 attempts = attempt_index + 1
 
                 try:
+                    tasks.check_task()
                     result = self._execute_once(input_data)
 
                 except Exception as exc:
                     last_exception = exc
+                    tasks.check_task()  # cancelled or out of time: no retry, no recovery, no failure of the agent's own
 
                     if (retry_safe and attempt_index < self.max_task_retries):
                         self._publish_lifecycle_event("retry", {"attempt": attempts, "error": str(exc)})
@@ -1726,7 +1752,10 @@ class BaseAgent(abc.ABC):
         for key, value in metrics.items():
             if not isinstance(value, (int, float)):
                 continue
-            self.performance_metrics[str(key)].append(float(value))
+            history = self.performance_metrics
+            if str(key) not in history and not isinstance(history, defaultdict):  # an agent may keep its own plain mapping
+                history[str(key)] = deque(maxlen=self._get_metric_buffer_size())
+            history[str(key)].append(float(value))
             self._run_optional_runtime_operation(
                 "telemetry",
                 "metric_store.record_value",
@@ -1787,6 +1816,9 @@ class BaseAgent(abc.ABC):
         event = {"event_type": event_type, "timestamp": time.time(), "payload": dict(payload)}
 
         def publish_event() -> None:
+            if callable(getattr(type(self.shared_memory), "append_event", None)):
+                self.shared_memory.append_event(key, event, limit=self.execution_history_limit)
+                return
             events = self.shared_memory.get(key) or []
             events.append(event)
             self.shared_memory.set(key, events[-self.execution_history_limit:])

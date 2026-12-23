@@ -50,9 +50,11 @@ from .utils.collaboration_error import *
 from .utils.collaborative_helpers import *
 from .reliability import ReliabilityManager, RetryPolicy
 from ..base.failure_taxonomy import DEFAULT_FAILURE_TAXONOMY
+from ..base.modules.task_envelope import FIELD as TASK_ENVELOPE_FIELD, TaskRefused, current_task, new_envelope
 from ..runtime_contracts import is_retry_safe
 from ..governance.delegation_guard import check_delegable
 from ..governance.agent_gate import governed_execution, gate_after
+from src.communication.communication_integration import safe_identifier
 from .router_strategy import BaseRouterStrategy, build_router_strategy
 from logs.logger import get_logger, PrettyPrinter # pyright: ignore[reportMissingImports]
 
@@ -471,7 +473,8 @@ class TaskRouter:
                     logger.exception("Route telemetry failed after completion; operation will not be replayed")
                     return result
                 last_error = exc
-                self._record_failure(normalized_agent_name, error=exc)
+                if not isinstance(exc, TaskRefused):  # a refused task is not a failure of the agent
+                    self._record_failure(normalized_agent_name, error=exc)
                 attempt_record = RouteAttemptRecord(
                     attempt_id=generate_uuid("route_attempt", length=24),
                     route_id=route_id,
@@ -792,12 +795,21 @@ class TaskRouter:
             delegated = check_delegable(instance, target_name=agent_name,
                 action=self.runtime_config.execution_method, caller="collaborative")
             if owns_execution:
-                return delegated(task_payload)
+                return delegated({**task_payload, TASK_ENVELOPE_FIELD: self._envelope_for_agent(instance.name, envelope)})
             with governed_execution(agent_name, task_payload) as decision:
                 return gate_after(agent_name, task_payload, delegated(task_payload), decision)
         operation.execution_is_idempotent = is_retry_safe(method, task_payload) and not owns_execution
         operation.failure_taxonomy = getattr(instance, "FAILURE_TAXONOMY", DEFAULT_FAILURE_TAXONOMY)
         return operation
+
+    def _envelope_for_agent(self, recipient: str, envelope: Any) -> Dict[str, Any]:
+        """The routed task's identity, deadline and place in the chain, in the form every agent checks."""
+        capability = safe_identifier(envelope.task_type)
+        running = current_task()
+        if running is not None:
+            return running.envelope_for(recipient, capability, deadline_at=envelope.deadline_at or running.deadline_at)
+        return new_envelope(recipient, capability, caller="collaborative", deadline_at=envelope.deadline_at,
+                            task_id=safe_identifier(envelope.task_id), correlation_id=safe_identifier(envelope.correlation_id))
 
     def _task_data_for_agent(self, envelope: Any) -> Dict[str, Any]:
         payload = dict(getattr(envelope, "payload", {}) or {})

@@ -13,6 +13,7 @@ import os
 import pytest
 
 os.environ.setdefault("MPLBACKEND", "Agg")
+os.environ.setdefault("SLAI_TASK_REGISTER", "off")  # keys used by one test run mean nothing to the next
 os.environ.setdefault("SLAI_PREDICTION_JOURNAL", "off")  # forecasts of one test run are not history for the next
 
 

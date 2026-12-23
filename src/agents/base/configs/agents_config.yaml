@@ -387,6 +387,9 @@ base_agent:
     retry_backoff_seconds: 0.5
     retry_backoff_cap_seconds: 5.0
     task_timeout_seconds: null
+    # Requests with an idempotency key are remembered here (digests and states only) so that a repeat never runs twice,
+    # not even after a restart. null keeps this in memory.
+    task_register_path: "data/runtime/task_register.sqlite3"
     enable_known_issue_recovery: true
     enable_alternative_execute: true
     enable_shared_memory_audit: true

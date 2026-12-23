@@ -501,8 +501,8 @@ class KnowledgeAgent(BaseAgent):
         except InvalidDocumentError as exc:
             exc.report()
             logger.warning(str(exc))
-        except OntologyError:
-            raise
+        except (OntologyError, PermissionError):
+            raise  # a refusal is not a technical failure, and trying again would not help
         except Exception as exc:
             error = MemoryUpdateError(
                 key=str(doc_id or "<generated>"),

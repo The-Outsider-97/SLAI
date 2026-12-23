@@ -138,7 +138,7 @@ Once installed:
 
 | Where | What happens |
 |---|---|
-| `BaseAgent.execute` | A `task` and a `response` record (status and timing, never content). A required record that fails stops the run or withholds its result |
+| `BaseAgent.execute` | A `task` and a `response` record (status and timing, never content), with the task id, correlation id and sensitivity of the [task envelope](../agents/base/README.md#the-task-envelope-modulestask_envelopepy). A required record that fails stops the run or withholds its result |
 | `BaseAgent.communication`, `BaseAgent.send_message` | The agent's own endpoint |
 | `AgentFactory.create` | Registers the new agent's name, including agents defined later |
 | `OrchestratorAgent` direct delegation | Recorded once |

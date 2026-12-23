@@ -583,12 +583,15 @@ class OutOfProcessAgentProxy:
     # ------------------------------------------------------------------
     def execute(self, *args: Any, **kwargs: Any) -> Any:
         # The child process has no governance gate of its own: the parent-side proxy is where governance applies.
+        from ..base.modules.task_envelope import once, split_envelope, task_scope
         from ..governance.agent_gate import gate_after, governed_execution
 
-        payload = args[0] if args else kwargs.get("input_data")
-        with governed_execution(self.agent_type, payload) as decision:
-            result = self._invoke("execute", *args, **kwargs)
-            return gate_after(self.agent_type, payload, result, decision)
+        payload, envelope = split_envelope(args[0] if args else kwargs.get("input_data"))
+        key = payload.get("idempotency_key") if isinstance(payload, dict) else None
+        with task_scope(self.agent_type, payload, envelope, idempotency_key=str(key) if key not in (None, "") else None) as task:
+            with governed_execution(self.agent_type, payload) as decision:
+                result = once(task, payload, lambda: self._invoke("execute", payload))
+                return gate_after(self.agent_type, payload, result, decision)
 
     def perform_task(self, *args: Any, **kwargs: Any) -> Any:
         return self._invoke("perform_task", *args, **kwargs)

@@ -46,7 +46,7 @@ def compact_checkpoint(source: Path, target: Path, *, level: int = 6) -> None:
             raise ValueError("checkpoint archive CRC verification failed")
 
 
-def load_checkpoint_restricted(source: Path, transition_type: type):
+def load_checkpoint_restricted(source: Path, *transition_types: type):
     """Load supported legacy NumPy/Transition and tensor states without unsafe fallback.
 
     This is not a sandbox: accept only trusted, access-controlled local files.
@@ -59,7 +59,7 @@ def load_checkpoint_restricted(source: Path, transition_type: type):
     dtypes = ("bool", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64",
               "float16", "float32", "float64", "longdouble", "complex64", "complex128", "clongdouble",
               "object", "bytes", "str", "void", "datetime64", "timedelta64")
-    allowed = [transition_type, np.ndarray, np.dtype, set, frozenset]
+    allowed = [*transition_types, np.ndarray, np.dtype, set, frozenset]
     allowed.extend({type(np.dtype(name)) for name in dtypes})
     for module in ("numpy.core.multiarray", "numpy._core.multiarray"):
         allowed.extend([(reconstruct, module + "._reconstruct"), (scalar, module + ".scalar")])

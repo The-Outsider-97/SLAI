@@ -190,6 +190,7 @@ class SharedMemory:
         self._size_by_key: dict[Hashable, int] = {}
         # Measured size of each stored version, parallel to ``_data[key]``, so a write measures only the value it adds.
         self._version_sizes: dict[Hashable, deque[int]] = {}
+        self._event_sizes: dict[Hashable, deque[int]] = {}  # see append_event
 
         self.current_memory = 0
         self._access_log: OrderedDict[Hashable, float] = OrderedDict()
@@ -411,6 +412,7 @@ class SharedMemory:
         key = self._validate_key(key, operation="put")
         self._simulate_network()
         current_time = time.time()
+        measured_size = kwargs.pop("_measured_size", None)  # only append_event, which measured the parts itself
         notify = coerce_bool(kwargs.pop("notify", True), default=True)
         metadata = normalize_metadata(kwargs.pop("metadata", None), drop_none=True) if kwargs else {}
         if kwargs:
@@ -430,7 +432,7 @@ class SharedMemory:
                         self._notify_change_locked(key, None, event_type="expired", metadata=metadata)
                     return current_time
 
-                self._store_version_locked(key, value, current_time=current_time)
+                self._store_version_locked(key, value, current_time=current_time, size=measured_size)
                 self._set_expiration_locked(key, effective_ttl, current_time=current_time)
 
                 if priority is not None:
@@ -458,6 +460,26 @@ class SharedMemory:
 
         self._record_operation("set")
         return self.put(key, value, ttl=ttl, **kwargs)
+
+    def append_event(self, key: Hashable, event: Any, *, limit: int) -> None:
+        """Add one event to a bounded list.
+
+        Atomic, so events of parallel tasks are not lost, and only the new event is measured: the list holds the same objects as
+        before, and measuring all of them for every event made each call to an agent slower than its work.
+        """
+        with self._lock:
+            events = self.get(key)
+            events = list(events) if isinstance(events, (list, tuple)) else []
+            sizes = self._event_sizes.get(key)
+            if sizes is None or len(sizes) != len(events):
+                sizes = deque(self._calculate_size(item) for item in events)
+                self._event_sizes[key] = sizes
+            events.append(event)
+            sizes.append(self._calculate_size(event))
+            while len(events) > max(1, int(limit)):
+                events.pop(0)
+                sizes.popleft()
+            self.put(key, events, _measured_size=sum(sizes) + sys.getsizeof(events))
 
     def get(self, key, version_timestamp=None, update_access=True, default=None):
         """Retrieve the latest value, or the latest version at/before a timestamp."""
@@ -1015,6 +1037,7 @@ class SharedMemory:
         self._tags.pop(key, None)
         self._size_by_key.pop(key, None)
         self._version_sizes.pop(key, None)
+        self._event_sizes.pop(key, None)
 
     # ===================================
     #  11. Miscellaneous Magic Methods
@@ -1325,7 +1348,7 @@ class SharedMemory:
             self._raise_memory_error("validate_ttl", "TTL must be positive or None")
         return seconds
 
-    def _store_version_locked(self, key: Hashable, value: Any, *, current_time: float) -> None:
+    def _store_version_locked(self, key: Hashable, value: Any, *, current_time: float, size: Optional[int] = None) -> None:
         if key not in self._data:
             self._data[key] = deque(maxlen=self._max_versions)
         versions = self._data[key]
@@ -1333,7 +1356,7 @@ class SharedMemory:
         in_step = sizes is not None and sizes.maxlen == versions.maxlen and len(sizes) == len(versions)
         versions.append(VersionedItem(timestamp=current_time, value=value))
         if in_step:
-            sizes.append(self._calculate_size(value))
+            sizes.append(self._calculate_size(value) if size is None else size)
             self._apply_key_size_locked(key, sum(sizes))
         else:
             self._refresh_key_size_locked(key)

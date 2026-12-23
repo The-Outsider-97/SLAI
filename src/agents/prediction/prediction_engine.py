@@ -17,6 +17,7 @@ from typing import Any, Iterator
 
 import numpy as np
 
+from src.agents.base.modules.task_envelope import check_task
 from logs.logger import get_logger  # pyright: ignore[reportMissingImports]
 
 from . import prediction_data as pdata
@@ -81,6 +82,7 @@ class _Call:
         deadline = time.monotonic() + settings.limits["timeout_seconds"]
 
         def check() -> None:
+            check_task()
             if time.monotonic() > deadline:
                 raise PredictionTimeoutError("Prediction exceeded its time budget", context={"timeout_seconds": settings.limits["timeout_seconds"]})
 

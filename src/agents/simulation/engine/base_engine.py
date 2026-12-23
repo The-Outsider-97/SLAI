@@ -19,6 +19,7 @@ import numpy as np
 from collections.abc import Mapping
 from typing import Any, Optional
 
+from ...base.modules.task_envelope import check_task
 from ..modules.state_transition import StateTransition
 from ..simulation_types import *
 from ..utils.config_loader import get_config_section, load_global_config
@@ -183,6 +184,7 @@ class BaseEngine:
                 )
 
             for action_index in range(effective_limit):
+                check_task()
                 check_timeout(started_monotonic, timeout, operation="simulation_run")
                 if self._call_run_predicate(request.cancellation_check, name="cancellation_check", state=state, step=action_index, simulation_time=simulation_time):
                     termination = TerminationReason.CANCELLED
