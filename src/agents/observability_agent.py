@@ -42,9 +42,11 @@ import time
 from typing import Any, Dict, Iterable, List, Mapping, MutableMapping, Optional, Sequence
 
 from .base_agent import BaseAgent
+from .runtime_contracts import RuntimeLifecycle
+from .base.utils.base_helpers import redact_mapping
 from .base.utils.main_config_loader import load_global_config, get_config_section
 from .observability import ObservabilityCapacity, ObservabilityIntelligence, ObservabilityTracing, ObservabilityPerformance
-from .observability.utils.observability_error import ObservabilityError, ObservabilityErrorType, ObservabilitySeverity, normalize_observability_exception
+from .observability.utils.observability_error import ObservabilityError, ObservabilityErrorType, ObservabilitySeverity, normalize_observability_exception  # noqa: F401
 from logs.logger import PrettyPrinter, get_logger
 
 logger = get_logger("Observability Agent")
@@ -155,6 +157,38 @@ class ObservabilityAgent(BaseAgent):
         self.observability_intel = self._build_subsystem(ObservabilityIntelligence)
         self.observability_tracing = self._build_subsystem(ObservabilityTracing)
 
+    #: Telemetry is accepted with no operation at all; these names are accepted as synonyms for
+    #: "observe this payload" so a routed request is not silently treated as something else.
+    SUPPORTED_OPERATIONS = frozenset({"observe", "report", "incident_brief", "perform_task"})
+
+    def shutdown(self) -> None:
+        """Release what this agent holds when the factory lets it go.
+
+        Observability keeps latency, throughput, queue and resource samples, trace records and
+        span buffers in memory; without this the factory moved the instance to STOPPING and
+        released none of it.
+        """
+        if not self._begin_shutdown():
+            return
+        logger.info("Observability Agent shutting down...")
+        for subsystem in (
+            getattr(self, "observability_capacity", None),
+            getattr(self, "observability_performance", None),
+            getattr(self, "observability_intel", None),
+            getattr(self, "observability_tracing", None),
+        ):
+            if subsystem is None:
+                continue
+            for method in ("reset", "clear", "close"):
+                release = getattr(subsystem, method, None)
+                if callable(release):
+                    try:
+                        release()
+                    except Exception as exc:  # noqa: BLE001 - shutdown reports, it does not fail
+                        logger.warning("Observability %s.%s failed: %s", type(subsystem).__name__, method, exc)
+                    break
+        self.transition_runtime_lifecycle(RuntimeLifecycle.STOPPED)
+
     # ------------------------------------------------------------------
     # Core task entrypoint
     # ------------------------------------------------------------------
@@ -168,6 +202,23 @@ class ObservabilityAgent(BaseAgent):
             }
 
         payload = self._normalize_task_payload(task_data)
+        # The payload is telemetry, not a command, but a caller that names an operation has to be
+        # told when it is not one this agent offers instead of being handed an ordinary report.
+        requested_operation = payload.get("operation")
+        if requested_operation is not None:
+            operation_name = str(requested_operation).strip().lower()
+            if operation_name not in self.SUPPORTED_OPERATIONS:
+                raise ObservabilityError(
+                    message=f"ObservabilityAgent does not support operation {operation_name!r}",
+                    error_type=ObservabilityErrorType.TELEMETRY_CONTRACT_VIOLATION,
+                    severity=ObservabilitySeverity.MEDIUM,
+                    retryable=False,
+                    component="observability_agent",
+                    operation="perform_task",
+                    agent_name=self.name,
+                    context={"operation": operation_name, "supported": sorted(self.SUPPORTED_OPERATIONS)},
+                    remediation="Send telemetry without an operation, or use one of the supported operations.",
+                )
         self._validate_trace_seed(payload)
 
         run_state: Dict[str, Any] = {
@@ -418,12 +469,12 @@ class ObservabilityAgent(BaseAgent):
                     "source": payload.get("source", "runtime"),
                     "pipeline": payload.get("pipeline", "default"),
                     "observer": self.name,
-                    **self._mapping(trace_info.get("metadata")),
+                    **self._redacted_mapping(trace_info.get("metadata")),
                 },
                 trace_id=trace_info.get("trace_id"),
                 incident_level=trace_info.get("incident_level"),
                 start_root_span=True,
-                root_span_metadata=self._mapping(trace_info.get("root_span_metadata") or trace_info.get("metadata")),
+                root_span_metadata=self._redacted_mapping(trace_info.get("root_span_metadata") or trace_info.get("metadata")),
             ) or {}
             return {
                 "trace_id": trace_response.get("trace_id") or trace_info.get("trace_id") or self._new_trace_id(),
@@ -569,6 +620,10 @@ class ObservabilityAgent(BaseAgent):
                 normalized_span["agent_name"] = trace_context.get("agent_name")
             if trace_context and not normalized_span.get("operation_name"):
                 normalized_span["operation_name"] = trace_context.get("operation_name")
+            if isinstance(normalized_span.get("metadata"), Mapping):
+                normalized_span["metadata"] = self._redacted_mapping(normalized_span.get("metadata"))
+            if isinstance(normalized_span.get("attributes"), Mapping):
+                normalized_span["attributes"] = self._redacted_mapping(normalized_span.get("attributes"))
             try:
                 if hasattr(self.observability_tracing, "ingest_span"):
                     self._invoke_supported(
@@ -604,7 +659,16 @@ class ObservabilityAgent(BaseAgent):
                 )
         if not exported_spans:
             exported_spans = spans
-        run_state["trace_spans"] = [dict(item) for item in exported_spans if isinstance(item, Mapping)]
+        # The observer's own root span is still open while this report is being built, so it has
+        # no duration and a non-terminal status. Analysing it made every clean run report two
+        # waterfall anomalies about the observer itself.
+        own_root_span_id = str((trace_context or {}).get("root_span_id") or "")
+        run_state["trace_spans"] = [
+            dict(item)
+            for item in exported_spans
+            if isinstance(item, Mapping)
+            and not (own_root_span_id and str(item.get("span_id") or "") == own_root_span_id)
+        ]
 
         if self.enable_performance_trace_analysis and resolved_trace_id and run_state["trace_spans"]:
             try:
@@ -1731,6 +1795,16 @@ class ObservabilityAgent(BaseAgent):
     @staticmethod
     def _mapping(value: Any) -> Dict[str, Any]:
         return dict(value) if isinstance(value, Mapping) else {}
+
+    @classmethod
+    def _redacted_mapping(cls, value: Any) -> Dict[str, Any]:
+        """Metadata that reaches the report, with secret-bearing keys and values removed.
+
+        Trace and span metadata is the only caller payload this agent copies into its report, and
+        it used to be copied verbatim: an api_key passed in trace metadata appeared in full.
+        """
+        mapping = cls._mapping(value)
+        return redact_mapping(mapping) if mapping else mapping
 
     @staticmethod
     def _sequence(value: Any) -> List[Any]:

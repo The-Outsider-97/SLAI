@@ -233,6 +233,11 @@ def _level_rank(level: str) -> int:
     return _LEVEL_ORDER.get(str(level or "info").lower(), 10)
 
 
+#: Levels at which a regression assessment is worth raising as an incident signal. An
+#: assessment that concluded "ok" or returned only informational context is not an alert.
+_REGRESSION_SIGNAL_LEVELS = frozenset({"warning", "critical"})
+
+
 def _normalize_level(level: Any) -> str:
     text = str(level or "info").strip().lower()
     if text in {"critical", "crit", "sev1", "p1", "fatal"}:
@@ -1019,6 +1024,9 @@ class ObservabilityIntelligence:
                 )
             )
 
+        # A span that consumed no measurable time is not a bottleneck.
+        bottlenecks = [span for span in bottlenecks if _safe_float(span.get("duration_ms"), 0.0) > 0.0]
+        bottleneck_count = len(bottlenecks)
         if bottleneck_count >= self.bottleneck_warning_count and bottlenecks:
             top = bottlenecks[0]
             level = "critical" if bottleneck_count >= self.bottleneck_critical_count else "warning"
@@ -1073,6 +1081,10 @@ class ObservabilityIntelligence:
         for entry in _iter_record_mappings(report.get("latency_regressions"), key_field="subject"):
             level = _normalize_level(entry.get("level") or entry.get("severity") or "warning")
             subject = entry.get("subject") or entry.get("agent_name") or "unknown"
+            # The assessment already decided whether there is a regression. Raising a signal for
+            # every subject turned "not enough samples" and "0.00 ms versus 0.00 ms" into alerts.
+            if entry.get("enough_data") is False or level not in _REGRESSION_SIGNAL_LEVELS:
+                continue
             current_value = _safe_float(entry.get("recent_value") or entry.get("current_ms") or entry.get("value"))
             baseline_value = _safe_float(entry.get("baseline_value") or entry.get("baseline_ms"))
             signals.append(
@@ -1094,6 +1106,8 @@ class ObservabilityIntelligence:
         for entry in _iter_record_mappings(report.get("throughput_regressions"), key_field="subject"):
             level = _normalize_level(entry.get("level") or entry.get("severity") or "warning")
             subject = entry.get("subject") or entry.get("service") or "unknown"
+            if entry.get("enough_data") is False or level not in _REGRESSION_SIGNAL_LEVELS:
+                continue
             recent_value = _safe_float(entry.get("recent_value") or entry.get("current_rps") or entry.get("value"))
             baseline_value = _safe_float(entry.get("baseline_value") or entry.get("baseline_rps"))
             signals.append(

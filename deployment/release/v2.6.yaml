@@ -41,6 +41,9 @@ items:
     - tests/release/test_language_v26.py
     - tests/release/test_provenance_v26.py
     - tests/release/test_spatial_v26.py
+    - tests/release/test_evaluation_v26.py
+    - tests/release/test_quality_v26.py
+    - tests/release/test_observability_v26.py
     - tests/release/test_science_agents_v26.py
     - tests/release/test_simulation_v26.py
     - tests/release/test_verification_v26.py
@@ -52,8 +55,9 @@ items:
       gates and wrong units are refused instead of guessed. A wrong field type crashed Adaptive instead of being refused, because the
       shared type-error helper could not name a typing alias; the same helper is used by Perception and Planning. One unsupported field
       in a Provenance event left the agent as a bare TypeError that was not even recorded as a failure; it is now refused with the event
-      type and the fields it was given. Language refuses a request that is not text, and Spatial refuses a non-orthonormal rotation,
-      a reflection, NaN and infinite coordinates, mismatched dimensions and a re-parenting cycle, each by name.
+      type and the fields it was given. Observability ignored an operation it does not offer and answered with an ordinary report; it
+      is now refused by name. Language refuses a request that is not text, and Spatial refuses a non-orthonormal rotation, a reflection,
+      NaN and infinite coordinates, mismatched dimensions and a re-parenting cycle, each by name.
     next: Versioned schemas and fuzzing for the older agents.
   '01.03':
     title: Domain correctness
@@ -71,6 +75,8 @@ items:
     - tests/release/test_spatial_v26.py
     - tests/release/test_knowledge_v26.py
     - tests/release/test_provenance_v26.py
+    - tests/release/test_evaluation_v26.py
+    - tests/release/test_observability_v26.py
     - tests/release/test_science_agents_v26.py
     - tests/release/test_simulation_v26.py
     - tests/release/test_verification_v26.py
@@ -84,7 +90,8 @@ items:
       with a known optimum, a valid syllogism, hand-computed utilities, published sample sizes and a hand-computed t-test. Spatial was
       added: frame chains and their inverses, WGS 84 geodetic to geocentric against the defining constants, exact separation distances
       and hand-computed grid path costs. Knowledge retrieval is measured on five labelled queries, and Provenance lineage against a
-      four-step derivation chain.'
+      four-step derivation chain. Evaluation recomputes mean absolute error, interval coverage, bound violations and the error ratio
+      from hand-counted records, and Observability reports exact percentiles for the samples 1 to 100.'
     next: Reference cases for the remaining agents.
   '01.04':
     title: Goal and authority discipline
@@ -112,9 +119,12 @@ items:
     evidence:
     - tests/release/test_language_v26.py
     - tests/release/test_knowledge_v26.py
+    - tests/release/test_quality_v26.py
     finding: A language turn whose sentence came from a template default ('I do not have a definition available yet') was reported as
       a full success with confidence 1.0; a slot filled from its own default is now reported and the turn is partial. An answer built
-      only from documents past the freshness threshold looked exactly like a fresh one; every answer now states its freshness.
+      only from documents past the freshness threshold looked exactly like a fresh one; every answer now states its freshness. A blocked
+      Quality batch was told all three possible provenance criteria every time; the message now names the ones that applied, with their
+      numbers.
     next: Explanation quality for the remaining agents.
   '01.07':
     title: Degraded and unavailable modes
@@ -173,9 +183,10 @@ items:
     - tests/release/test_reader_v26.py
     - tests/release/test_language_v26.py
     - tests/release/test_spatial_v26.py
+    - tests/release/test_observability_v26.py
     finding: Factory release now runs the cleanup of ten agents that skipped it; Planning and Knowledge stop their threads. Reasoning,
-      Reader, Language and Spatial had no shutdown at all; they now release their caches, cancellation flags, durable job journal, dialogue
-      context, world index and registered maps, and the factory release really stops all 35 agents.
+      Reader, Language, Spatial and Observability had no shutdown at all; they now release their caches, cancellation flags, durable
+      job journal, dialogue context, world index and registered maps, and the factory release really stops all 35 agents.
     next: Cancellation of running work.
   '02.01':
     title: Model registry and lineage
@@ -670,9 +681,12 @@ items:
     - tests/release/test_privacy_v26.py
     - tests/release/test_safety_v26.py
     - tests/release/test_browser_v26.py
+    - tests/release/test_observability_v26.py
     finding: The running conversation file was tracked in Git; it is now ignored. Privacy returns consent, purpose, minimisation, retention
       and transfer refusals as decisions instead of exceptions, while a broken subsystem still fails closed. Safety no longer damages
-      numbers while redacting its reports. Page content that instructs the agent is reported as a finding.
+      numbers while redacting its reports. Page content that instructs the agent is reported as a finding. An api_key passed in Observability
+      trace metadata was copied verbatim into the report that goes to dashboards and logs; trace, span and attribute metadata is now
+      redacted on the way in.
     next: GDPR applicability needs a qualified review.
   '07.05':
     title: Secure parsing and external input
@@ -725,7 +739,14 @@ items:
   '07.09':
     title: Observability and audit integrity
     priority: P1
-    status: OPEN
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_observability_v26.py
+    finding: 'A clean observability run reported a critical incident built from eight signals: regressions raised from subjects with
+      no samples at all, a bottleneck that consumed no time, and two waterfall anomalies about the observer''s own open span. A clean
+      run now reports no signals; a five-second errored span still reports critical with the critical path, the dominant agent and the
+      timeout error.'
+    next: Alert latency and overhead under real load.
   '07.10':
     title: Regulatory applicability
     priority: P0

@@ -880,7 +880,17 @@ class SemanticQuality:
             severity = "critical" if source_mismatch or source_trust_score < block_below_trust else "high"
             flags.extend(["semantic:provenance_block", "semantic:review_required"])
             remediation_actions.extend(self._string_list(self.remediation_config.get("provenance_actions", [])))
-            message = "Provenance trust failed blocking criteria due to low trust, missing required metadata, or source mismatch."
+            # Say which criterion blocked the batch: the message used to list all three
+            # possibilities, so a caller could not tell untrusted data from unannotated data.
+            reasons: List[str] = []
+            if source_mismatch:
+                reasons.append(f"source_id in the metadata ({metadata_source_id}) is not the batch source ({source_id})")
+            if source_trust_score < block_below_trust:
+                reasons.append(f"source trust {source_trust_score:.2f} is below the blocking minimum {block_below_trust:.2f}")
+            if block_on_missing_required and missing_required:
+                reasons.append(f"required provenance metadata is missing: {', '.join(str(item) for item in missing_required)}")
+            flags.extend(f"semantic:provenance_block_reason:{index + 1}" for index in range(len(reasons)))
+            message = "Provenance trust blocked the batch: " + "; ".join(reasons) + "."
             trust_error = ProvenanceTrustError(
                 source_id=source_id,
                 trust_score=round(source_trust_score, 6),

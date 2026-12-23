@@ -112,22 +112,6 @@ def test_a_request_that_is_not_text_is_refused(agent, payload) -> None:
     assert "needs text" in str(raised.value)
 
 
-def test_the_agent_releases_what_it_holds_when_it_is_shut_down() -> None:
-    """LanguageAgent had no shutdown at all, so the dialogue context, session state and the
-    LANTRA runtime were released only by dropping the reference."""
-    from src.agents.agent_factory import AgentFactory
-    from src.agents.runtime_contracts import RuntimeLifecycle
-
-    created = AgentFactory().create("language")
-    created.process("hello", session_id="shutdown-session")
-
-    created.shutdown()
-
-    assert created._runtime_status.lifecycle is RuntimeLifecycle.STOPPED
-    created.shutdown()
-    assert created._runtime_status.lifecycle is RuntimeLifecycle.STOPPED
-
-
 def test_a_mapping_with_text_is_accepted(agent) -> None:
     result = agent.perform_task({"text": "hello"})
 
@@ -157,3 +141,21 @@ def test_generative_methods_refuse_without_lantra_instead_of_inventing_output(ag
         getattr(agent, method)(*args, **kwargs)
 
     assert "LANTRA runtime is unavailable" in str(raised.value)
+
+
+def test_the_agent_releases_what_it_holds_when_it_is_shut_down(agent) -> None:
+    """LanguageAgent had no shutdown at all, so the dialogue context, session state and the
+    LANTRA runtime were released only by dropping the reference.
+
+    This runs last and shuts the shared agent down: building a second one alongside it costs
+    enough memory to lose a test worker on a small machine.
+    """
+    from src.agents.runtime_contracts import RuntimeLifecycle
+
+    agent.process("hello", session_id="shutdown-session")
+
+    agent.shutdown()
+
+    assert agent._runtime_status.lifecycle is RuntimeLifecycle.STOPPED
+    agent.shutdown()
+    assert agent._runtime_status.lifecycle is RuntimeLifecycle.STOPPED
