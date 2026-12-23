@@ -86,6 +86,12 @@ applications/*/dist/
 !/applications/assets/
 !/applications/tools/
 
+# Secrets: a Governance master key file must never be committed, wherever it is put
+/.governance_key
+/governance_key
+*.governance_key
+/secrets/
+
 # Runtime state written while agents run
 /actions.db
 /evaluation_logs/

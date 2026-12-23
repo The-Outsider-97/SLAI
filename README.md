@@ -201,6 +201,24 @@ for name, row in factory.capability_matrix().items():
 
 This reads declarations only; it starts nothing. An agent with a missing Python package is refused with the name of the package. Without `SLAI_GOVERNANCE_MASTER_KEY` (at least 32 characters) the Governance gate runs in degraded mode: it is installed and records, but cannot sign identities, approvals or evidence.
 
+The key is never generated or stored by the agent. Make one yourself and keep it outside this
+repository, for example by writing 32 random bytes, base64 encoded, straight to a file:
+
+```powershell
+python -c "import secrets, base64, pathlib; pathlib.Path.home().joinpath('.slai').mkdir(exist_ok=True); pathlib.Path.home().joinpath('.slai', 'governance_key').write_text(base64.b64encode(secrets.token_bytes(32)).decode())"
+setx SLAI_GOVERNANCE_MASTER_KEY_FILE "%USERPROFILE%\.slai\governance_key"
+```
+
+Open a new terminal, then check that it took effect; `status` becomes `ready` and `problems` empty:
+
+```bash
+python -c "import json; from src.agents.agent_factory import AgentFactory; print(json.dumps(AgentFactory().create('governance').perform_task({'operation':'health'})['governance'], indent=2)[:400])"
+```
+
+`SLAI_GOVERNANCE_MASTER_KEY` with the key itself also works; the file is preferred because the key
+does not then sit in every process's environment. Either way it is a signing key: keep it, back it
+up where you keep your other secrets, and do not paste it into a chat, an issue or a commit.
+
 ### Model sources and configuration
 
 The [Model Hub](src/agents/model_hub.py) supports local model paths and configured Hugging Face artifact resolution. Relevant environment variables include:
