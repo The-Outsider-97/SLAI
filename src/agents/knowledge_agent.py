@@ -181,6 +181,10 @@ class KnowledgeAgent(BaseAgent):
         self.sorted_vocab: List[str] = []
         self._vocab_dirty = False
         self.content_hashes: set[str] = set()
+        #: Content hash per indexed doc_id, so a re-added source can be told from a duplicate.
+        self.doc_content_hashes: Dict[str, str] = {}
+        #: Bumped whenever the corpus or the sparse index changes, so cached answers expire.
+        self._index_revision: int = 0
         self.expanded_terms_cache: Dict[str, str] = {}
         self.ontology = defaultdict(lambda: {"type": None, "relations": set()})
         self.stopwords = self._load_stopwords(self.stopwords_path)
@@ -461,13 +465,14 @@ class KnowledgeAgent(BaseAgent):
             normalized_text = text.strip()
             content_hash = hashlib.sha256(normalized_text.encode("utf-8")).hexdigest()
             with self._index_lock:
-                if content_hash in self.content_hashes:
-                    logger.debug("Document content already indexed; skipping duplicate")
-                    return
                 assigned_doc_id = str(doc_id or content_hash)
-                if assigned_doc_id in self.doc_index:
-                    logger.debug("Document id %s already exists; skipping duplicate", assigned_doc_id)
-                    return
+                existing = self.doc_index.get(assigned_doc_id)
+                if content_hash in self.content_hashes:
+                    if existing is not None and self.doc_content_hashes.get(assigned_doc_id) == content_hash:
+                        logger.debug("Document %s is unchanged; nothing to index", assigned_doc_id)
+                        return {"doc_id": assigned_doc_id, "status": "unchanged"}
+                    logger.debug("Document content already indexed under another id; skipping duplicate")
+                    return {"doc_id": assigned_doc_id, "status": "duplicate_content"}
 
                 tokens = self._preprocess(normalized_text)
                 doc_metadata = dict(metadata or {})
@@ -488,11 +493,18 @@ class KnowledgeAgent(BaseAgent):
                     "metadata": doc_metadata,
                 }
 
+                if existing is not None:
+                    # A changed source under a known id is a new version. Keeping the old text
+                    # silently left retrieval serving the superseded version for ever.
+                    self._retire_document_locked(assigned_doc_id)
+                status = "indexed" if existing is None else "superseded"
                 self.content_hashes.add(content_hash)
+                self.doc_content_hashes[assigned_doc_id] = content_hash
                 self.knowledge_agent.append(document)
                 self.doc_index[assigned_doc_id] = document
                 self.total_documents += 1
                 self._update_vocabulary(tokens)
+                self._index_revision += 1
                 tfidf_vector = self._calculate_tfidf(tokens)
                 self.doc_tf_idf_vectors[assigned_doc_id] = tfidf_vector
                 self.doc_tfidf_norms[assigned_doc_id] = math.sqrt(sum(float(value) * float(value) for value in tfidf_vector.values()))
@@ -500,6 +512,7 @@ class KnowledgeAgent(BaseAgent):
                     self._tfidf_postings[term].add(assigned_doc_id)
 
             self._maybe_compute_dense_embedding(assigned_doc_id, normalized_text)
+            return {"doc_id": assigned_doc_id, "status": status}
         except InvalidDocumentError as exc:
             exc.report()
             logger.warning(str(exc))
@@ -514,6 +527,37 @@ class KnowledgeAgent(BaseAgent):
             error.report()
             logger.error("Document add failed: %s", exc, exc_info=True)
             raise error from exc
+
+    def _retire_document_locked(self, doc_id: str) -> None:
+        """Remove one document's contribution to the sparse index. Call with ``_index_lock`` held."""
+        document = self.doc_index.pop(doc_id, None)
+        if document is None:
+            return
+        try:
+            self.knowledge_agent.remove(document)
+        except ValueError:
+            self.knowledge_agent[:] = [item for item in self.knowledge_agent if item.get("doc_id") != doc_id]
+        self.total_documents = max(0, self.total_documents - 1)
+        old_hash = self.doc_content_hashes.pop(doc_id, None)
+        if old_hash is not None:
+            self.content_hashes.discard(old_hash)
+        for token in set(document.get("tokens", ()) or ()):
+            remaining = self.document_frequency.get(token, 0) - 1
+            if remaining > 0:
+                self.document_frequency[token] = remaining
+            else:
+                self.document_frequency.pop(token, None)
+                self.vocabulary.discard(token)
+        for term in list(self.doc_tf_idf_vectors.pop(doc_id, {}) or {}):
+            postings = self._tfidf_postings.get(term)
+            if postings is not None:
+                postings.discard(doc_id)
+                if not postings:
+                    self._tfidf_postings.pop(term, None)
+        self.doc_tfidf_norms.pop(doc_id, None)
+        self.doc_vectors.pop(doc_id, None)
+        self._vocab_dirty = True
+        self._index_revision += 1
 
     def _update_vocabulary(self, tokens: Sequence[str]) -> None:
         unique_tokens = set(tokens)
@@ -706,7 +750,10 @@ class KnowledgeAgent(BaseAgent):
 
         start_time = time.time()
         cache_key = hashlib.sha256(
-            f"public-only:{self.retrieval_mode}:{k}:{len(self.knowledge_agent)}:{query}".encode("utf-8")
+            # The document count alone did not change when a document was replaced, so a cached
+            # answer kept being served for the superseded text.
+            f"public-only:{self.retrieval_mode}:{k}:{len(self.knowledge_agent)}:"
+            f"{self._index_revision}:{query}".encode("utf-8")
         ).hexdigest()
         with self.cache_lock:
             cached_result = self.knowledge_cache.get(cache_key)
@@ -1245,7 +1292,15 @@ class KnowledgeAgent(BaseAgent):
             doc_time = doc.get("metadata", {}).get("timestamp", 0) or 0
             if current_time - float(doc_time) < freshness_threshold_seconds:
                 fresh_results.append((score, doc))
+        # Falling back to expired sources is allowed, but the answer has to say so: without this
+        # a reply built only from stale documents looked exactly like a fresh one.
+        served_stale = not fresh_results and bool(retrieved)
         final_results = fresh_results if fresh_results else retrieved
+        stale_sources = [
+            doc.get("metadata", {}).get("source", "unknown")
+            for _, doc in final_results
+            if current_time - float(doc.get("metadata", {}).get("timestamp", 0) or 0) >= freshness_threshold_seconds
+        ]
 
         response_text = "\n\n".join(doc.get("text", "") for _, doc in final_results[:3])
         return {
@@ -1254,6 +1309,12 @@ class KnowledgeAgent(BaseAgent):
             "sources": [doc.get("metadata", {}).get("source", "unknown") for _, doc in final_results],
             "bias_analysis": bias_analysis,
             "violations": audit_report.get("violations", []),
+            "freshness": {
+                "threshold_hours": freshness_threshold_seconds / 3600.0,
+                "fresh_sources": len(final_results) - len(stale_sources),
+                "stale_sources": stale_sources,
+                "answered_from_stale_sources_only": served_stale,
+            },
         }
 
     def _detect_action_trigger(self, query, results):
@@ -1418,6 +1479,7 @@ class KnowledgeAgent(BaseAgent):
 
             self.sorted_vocab = []
             self._vocab_dirty = True
+            self._index_revision += 1
 
     # ------------------------------------------------------------------
     # Shared memory helpers

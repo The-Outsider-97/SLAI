@@ -669,6 +669,20 @@ class ProvenanceAgent(BaseAgent):
             result = self._dispatch_event(event_type, payload)
         except ProvenanceError:
             raise
+        except TypeError as exc:
+            # Event payload fields are forwarded to the typed subsystem call, so an unsupported
+            # field used to surface as a bare TypeError that no caller could act on.
+            message = str(exc)
+            if "argument" not in message:
+                raise
+            raise ProvenanceValidationError(
+                "provenance event payload does not match this event type",
+                context={
+                    "event_type": event_type,
+                    "payload_fields": sorted(str(key) for key in payload),
+                    "problem": message,
+                },
+            ) from exc
 
         if self.event_cache_size > 0:
             with self._lock:

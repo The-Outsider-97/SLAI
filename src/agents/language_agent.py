@@ -22,6 +22,7 @@ from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from .base.utils.main_config_loader import load_global_config, get_config_section
 from .base_agent import BaseAgent
+from .runtime_contracts import RuntimeLifecycle
 from .safety.safety_guard import SafetyGuard
 from .language.orthography_processor import OrthographyProcessor
 from .language.dialogue_context import DialogueContext
@@ -433,6 +434,26 @@ class LanguageAgent(BaseAgent):
             payload.get("metadata", {}).pop("trace", None)
         return payload
 
+    def shutdown(self) -> None:
+        """Release what this agent holds when the factory lets it go.
+
+        Language keeps a dialogue context, session state and a LANTRA runtime in memory;
+        without this the factory moved the instance to STOPPING and released none of it.
+        """
+        if not self._begin_shutdown():
+            return
+        logger.info("Language Agent shutting down...")
+        for component, method in ((getattr(self, "dialogue_context", None), "clear"),
+                                  (getattr(self, "lantra_runtime", None), "close"),
+                                  (getattr(self, "lantra_runtime", None), "unload")):
+            release = getattr(component, method, None) if component is not None else None
+            if callable(release):
+                try:
+                    release()
+                except Exception as exc:  # noqa: BLE001 - shutdown reports, it does not fail
+                    logger.warning("Language %s could not be released: %s", method, exc)
+        self.transition_runtime_lifecycle(RuntimeLifecycle.STOPPED)
+
     def act(self, input_data: Any) -> str:
         text, session_id, metadata = self._extract_task_payload(input_data)
         return self.process(text, session_id=session_id, **metadata).response
@@ -597,7 +618,12 @@ class LanguageAgent(BaseAgent):
             if self.use_structured_nlg and callable(getattr(self.nlg_engine, "generate_detailed", None)):
                 result = self.nlg_engine.generate_detailed(frame=frame, context=self.dialogue_context, neural_candidate=neural_candidate, neural_relevance=neural_relevance)
                 text = ensure_text(getattr(result, "text", "") or getattr(result, "response", ""))
-                self._add_stage_record(trace, stage, bool(text), started, "LANTRA -> NLG processing complete.", metadata={"lantra_called": should_run_lantra, "lantra_candidate": bool(neural_candidate), "lantra_relevance": neural_relevance})
+                # A sentence whose content came from a template default ('I do not have a
+                # definition available yet') used to be reported as a full success.
+                defaulted = tuple(getattr(result, "defaulted_fields", ()) or ())
+                if defaulted:
+                    trace.warn(f"Response used template defaults for: {', '.join(sorted(defaulted))}")
+                self._add_stage_record(trace, stage, bool(text), started, "LANTRA -> NLG processing complete.", metadata={"lantra_called": should_run_lantra, "lantra_candidate": bool(neural_candidate), "lantra_relevance": neural_relevance, "defaulted_fields": sorted(defaulted)})
                 return text or self._policy_error_response("nlg_error")
             text = ensure_text(self.nlg_engine.generate(frame=frame, context=self.dialogue_context))
             return text or self._policy_error_response("nlg_error")

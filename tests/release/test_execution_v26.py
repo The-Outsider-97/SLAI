@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any, Dict, Optional
+from typing import Any
 
 import pytest
 
@@ -206,11 +206,8 @@ def test_an_untrusted_request_cannot_start_a_task(tmp_path) -> None:
 def test_an_unregistered_action_is_refused_by_the_boundary(tmp_path) -> None:
     pytest.importorskip("numpy")
     from src.agents.execution.command_gateway import (
-        Capability,
-        Command,
         CommandGateway,
         CommandRejected,
-        Outcome,
     )
     from src.agents.execution.execution_boundary import ExecutionBoundary
 

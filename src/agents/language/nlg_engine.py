@@ -338,6 +338,8 @@ class NLGGenerationResult:
     attempts: Tuple[NLGRenderAttempt, ...] = ()
     context: Optional[NLGContextPacket] = None
     issues: Tuple[Any, ...] = ()
+    #: Slots that were filled from the template's literal default instead of real content.
+    defaulted_fields: Tuple[str, ...] = ()
     metadata: Dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -357,6 +359,7 @@ class NLGGenerationResult:
             "attempts": [attempt.to_dict() for attempt in self.attempts],
             "context": self.context.to_dict() if self.context else None,
             "issues": [issue.to_dict() if hasattr(issue, "to_dict") else str(issue) for issue in self.issues],
+            "defaulted_fields": list(self.defaulted_fields),
             "metadata": _json_safe(self.metadata),
         }
 
@@ -423,7 +426,18 @@ def resolve_dotted_value(payload: Mapping[str, Any], field_name: str, default: A
     return current
 
 
-def render_template_safely(template: str, payload: Mapping[str, Any]) -> Tuple[str, List[str]]:
+def render_template_safely(
+    template: str,
+    payload: Mapping[str, Any],
+    *,
+    defaulted: Optional[List[str]] = None,
+) -> Tuple[str, List[str]]:
+    """Render ``template``; report the slots that had no value.
+
+    ``defaulted`` collects the slots that were filled from the template's own literal default
+    (``{definition|'...'}``). Those renders succeed, but the sentence says less than it looks
+    like it does, so a caller that cares has to be told.
+    """
     missing: List[str] = []
 
     def replace(match: re.Match[str]) -> str:
@@ -432,6 +446,8 @@ def render_template_safely(template: str, payload: Mapping[str, Any]) -> Tuple[s
         value = resolve_dotted_value(payload, field_name, None)
         if value is None or value == "":
             if fallback is not None:
+                if defaulted is not None and field_name not in defaulted:
+                    defaulted.append(field_name)
                 return _text(fallback)
             missing.append(field_name)
             return ""
@@ -1184,7 +1200,8 @@ class NLGEngine:
         attempts: List[NLGRenderAttempt] = []
 
         for template in candidates:
-            rendered, missing = render_template_safely(template.text, payload)
+            defaulted: List[str] = []
+            rendered, missing = render_template_safely(template.text, payload, defaulted=defaulted)
             if missing:
                 attempts.append(NLGRenderAttempt(template_id=template.template_id, success=False, missing_fields=tuple(missing), error="missing_fields"))
                 continue
@@ -1207,9 +1224,11 @@ class NLGEngine:
                     template_id=template.template_id,
                     fallback_used=template.intent == "default" and frame.intent != "default",
                     generation_mode="template",
-                    confidence=frame.confidence,
+                    # A sentence whose content came from a template default is not a full answer.
+                    confidence=min(frame.confidence, 0.5) if defaulted else frame.confidence,
                     attempts=tuple(attempts),
                     context=context,
+                    defaulted_fields=tuple(defaulted),
                     metadata={"template_intent": template.intent, "payload_keys": sorted(payload.keys())},
                 )
             self.validation_failure_count += 1
@@ -1232,8 +1251,9 @@ class NLGEngine:
         template_id: Optional[str] = None
         attempt_records = list(attempts or [])
 
+        fallback_defaulted: List[str] = []
         for template in self._rank_templates(fallback_set, payload, frame, context):
-            rendered, missing = render_template_safely(template.text, payload)
+            rendered, missing = render_template_safely(template.text, payload, defaulted=fallback_defaulted)
             if missing:
                 attempt_records.append(NLGRenderAttempt(template_id=template.template_id, success=False, missing_fields=tuple(missing), error="missing_fields"))
                 continue
@@ -1260,6 +1280,7 @@ class NLGEngine:
             attempts=tuple(attempt_records),
             context=context,
             issues=(reason,),
+            defaulted_fields=tuple(fallback_defaulted),
             metadata=metadata,
         )
 
@@ -1277,6 +1298,7 @@ class NLGEngine:
             attempts=result.attempts,
             context=result.context,
             issues=result.issues,
+            defaulted_fields=result.defaulted_fields,
             metadata=metadata,
         )
 

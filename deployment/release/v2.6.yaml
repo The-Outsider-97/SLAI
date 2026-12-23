@@ -36,6 +36,11 @@ items:
     - tests/release/test_adaptive_v26.py
     - tests/release/test_negotiation_v26.py
     - tests/release/test_experimentation_v26.py
+    - tests/release/test_knowledge_v26.py
+    - tests/release/test_reader_v26.py
+    - tests/release/test_language_v26.py
+    - tests/release/test_provenance_v26.py
+    - tests/release/test_spatial_v26.py
     - tests/release/test_science_agents_v26.py
     - tests/release/test_simulation_v26.py
     - tests/release/test_verification_v26.py
@@ -45,7 +50,10 @@ items:
     - tests/release/test_perception_v26.py
     finding: Unknown operations and malformed requests are refused by every agent; a risk that is no number, missing decisions, non-unitary
       gates and wrong units are refused instead of guessed. A wrong field type crashed Adaptive instead of being refused, because the
-      shared type-error helper could not name a typing alias; the same helper is used by Perception and Planning.
+      shared type-error helper could not name a typing alias; the same helper is used by Perception and Planning. One unsupported field
+      in a Provenance event left the agent as a bare TypeError that was not even recorded as a failure; it is now refused with the event
+      type and the fields it was given. Language refuses a request that is not text, and Spatial refuses a non-orthonormal rotation,
+      a reflection, NaN and infinite coordinates, mismatched dimensions and a re-parenting cycle, each by name.
     next: Versioned schemas and fuzzing for the older agents.
   '01.03':
     title: Domain correctness
@@ -60,6 +68,9 @@ items:
     - tests/release/test_reasoning_v26.py
     - tests/release/test_negotiation_v26.py
     - tests/release/test_experimentation_v26.py
+    - tests/release/test_spatial_v26.py
+    - tests/release/test_knowledge_v26.py
+    - tests/release/test_provenance_v26.py
     - tests/release/test_science_agents_v26.py
     - tests/release/test_simulation_v26.py
     - tests/release/test_verification_v26.py
@@ -70,7 +81,10 @@ items:
     finding: 'Simulation, STEM, QNN, Verification, Animation, Software, Alignment, Prediction and Learning are compared with independent
       answers (closed forms, SciPy, exhaustive search, programs run before and after a patch). Financial, Control, Optimization, Reasoning,
       Negotiation and Experimentation were added: textbook present values and annuities, a double integrator, linear and integer programmes
-      with a known optimum, a valid syllogism, hand-computed utilities, published sample sizes and a hand-computed t-test.'
+      with a known optimum, a valid syllogism, hand-computed utilities, published sample sizes and a hand-computed t-test. Spatial was
+      added: frame chains and their inverses, WGS 84 geodetic to geocentric against the defining constants, exact separation distances
+      and hand-computed grid path costs. Knowledge retrieval is measured on five labelled queries, and Provenance lineage against a
+      four-step derivation chain.'
     next: Reference cases for the remaining agents.
   '01.04':
     title: Goal and authority discipline
@@ -96,16 +110,12 @@ items:
     priority: P1
     status: IN PROGRESS
     evidence:
-    - tests/release/test_science_agents_v26.py
-    - tests/release/test_simulation_v26.py
-    - tests/release/test_verification_v26.py
-    - tests/release/test_animation_v26.py
-    - tests/release/test_software_v26.py
-    - tests/release/test_alignment_v26.py
-    - tests/release/test_perception_v26.py
-    finding: 'Results say what they are worth: weights used, tolerance missed, interventions ignored, nothing to compare, proof only
-      from contradictory assumptions.'
-    next: Same for the remaining agents.
+    - tests/release/test_language_v26.py
+    - tests/release/test_knowledge_v26.py
+    finding: A language turn whose sentence came from a template default ('I do not have a definition available yet') was reported as
+      a full success with confidence 1.0; a slot filled from its own default is now reported and the turn is partial. An answer built
+      only from documents past the freshness threshold looked exactly like a fresh one; every answer now states its freshness.
+    next: Explanation quality for the remaining agents.
   '01.07':
     title: Degraded and unavailable modes
     priority: P0
@@ -160,8 +170,12 @@ items:
     - tests/release/test_agent_runtime_contract.py
     - tests/release/test_factory_and_memory.py
     - tests/release/test_reasoning_v26.py
-    finding: Factory release now runs the cleanup of ten agents that skipped it; Planning and Knowledge stop their threads. Reasoning
-      had no shutdown at all and now clears its model caches.
+    - tests/release/test_reader_v26.py
+    - tests/release/test_language_v26.py
+    - tests/release/test_spatial_v26.py
+    finding: Factory release now runs the cleanup of ten agents that skipped it; Planning and Knowledge stop their threads. Reasoning,
+      Reader, Language and Spatial had no shutdown at all; they now release their caches, cancellation flags, durable job journal, dialogue
+      context, world index and registered maps, and the factory release really stops all 35 agents.
     next: Cancellation of running work.
   '02.01':
     title: Model registry and lineage
@@ -573,7 +587,11 @@ items:
   '06.05':
     title: Cache correctness
     priority: P0
-    status: OPEN
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_knowledge_v26.py
+    finding: The retrieval cache was keyed on the number of documents, which does not change when a document is replaced, so a query
+      was answered from text that had been removed; the key now carries an index revision.
   '06.06':
     title: Memory and storage efficiency
     priority: P1
@@ -665,6 +683,7 @@ items:
     - tests/release/test_safety_v26.py
     - tests/release/test_browser_v26.py
     - tests/release/test_experimentation_v26.py
+    - tests/release/test_reader_v26.py
     finding: 'Safety was measured on a labelled set of 22 ordinary and 31 harmful requests: killing a Linux process and a union dinner
       were flagged while weapon instructions gave no finding. That set is now answered as intended, but the patterns were tuned on it,
       and a person in crisis is routed to a human instead of blocked. Browser categories declare how much may be judged from page text

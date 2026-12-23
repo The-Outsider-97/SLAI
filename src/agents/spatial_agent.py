@@ -45,6 +45,7 @@ from .spatial import (
 )
 from .spatial.modules.mapping import AlignmentResult, MapRecord, Mapping as SpatialMapping
 from .spatial.modules.transform import RigidTransform
+from .runtime_contracts import RuntimeLifecycle
 from .spatial.utils.spatial_errors import *
 from .spatial.utils.spatial_helpers import *
 from .spatial.world.geometry import AABB, Mesh, OBB, Plane, PointCloud, Polygon, Ray, Segment, Sphere, Triangle
@@ -1596,6 +1597,24 @@ class SpatialAgent(BaseAgent):
                 metadata={"operation": operation},
             ),
         )
+
+    def shutdown(self) -> None:
+        """Release what this agent holds when the factory lets it go.
+
+        Spatial keeps a world index, registered maps and a query cache in memory; without this
+        the factory moved the instance to STOPPING and released none of it.
+        """
+        if not self._begin_shutdown():
+            return
+        logger.info("Spatial Agent shutting down...")
+        for component, method in ((self.queries.memory, "clear_query_cache"), (self.mapping, "clear")):
+            release = getattr(component, method, None)
+            if callable(release):
+                try:
+                    release()
+                except Exception as exc:  # noqa: BLE001 - shutdown reports, it does not fail
+                    logger.warning("Spatial %s could not be released: %s", method, exc)
+        self.transition_runtime_lifecycle(RuntimeLifecycle.STOPPED)
 
     # ------------------------------------------------------------------
     # Checkpointing: Agent-owned orchestration state only

@@ -92,6 +92,8 @@ applications/*/dist/
 /data/governance/
 /data/planning/
 /data/training/
+# Reader writes its job journal, caches and checkpoints under tmp/reader by configuration
+/tmp/
 /data/prediction/
 /data/runtime/
 /logs/runtime/

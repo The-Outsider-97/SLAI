@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Dict, Iterable, List, Mapping, TypeVar, Optional, Sequence, Tuple, Generic
 
 from .base_agent import BaseAgent
+from .runtime_contracts import RuntimeLifecycle
 from .base.utils.main_config_loader import get_config_section
 from .reader import *
 from .reader.isolation import run_isolated_parse
@@ -562,6 +563,34 @@ class ReaderAgent(BaseAgent):
     # ------------------------------------------------------------------
     # Pipeline orchestration
     # ------------------------------------------------------------------
+
+    def shutdown(self) -> None:
+        """Release what this agent holds when the factory lets it go.
+
+        Reader keeps cancellation flags, deadlines and a lazily created durable job journal;
+        without this the factory moved the instance to STOPPING and released none of it, and a
+        run still waiting on its deadline was never told to stop.
+        """
+        if not self._begin_shutdown():
+            return
+        logger.info("Reader Agent shutting down...")
+        with self._cancel_lock:
+            for event in self._cancel_events.values():
+                event.set()
+            self._cancel_events.clear()
+            self._deadlines.clear()
+        with self._job_lock:
+            engine, self._job_engine = self._job_engine, None
+        if engine is not None:
+            for method in ("close", "shutdown"):
+                release = getattr(engine, method, None)
+                if callable(release):
+                    try:
+                        release()
+                    except Exception as exc:  # noqa: BLE001 - shutdown reports, it does not fail
+                        logger.warning("Reader job journal could not be closed: %s", exc)
+                    break
+        self.transition_runtime_lifecycle(RuntimeLifecycle.STOPPED)
 
     def cancel(self, run_id: str) -> bool:
         """Ask a running task to stop at its next cooperative checkpoint. Returns whether the run was known."""
