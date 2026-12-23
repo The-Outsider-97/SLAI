@@ -44,7 +44,8 @@ def test_missing_package_is_named_and_recoverable(factory, monkeypatch):
 
 def test_routing_by_action_rejects_with_reasons(factory):
     assert factory.find_capable_agents("generate_plan") == ["planning"]
-    assert factory.route_agent(["simulation", "planning"], {}, required_action="generate_plan", create_if_missing=False) == "planning"
+    chosen = factory.route_agent(["simulation", "governance"], {}, required_action="compliance_report", create_if_missing=False)
+    assert chosen == "governance"
     with pytest.raises(AgentSelectionError) as failure:
         factory.route_agent(["simulation", "stem"], {}, required_action="generate_plan", create_if_missing=False)
     assert set(failure.value.context["rejected"]) == {"simulation", "stem"}

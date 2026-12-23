@@ -7,6 +7,7 @@ function outside a class) starts and ends with the hooks that were installed bef
 """
 from __future__ import annotations
 
+import contextlib
 import os
 
 import pytest
@@ -14,8 +15,8 @@ import pytest
 os.environ.setdefault("MPLBACKEND", "Agg")
 
 
-@pytest.fixture(scope="class", autouse=True)
-def _process_wide_hooks_do_not_leak():
+@contextlib.contextmanager
+def _hooks_restored():
     from src.agents.governance import agent_gate, delegation_guard, effect_boundary
     from src.communication import communication_manager
 
@@ -25,6 +26,19 @@ def _process_wide_hooks_do_not_leak():
     yield
     for (module, name), value in zip(hooks, before):
         setattr(module, name, value)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _hooks_do_not_leave_the_module():
+    """Covers what the module's own module-wide fixtures install; those run before the class-level fixture below."""
+    with _hooks_restored():
+        yield
+
+
+@pytest.fixture(scope="class", autouse=True)
+def _hooks_do_not_leave_the_class(_hooks_do_not_leave_the_module):
+    with _hooks_restored():
+        yield
 
 
 @pytest.fixture(scope="module", autouse=True)
