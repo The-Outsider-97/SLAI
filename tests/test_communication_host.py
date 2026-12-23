@@ -1,4 +1,5 @@
 """Host composition: a real journal, a real Governance core and a real multi-agent exchange."""
+import time
 import os
 import tempfile
 import unittest
@@ -213,6 +214,14 @@ class WorkflowTests(HostCase):
 
 
 class SharedMemoryTests(HostCase):
+    @staticmethod
+    def delivered(received):
+        """Subscribers are called from another thread."""
+        until = time.monotonic() + 5
+        while not received and time.monotonic() < until:
+            time.sleep(0.005)
+        return received
+
     def memory(self, **changes):
         from src.agents.collaborative.shared_memory import SharedMemory
         runtime = self.host(captured_channels=('agent.*',), **changes).start()
@@ -226,7 +235,7 @@ class SharedMemoryTests(HostCase):
         memory.subscribe('agent.planning', received.append, once=False)
         count = memory.publish('agent.planning', {'note': 'contact jan.devries@example.org', 'n': 1})
         self.assertEqual(count, 1)
-        self.assertEqual(len(received), 1)
+        self.assertEqual(len(self.delivered(received)), 1)
         records = self.stored()
         self.assertEqual(len(records), 1)
         self.assertNotIn('jan.devries@example.org', repr(records) + repr(received))
@@ -241,6 +250,9 @@ class SharedMemoryTests(HostCase):
         runtime, memory = self.memory()
         memory.subscribe('agent.a', lambda value: memory.publish('agent.b', {'echo': value.get('n')}), once=False)
         memory.publish('agent.a', {'n': 1})
+        until = time.monotonic() + 5
+        while len(self.stored()) < 2 and time.monotonic() < until:
+            time.sleep(0.01)
         self.assertEqual(len(self.stored()), 2)
 
     def test_required_mode_refuses_to_publish_when_the_record_cannot_be_written(self):
@@ -259,7 +271,7 @@ class SharedMemoryTests(HostCase):
         received = []
         memory.subscribe('agent.planning', received.append, once=False)
         memory.publish('agent.planning', {'n': 1})
-        self.assertEqual(received, [{'n': 1}])
+        self.assertEqual(self.delivered(received), [{'n': 1}])
 
 
 class ApplicationTests(HostCase):

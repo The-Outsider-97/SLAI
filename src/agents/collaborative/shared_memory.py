@@ -13,6 +13,11 @@ Production notes
 - The default ``SharedMemory`` object remains a singleton to preserve existing
   subsystem expectations.
 - Public method names from the previous implementation are retained.
+- Plain containers (dict, list, tuple, set, deque) are copied on the way in and out, so a change is only visible to others
+  after ``set``/``compare_and_swap``.  Arrays, tensors, models and other objects are shared by reference: do not change them
+  in place.  Reading a very large nested value therefore costs time; keep big data in arrays or under several keys.
+- A full memory drops expired items first, then the least recently used; held leases are never dropped.
+- Subscribers get their messages in order, from a small group of delivery threads.
 - Local project imports are intentionally direct; config loading remains owned by
   ``.utils.config_loader``.
 - Serialization helpers and collaboration errors are used at runtime boundaries
@@ -33,7 +38,9 @@ import sys
 import tempfile
 import threading
 import time
+import ast
 import multiprocessing
+import secrets
 
 from collections import OrderedDict, defaultdict, deque, namedtuple
 from collections.abc import Callable, Hashable, Iterable, Mapping
@@ -55,8 +62,119 @@ printer=PrettyPrinter()
 VersionedItem = namedtuple("VersionedItem", ["timestamp", "value"])
 
 _BYTES_PER_MB = 1024 ** 2
-_DEFAULT_MANAGER_ADDRESS = ("127.0.0.1", 8000)
-_DEFAULT_MANAGER_AUTHKEY = b"secret"
+_DEFAULT_MANAGER_ADDRESS = ("127.0.0.1", 0)  # any free port; read SharedMemoryManager().address
+_AUTHKEY_VARIABLE = "SLAI_SHARED_MEMORY_AUTHKEY"  # hexadecimal
+_MIN_AUTHKEY_BYTES = 16
+
+
+def _isolated(value: Any, _seen: Optional[dict[int, Any]] = None) -> Any:
+    """A copy of the plain containers in ``value``; everything else (numbers, text, arrays, models, locks) is the same object.
+
+    What is stored must not change because the writer or a reader goes on using its own list or dictionary.
+    """
+    kind = type(value)
+    if kind not in _CONTAINERS:
+        return value
+    seen = {} if _seen is None else _seen
+    if id(value) in seen:
+        return seen[id(value)]
+    if kind is tuple:
+        copied = tuple(_isolated(item, seen) for item in value)
+        return copied if any(a is not b for a, b in zip(copied, value)) else value
+    if kind in (dict, OrderedDict, defaultdict):
+        copy = defaultdict(value.default_factory) if kind is defaultdict else kind()
+        seen[id(value)] = copy
+        for key, item in value.items():
+            copy[key] = _isolated(item, seen) if type(item) in _CONTAINERS else item
+        return copy
+    if kind in (set, bytearray):
+        return kind(value)
+    copy = deque(maxlen=value.maxlen) if kind is deque else []
+    seen[id(value)] = copy
+    for item in value:
+        copy.append(_isolated(item, seen) if type(item) in _CONTAINERS else item)
+    return copy
+
+
+_CONTAINERS = frozenset({dict, OrderedDict, defaultdict, list, tuple, set, deque, bytearray})
+
+
+def _same_value(left: Any, right: Any) -> bool:
+    """``left == right`` for stored values, also when they hold arrays or tensors (same shape, type and elements)."""
+    if left is right:
+        return True
+    try:
+        return bool(left == right)
+    except (ValueError, RuntimeError):  # "the truth value of an array is ambiguous"
+        pass
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, Mapping):
+        return left.keys() == right.keys() and all(_same_value(left[key], right[key]) for key in left)
+    if isinstance(left, (list, tuple, deque)):
+        return len(left) == len(right) and all(map(_same_value, left, right))
+    if getattr(left, "shape", None) != getattr(right, "shape", None) or getattr(left, "dtype", None) != getattr(right, "dtype", None):
+        return False
+    try:
+        return bool((left == right).all())
+    except (AttributeError, TypeError, ValueError, RuntimeError):
+        return False
+
+
+class _Dispatcher:
+    """Delivers to subscribers: each one gets its messages in order, a slow one does not hold up the others.
+
+    A few daemon threads serve all subscribers, instead of one new thread per message.  A subscriber that falls more than
+    ``backlog`` messages behind loses its oldest ones, which is counted.
+    """
+
+    def __init__(self, call: Callable[[Any, Any], None], dropped: Callable[[], None], *, threads: int = 8, backlog: int = 10_000,
+                 daemon: bool = True) -> None:
+        self._call, self._dropped, self._threads, self._backlog, self._daemon = call, dropped, threads, backlog, daemon
+        self._waiting: dict[int, tuple[Any, deque[Any]]] = {}
+        self._ready: deque[int] = deque()
+        self._busy: set[int] = set()
+        self._changed = threading.Condition()
+        self._alive = self._idle = 0
+
+    def submit(self, callback: Any, value: Any) -> None:
+        with self._changed:
+            key = id(callback)  # the entry holds the callback, so the id stays its own
+            _, messages = self._waiting.setdefault(key, (callback, deque()))
+            if len(messages) >= self._backlog:
+                messages.popleft()
+                self._dropped()
+            messages.append(value)
+            if key not in self._busy and len(messages) == 1:
+                self._ready.append(key)
+                # A woken thread still counts as idle until it runs, so compare with what is waiting for a thread.
+                if len(self._ready) <= self._idle or self._alive >= self._threads:
+                    self._changed.notify()
+                else:
+                    self._alive += 1
+                    threading.Thread(target=self._work, name="SharedMemoryDelivery", daemon=self._daemon).start()
+
+    def _work(self) -> None:
+        while True:
+            with self._changed:
+                while not self._ready:
+                    self._idle += 1
+                    arrived = self._changed.wait(5.0)
+                    self._idle -= 1
+                    if not arrived and not self._ready:
+                        self._alive -= 1
+                        return
+                key = self._ready.popleft()
+                callback, messages = self._waiting[key]
+                value = messages.popleft()
+                self._busy.add(key)
+            self._call(callback, value)
+            with self._changed:
+                self._busy.discard(key)
+                if messages:
+                    self._ready.append(key)
+                else:
+                    del self._waiting[key]
 
 
 def _make_proxy_method(method_name: str) -> Callable[..., Any]:
@@ -80,7 +198,8 @@ class SharedMemoryProxy(NamespaceProxy):
                  "load_from_file", "increment", "get_latest_snapshot", "log_intervention",
                  "configure", "compare_and_swap", "get_all_keys", "get_by_tag",
                  "cleanup_expired", "validate_integrity", "compact", "health_check",
-                 "snapshot_state", "restore_snapshot", "close", "acquire_lease", "release_lease")
+                 "snapshot_state", "restore_snapshot", "close", "acquire_lease", "release_lease", "renew_lease",
+                 "append_event")
 
     def __contains__(self, key: Hashable) -> bool:
         return self._callmethod("__contains__", (key,))
@@ -181,9 +300,10 @@ class SharedMemory:
         self._snapshot_prefix = str(self.memory_config.get("snapshot_prefix", "snapshots:") or "snapshots:")
         self._intervention_log_key = str(self.memory_config.get("intervention_log_key", "intervention_logs") or "intervention_logs")
 
-        self._lock = multiprocessing.RLock()
+        self._lock = threading.RLock()
         self._data: dict[Hashable, deque[VersionedItem]] = {}
         self._expiration: dict[Hashable, float] = {}
+        self._next_expiry = -math.inf  # nothing expires before this, so a clean-up earlier than that has nothing to look for
         self.subscribers: dict[str, list[Callable[[Any], Any]]] = defaultdict(list)
         self.callbacks: dict[str, list[Callable[[Any], Any]]] = defaultdict(list)
         self._tags: dict[Hashable, list[str]] = defaultdict(list)
@@ -192,9 +312,14 @@ class SharedMemory:
         self._version_sizes: dict[Hashable, deque[int]] = {}
         self._event_sizes: dict[Hashable, deque[int]] = {}  # see append_event
 
+        self._leases: set[Hashable] = set()  # never evicted: dropping a held lock would let two owners work at once
+
         self.current_memory = 0
         self._access_log: OrderedDict[Hashable, float] = OrderedDict()
         self._priority_queue: list[tuple[float, float, Hashable]] = []
+        # The one queue entry that counts for a key: (negated priority, stamp).  Others are left over from earlier priorities.
+        self._priority_of: dict[Hashable, tuple[float, float]] = {}
+        self._priority_stamp = 0.0
         self._last_cleanup_time: Optional[float] = None
         self._last_cleanup_count = 0
         self._last_eviction_time: Optional[float] = None
@@ -205,6 +330,8 @@ class SharedMemory:
         self._closed = False
         self.base_state: dict[str, Any] = {}
 
+        self._dispatcher = _Dispatcher(self._safe_callback_call, lambda: self._record_failure("callback_backlog"),
+                                       daemon=self._callback_threads_daemon)
         self._stop_cleaner_event = threading.Event()
         self._cleaner_thread: Optional[threading.Thread] = None
         if self._enable_background_cleaner:
@@ -418,6 +545,8 @@ class SharedMemory:
         if kwargs:
             metadata.update(normalize_metadata(kwargs, drop_none=True))
 
+        if measured_size is None:
+            value = _isolated(value)
         with self._lock:
             try:
                 effective_ttl = self._normalize_ttl(ttl, allow_immediate=True)
@@ -437,7 +566,12 @@ class SharedMemory:
 
                 if priority is not None:
                     priority_value = coerce_float(priority, default=0.0)
-                    heapq.heappush(self._priority_queue, (-priority_value, current_time, key))
+                    self._priority_stamp = max(current_time, self._priority_stamp + 1e-6)  # unique, so keys are never compared
+                    entry = (-priority_value, self._priority_stamp)
+                    self._priority_of[key] = entry
+                    heapq.heappush(self._priority_queue, (*entry, key))
+                    if len(self._priority_queue) > 2 * len(self._priority_of) + 32:
+                        self._clean_priority_queue_locked()
 
                 self._evict_until_within_limit_locked(protected_key=key)
 
@@ -468,8 +602,11 @@ class SharedMemory:
         before, and measuring all of them for every event made each call to an agent slower than its work.
         """
         with self._lock:
-            events = self.get(key)
-            events = list(events) if isinstance(events, (list, tuple)) else []
+            now = time.time()
+            versions = None if self._is_expired(key, now) else self._data.get(key)
+            stored = versions[-1].value if versions else None
+            events = list(stored) if isinstance(stored, (list, tuple)) else []
+            event = _isolated(event)
             sizes = self._event_sizes.get(key)
             if sizes is None or len(sizes) != len(events):
                 sizes = deque(self._calculate_size(item) for item in events)
@@ -504,7 +641,7 @@ class SharedMemory:
                 return default
 
             if version_timestamp is None:
-                return versions[-1].value
+                return _isolated(versions[-1].value)
 
             try:
                 version_ts = float(version_timestamp)
@@ -513,7 +650,7 @@ class SharedMemory:
 
             for version in reversed(versions):
                 if version.timestamp <= version_ts:
-                    return version.value
+                    return _isolated(version.value)
             return default
 
     def get_by_tag(self, tag, limit=None):
@@ -537,7 +674,7 @@ class SharedMemory:
                 versions = self._data.get(key)
                 if not versions:
                     continue
-                results.append({"key": key, "value": versions[-1].value, "tags": list(self._tags.get(key, []))})
+                results.append({"key": key, "value": _isolated(versions[-1].value), "tags": list(self._tags.get(key, []))})
                 if max_items and len(results) >= max_items:
                     break
             return results
@@ -664,6 +801,9 @@ class SharedMemory:
             self._tags.clear()
             self._size_by_key.clear()
             self._version_sizes.clear()
+            self._event_sizes.clear()
+            self._leases.clear()
+            self._priority_of.clear()
             self.current_memory = 0
             self._last_cleanup_time = time.time()
             self._last_cleanup_count = 0
@@ -702,7 +842,7 @@ class SharedMemory:
 
             if update_access:
                 self._touch_access_locked(key, current_time)
-            return list(self._data.get(key, ()))
+            return [VersionedItem(item.timestamp, _isolated(item.value)) for item in self._data.get(key, ())]
 
     def get_access_time(self, key):
         """Gets the last access timestamp for a key."""
@@ -736,14 +876,19 @@ class SharedMemory:
             current_time = time.time()
             while self._priority_queue:
                 neg_priority, timestamp, key = self._priority_queue[0]
+                if self._priority_of.get(key) != (neg_priority, timestamp):
+                    heapq.heappop(self._priority_queue)  # the key got another priority later, or was handed out
+                    continue
                 if key not in self._data or self._is_expired(key, current_time):
                     heapq.heappop(self._priority_queue)
+                    self._priority_of.pop(key, None)
                     if key in self._data:
                         self._remove_key(key)
                     continue
 
                 if remove:
                     heapq.heappop(self._priority_queue)
+                    del self._priority_of[key]
                 return (-neg_priority, key)
             return None
 
@@ -831,11 +976,12 @@ class SharedMemory:
         normalized_channel = self._normalize_channel(channel)
 
         if once:
+            first = threading.Lock()  # taken by the first message and never released
+
             def wrapper(value):
-                try:
-                    callback(value)
-                finally:
+                if first.acquire(blocking=False):
                     self.unsubscribe(normalized_channel, wrapper)
+                    callback(value)
 
             wrapper.__name__ = getattr(callback, "__name__", "subscriber_wrapper")
             subscribed_callback = wrapper
@@ -932,11 +1078,31 @@ class SharedMemory:
             lease_value = dict(value or {})
             lease_value["owner_token"] = owner_token
 
-            self._store_version_locked(key, lease_value, current_time=now)
+            self._leases.add(key)
+            self._store_version_locked(key, _isolated(lease_value), current_time=now)
             self._set_expiration_locked(key, lease_ttl, current_time=now,)
             self._evict_until_within_limit_locked(protected_key=key)
             self._notify_change_locked(key, lease_value, event_type="acquire_lease")
 
+            return True
+
+    def renew_lease(self, key, owner_token: str, ttl: float) -> bool:
+        """Give a lease that the caller still owns ``ttl`` more seconds; ``False`` means it was lost and work must stop."""
+        self._record_operation("renew_lease")
+        self._ensure_open("renew_lease")
+        key = self._validate_key(key, operation="renew_lease")
+        if not isinstance(owner_token, str) or not owner_token:
+            raise ValueError("owner_token must be a non-empty string")
+        lease_ttl = self._normalize_ttl(ttl, allow_immediate=False)
+        if lease_ttl is None or not math.isfinite(lease_ttl):
+            raise ValueError("A finite positive TTL is required for leases")
+        with self._lock:
+            now = time.time()
+            versions = self._data.get(key)
+            if key not in self._leases or not versions or self._is_expired(key, now) or versions[-1].value.get("owner_token") != owner_token:
+                return False
+            self._set_expiration_locked(key, lease_ttl, current_time=now)
+            self._touch_access_locked(key, now)
             return True
 
     def release_lease(self, key, owner_token: str) -> bool:
@@ -986,9 +1152,10 @@ class SharedMemory:
                 versions = self._data.get(key)
                 current = versions[-1].value if versions else None
 
-            if current == expected_value:
-                self._store_version_locked(key, new_value, current_time=current_time)
-                self._set_expiration_locked(key, self._default_ttl, current_time=current_time)
+            if _same_value(current, expected_value):
+                known = key in self._data
+                self._store_version_locked(key, _isolated(new_value), current_time=current_time)
+                self._extend_expiration_locked(key, known=known, current_time=current_time)
                 self._evict_until_within_limit_locked(protected_key=key)
                 self._notify_change_locked(key, new_value, event_type="compare_and_swap")
                 return True
@@ -1033,6 +1200,8 @@ class SharedMemory:
             self.current_memory = max(0, self.current_memory)
             del self._data[key]
         self._expiration.pop(key, None)
+        self._leases.discard(key)
+        self._priority_of.pop(key, None)
         self._access_log.pop(key, None)
         self._tags.pop(key, None)
         self._size_by_key.pop(key, None)
@@ -1072,7 +1241,7 @@ class SharedMemory:
             return list(self._data.keys())
 
     # ========== Others ============
-    def configure(self, default_ttl=None, max_versions=10):
+    def configure(self, default_ttl=None, max_versions=None):
         """Update runtime TTL/version configuration."""
         self._record_operation("configure")
         with self._lock:
@@ -1091,7 +1260,8 @@ class SharedMemory:
         self._ensure_open("increment")
         key = self._validate_key(key, operation="increment")
         try:
-            numeric_delta = coerce_float(delta, default=0.0)
+            if isinstance(delta, bool) or not isinstance(delta, (int, float)) or not math.isfinite(delta):
+                self._raise_memory_error("increment", "the step must be a finite number", key=key)
             with self._lock:
                 current = self.get(key, update_access=False, default=0)
                 if current is None:
@@ -1103,10 +1273,12 @@ class SharedMemory:
                         key=key,
                         context={"current_type": type(current).__name__},
                     )
-                new_value = current + numeric_delta
-                if isinstance(current, int) and isinstance(delta, int):
-                    new_value = int(new_value)
+                new_value = current + delta
+                expiry = self._expiration.get(key)
+                known = key in self._data
                 self.put(key, new_value)
+                if known and (expiry is None or expiry > self._expiration.get(key, math.inf)):
+                    self._expiration.pop(key, None) if expiry is None else self._expiration.__setitem__(key, expiry)
                 return new_value
         except CollaborationError: # type: ignore
             raise
@@ -1189,7 +1361,11 @@ class SharedMemory:
         return intervention_record
 
     def validate_integrity(self) -> dict:
-        """Validate memory structure integrity."""
+        """Validate memory structure integrity.
+
+        The counter is checked against the recorded size of every stored version; measuring all values again would take
+        seconds on a full memory and differs from the sum of parts that share objects.
+        """
 
         self._record_operation("validate_integrity")
         with self._lock:
@@ -1199,8 +1375,11 @@ class SharedMemory:
             size_keys = set(self._size_by_key.keys())
             tag_keys = set(self._tags.keys())
             queue_keys = [key for _, _, key in self._priority_queue]
-            expected_size = sum(self._calculate_key_size_locked(key) for key in self._data)
+            expected_size = sum(self._size_by_key.get(key, 0) for key in self._data)
             errors = []
+            if size_keys != data_keys or any(len(sizes) != len(self._data.get(key, ())) or sum(sizes) != self._size_by_key.get(key)
+                                             for key, sizes in self._version_sizes.items()):
+                errors.append("size_index_out_of_step")
 
             if not access_keys.issubset(data_keys):
                 errors.append("access_log_contains_unknown_keys")
@@ -1239,6 +1418,7 @@ class SharedMemory:
             self._clean_priority_queue_locked()
             self._access_log = OrderedDict((key, ts) for key, ts in self._access_log.items() if key in self._data)
             self._expiration = {key: expiry for key, expiry in self._expiration.items() if key in self._data}
+            self._next_expiry = -math.inf
             self._tags = defaultdict(list, {key: tags for key, tags in self._tags.items() if key in self._data})
             self._recalculate_memory_locked()
             return {"expired_removed": expired_count, "integrity": self.validate_integrity()}
@@ -1254,6 +1434,7 @@ class SharedMemory:
                 key_text = self._safe_key_repr(key)
                 latest = versions[-1].value if versions else None
                 items[key_text] = {
+                    "key": repr(key),  # complete, so that restore_snapshot finds the same key again
                     "version_count": len(versions),
                     "latest_timestamp": versions[-1].timestamp if versions else None,
                     "expires_at": self._expiration.get(key),
@@ -1289,7 +1470,17 @@ class SharedMemory:
             for key_text, item in items.items():
                 if not isinstance(item, Mapping) or "latest_value" not in item:
                     continue
-                self.put(key_text, item.get("latest_value"), tags=item.get("tags"), notify=False)
+                try:
+                    key = ast.literal_eval(str(item.get("key", key_text)))
+                    hash(key)
+                except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
+                    key = key_text
+                ttl = item.get("expires_at")
+                if ttl is not None:
+                    ttl = float(ttl) - time.time()
+                    if ttl <= 0:
+                        continue
+                self.put(key, item.get("latest_value"), ttl=ttl, tags=item.get("tags"), notify=False)
         return True
 
 
@@ -1342,6 +1533,8 @@ class SharedMemory:
             except Exception as exc:
                 self._raise_memory_error("validate_ttl", "TTL must be numeric seconds, timedelta, or None", cause=exc)
                 return None   # unreachable but satisfies type checker
+        if math.isnan(seconds):
+            self._raise_memory_error("validate_ttl", "TTL must be a number")
         if seconds <= 0:
             if allow_immediate:
                 return 0.0
@@ -1370,6 +1563,15 @@ class SharedMemory:
             self._remove_key(key)
         else:
             self._expiration[key] = current_time + effective_ttl
+            self._next_expiry = min(self._next_expiry, self._expiration[key])
+
+    def _extend_expiration_locked(self, key: Hashable, *, known: bool, current_time: float) -> None:
+        """After an update in place: the default life, unless the key was already going to live longer."""
+        expiry = self._expiration.get(key)
+        if not known:
+            self._set_expiration_locked(key, None, current_time=current_time)
+        elif expiry is not None and self._default_ttl is not None:
+            self._expiration[key] = max(expiry, current_time + self._default_ttl)
 
     def _touch_access_locked(self, key: Hashable, timestamp: Optional[float] = None) -> None:
         timestamp = time.time() if timestamp is None else timestamp
@@ -1398,8 +1600,10 @@ class SharedMemory:
 
     def _recalculate_memory_locked(self) -> None:
         self._version_sizes = {}
-        self._size_by_key = {key: self._calculate_key_size_locked(key) for key in self._data}
-        self.current_memory = sum(self._size_by_key.values())
+        self._event_sizes = {}
+        self._size_by_key, self.current_memory = {}, 0
+        for key in self._data:
+            self._refresh_key_size_locked(key)
 
     def _evict_until_within_limit_locked(self, *, protected_key: Optional[Hashable] = None) -> None:
         if self.current_memory <= self.max_memory:
@@ -1413,32 +1617,32 @@ class SharedMemory:
                 context={"max_memory_bytes": self.max_memory},
             )
 
-        while self.current_memory > self.max_memory and self._access_log:
-            candidate = next(iter(self._access_log))
-            if candidate == protected_key and len(self._access_log) == 1:
-                logger.warning(
-                    "Shared memory item %s exceeds max memory but oversized items are allowed.",
-                    self._safe_key_repr(candidate),
-                )
+        self._cleanup_expired_locked(time.time())  # what nobody can read any more goes first
+        while self.current_memory > self.max_memory:
+            if self._evict_lru_locked(protected_key=protected_key) is None:
+                logger.warning("Shared memory stays above its limit: only %s and held leases are left.",
+                               "nothing" if protected_key is None else self._safe_key_repr(protected_key))
                 break
-            self._evict_lru_locked(protected_key=protected_key)
 
     def _evict_lru_locked(self, protected_key: Optional[Hashable] = None) -> Optional[Hashable]:
         for key in list(self._access_log.keys()):
-            if protected_key is not None and key == protected_key and len(self._access_log) > 1:
+            if key in self._leases or (protected_key is not None and key == protected_key):
                 continue
             if key in self._data:
                 self._remove_key(key)
                 self._last_eviction_time = time.time()
                 self._last_evicted_key = self._safe_key_repr(key)
-                self._clean_priority_queue_locked()
+                self._notify_change_locked(key, None, event_type="evicted")
                 logger.info("Evicted LRU shared-memory key: %s", self._last_evicted_key)
                 return key
             self._access_log.pop(key, None)
         return None
 
     def _cleanup_expired_locked(self, current_time: float) -> int:
-        expired_keys = [key for key, expiry in list(self._expiration.items()) if expiry <= current_time]
+        if current_time < self._next_expiry:
+            self._last_cleanup_time, self._last_cleanup_count = current_time, 0
+            return 0
+        expired_keys = [key for key, expiry in self._expiration.items() if expiry <= current_time]
         for key in expired_keys:
             if key in self._data:
                 latest = self._data[key][-1].value if self._data[key] else None
@@ -1446,6 +1650,7 @@ class SharedMemory:
                 self._notify_change_locked(key, latest, event_type="expired")
             else:
                 self._expiration.pop(key, None)
+        self._next_expiry = min(self._expiration.values(), default=math.inf)
         self._last_cleanup_time = current_time
         self._last_cleanup_count = len(expired_keys)
         if expired_keys:
@@ -1456,7 +1661,8 @@ class SharedMemory:
         current_time = time.time()
         self._priority_queue = [
             item for item in self._priority_queue
-            if item[2] in self._data and not self._is_expired(item[2], current_time)
+            if self._priority_of.get(item[2]) == (item[0], item[1])
+            and item[2] in self._data and not self._is_expired(item[2], current_time)
         ]
         heapq.heapify(self._priority_queue)
 
@@ -1476,6 +1682,11 @@ class SharedMemory:
                 normalized_versions = deque([VersionedItem(timestamp=time.time(), value=versions)], maxlen=self._max_versions)
             normalized_data[key] = normalized_versions
         self._data = normalized_data
+        self._next_expiry = -math.inf
+        self._leases.clear()  # a lease belongs to a running owner, and that is not in the file
+        self._priority_of = {}
+        for priority, stamp, key in sorted(self._priority_queue, key=lambda item: item[1]):
+            self._priority_of[key] = (priority, stamp)
         self._access_log = OrderedDict((key, ts) for key, ts in self._access_log.items() if key in self._data)
         for key in self._data:
             self._access_log.setdefault(key, time.time())
@@ -1504,12 +1715,7 @@ class SharedMemory:
 
     def _dispatch_callback(self, callback: Callable[[Any], Any], value: Any) -> None:
         if self._async_callbacks:
-            thread = threading.Thread(
-                target=self._safe_callback_call,
-                args=(callback, value),
-                daemon=self._callback_threads_daemon,
-            )
-            thread.start()
+            self._dispatcher.submit(callback, value)
         else:
             self._safe_callback_call(callback, value)
 
@@ -1553,24 +1759,54 @@ class SharedMemoryManager:
             cls._instance = super().__new__(cls)
             cls._instance._manager = None
             cls._instance._shared_memory = None
+            cls._instance._owns_server = False
+            cls._instance.authkey = None
         return cls._instance
 
-    def start(self, address=_DEFAULT_MANAGER_ADDRESS, authkey=_DEFAULT_MANAGER_AUTHKEY):
+    @property
+    def address(self):
+        """Where the running manager listens; ``None`` before ``start()`` or ``connect()``."""
+        return None if self._manager is None else self._manager.address
+
+    @staticmethod
+    def _checked_access(address, authkey, allow_remote, *, generate):
+        """Whoever knows the key can run code in the server (messages are pickled), so there is no default key."""
+        if authkey is None and os.environ.get(_AUTHKEY_VARIABLE):
+            try:
+                authkey = bytes.fromhex(os.environ[_AUTHKEY_VARIABLE])
+            except ValueError:
+                raise ValueError(f"{_AUTHKEY_VARIABLE} must be hexadecimal") from None
+        if authkey is None and generate:
+            authkey = secrets.token_bytes(32)
+        if not isinstance(authkey, (bytes, bytearray)) or len(authkey) < _MIN_AUTHKEY_BYTES:
+            raise ValueError(f"The shared-memory manager needs a key of at least {_MIN_AUTHKEY_BYTES} random bytes "
+                             f"(argument authkey or {_AUTHKEY_VARIABLE})")
+        if isinstance(address, tuple) and address[0] not in ("127.0.0.1", "::1", "localhost") and not allow_remote:
+            raise PermissionError("The shared-memory manager only uses this machine unless allow_remote=True; its traffic is not encrypted")
+        return bytes(authkey)
+
+    def start(self, address=_DEFAULT_MANAGER_ADDRESS, authkey=None, *, allow_remote=False):
+        """Start the server process.  Other processes connect with ``address`` and ``authkey`` of this object."""
         if self._manager:
-            return
-        self._manager = _SharedMemoryManager(address=address, authkey=authkey)
-        self._manager.start()
+            return self._shared_memory
+        authkey = self._checked_access(address, authkey, allow_remote, generate=True)
+        manager = _SharedMemoryManager(address=address, authkey=authkey)
+        manager.start()
+        self._manager, self._owns_server, self.authkey = manager, True, authkey
         self._shared_memory = self._manager.SharedMemory() # type: ignore
         return self._shared_memory
 
-    def connect(self, address=_DEFAULT_MANAGER_ADDRESS, authkey=_DEFAULT_MANAGER_AUTHKEY):
+    def connect(self, address, authkey=None, *, allow_remote=False):
+        """Use the memory of a manager that another process started."""
         class _RemoteManager(BaseManager):
             pass
 
-        _RemoteManager.register("SharedMemory")
+        authkey = self._checked_access(address, authkey, allow_remote, generate=False)
+        _RemoteManager.register("SharedMemory", proxytype=SharedMemoryProxy)
         manager = _RemoteManager(address=address, authkey=authkey)
         manager.connect()
-        self._manager = manager
+        multiprocessing.current_process().authkey = authkey  # proxies made from now on authenticate with this key
+        self._manager, self._owns_server, self.authkey = manager, False, authkey
         self._shared_memory = manager.SharedMemory() # type: ignore
         return self._shared_memory
 
@@ -1581,9 +1817,10 @@ class SharedMemoryManager:
 
     def shutdown(self):
         if self._manager:
-            self._manager.shutdown()
-            self._manager = None
-            self._shared_memory = None
+            if self._owns_server:
+                self._manager.shutdown()
+            self._manager = self._shared_memory = self.authkey = None
+            self._owns_server = False
         return True
 
 
