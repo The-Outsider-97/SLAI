@@ -684,19 +684,30 @@ class Governor:
             return
 
         def monitor():
-            while True:
+            while not stop.is_set():
                 try:
                     self._check_agent_health()
                 except Exception as exc:  # pragma: no cover - defensive path
                     logger.error(f"Governor monitoring error: {exc}", exc_info=True)
-                time.sleep(self.monitoring_interval_seconds)
+                stop.wait(self.monitoring_interval_seconds)
 
+        stop = self._monitoring_stop = threading.Event()
         self._monitoring_thread = threading.Thread(
             target=monitor,
             name="governor-monitor",
             daemon=True,
         )
         self._monitoring_thread.start()
+
+    def stop_monitoring(self, timeout: float = 5.0) -> bool:
+        """Stop the background health check. Returns True once the thread has ended."""
+        thread = self._monitoring_thread
+        if thread is None:
+            return True
+        self._monitoring_stop.set()
+        if thread is not threading.current_thread():
+            thread.join(timeout)
+        return not thread.is_alive()
 
     def _extract_agent_memory_store(self) -> Dict[str, Any]:
         if not self.knowledge_agent:

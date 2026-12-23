@@ -23,7 +23,9 @@ resolution is the purpose of this module, not an optional import workaround.
 """
 
 import importlib
+import importlib.util
 import inspect
+import sys
 import uuid
 
 from collections import deque
@@ -282,10 +284,10 @@ class AgentFactory:
 
     DEFAULT_DEPENDENCY_PROFILES: Dict[str, Dict[str, Any]] = {
         "browser": {"torch_required": False, "notes": "Selenium/browser stack only."},
-        "planning": {"torch_required": False, "notes": "Core planning is torch-free; perception heads are optional."},
+        "planning": {"torch_required": False, "notes": "Planning itself does not use torch, but its learned heuristics import it at start."},
         "knowledge": {"torch_required": False, "notes": "SBERT/transformers are optional; TF-IDF path can run without torch."},
-        "reasoning": {"torch_required": False, "notes": "Rule/probabilistic reasoning core does not require torch."},
-        "language": {"torch_required": False, "notes": "Lightweight language mode available without torch."},
+        "reasoning": {"torch_required": False, "notes": "Rule reasoning does not use torch, but the probabilistic model modules import it at start."},
+        "language": {"torch_required": False, "notes": "Runs without a LANTRA checkpoint (degraded); the torch package itself must be installed."},
         "evaluation": {"torch_required": False, "notes": "Core evaluation works without deep anomaly torch module."},
         "financial": {"torch_required": False, "notes": (
             "Financial analysis is Decimal-based and torch-free; mean-variance optimization is delegated "
@@ -293,7 +295,7 @@ class AgentFactory:
         )},
         "observability": {"torch_required": False, "notes": "Observability orchestration is telemetry-first and torch-free."},
         "network": {"torch_required": False, "notes": "Network transport/routing/reliability stack is torch-free."},
-        "safety": {"torch_required": False, "notes": "Safety policy checks run without torch."},
+        "safety": {"torch_required": False, "notes": "Policy checks do not use torch, but the learned safety models import it at start."},
         "privacy": {"torch_required": False, "notes": "Privacy policy checks are rule/config driven and torch-free."},
         "negotiation": {"torch_required": False, "notes": "Bounded negotiation simulations."},
         "experimentation": {"torch_required": False, "notes": "Experimentation statistics run on numpy/scipy and are torch-free; runners are trusted adapters bound by the host."},
@@ -322,6 +324,24 @@ class AgentFactory:
             "SAT/SMT backends remain optional dependencies of the "
             "Verification subsystem."
         )},
+    }
+
+    #: Python packages an agent imports to start: import name -> package to install. ``torch_required`` agents need torch as well.
+    DEFAULT_REQUIREMENTS: Dict[str, Dict[str, str]] = {
+        "browser": {"selenium": "selenium", "bs4": "beautifulsoup4", "pyperclip": "pyperclip"},
+        "control": {"scipy": "scipy"},
+        "evaluation": {"scipy": "scipy", "sklearn": "scikit-learn", "networkx": "networkx"},
+        "execution": {"lz4": "lz4"},
+        "experimentation": {"scipy": "scipy"},
+        "knowledge": {"sklearn": "scikit-learn", "rdflib": "rdflib", "pandas": "pandas"},
+        "language": {"torch": "torch"},
+        "network": {"websocket": "websocket-client", "websockets": "websockets"},
+        "optimization": {"scipy": "scipy"},
+        "planning": {"torch": "torch", "joblib": "joblib", "sklearn": "scikit-learn"},
+        "prediction": {"scipy": "scipy"},
+        "reasoning": {"torch": "torch"},
+        "safety": {"torch": "torch", "matplotlib": "matplotlib"},
+        "stem": {"scipy": "scipy"},
     }
 
     DEFAULT_QOS_PROFILES: Dict[str, Dict[str, Any]] = {
@@ -375,7 +395,9 @@ class AgentFactory:
         self._runtime_history: Deque[Dict[str, Any]] = deque(maxlen=self.settings.creation_history_size)
         self.unavailable_agents: Dict[str, str] = {}
         self.creation_history: Deque[AgentCreationRecord] = deque(maxlen=self.settings.creation_history_size)
+        self._torch_verified = False
         self._torch_probe = self._probe_torch_runtime()
+        self._capability_manifest: Optional[Dict[str, Dict[str, Any]]] = None
 
         self._agent_specs = self._load_agent_specs()
         self._agent_aliases = self._load_aliases()
@@ -580,25 +602,91 @@ class AgentFactory:
         saturation_penalty = coerce_number(payload.get("load", 0.0), field_name=f"{agent_type}.load")
         return health - latency_penalty - error_penalty - (0.25 * saturation_penalty)
 
-    def route_agent(self, candidates: Sequence[str], metrics: Mapping[str, Any], *, create_if_missing: bool = True, shared_memory: Any = None, **kwargs: Any) -> Any:
+    def capability_matrix(self) -> Dict[str, Dict[str, Any]]:
+        """What every registered agent offers and depends on: one row per agent type.
+
+        Actions come from the manifest Governance registers capabilities from, so routing and authorisation agree. Building it
+        reads source only; nothing is imported or constructed, and ``availability`` never claims more than is known.
+        """
+        from .governance.agent_manifest import public_actions
+
+        with self._lock:
+            if self._capability_manifest is None:
+                self._capability_manifest = {}
+            matrix: Dict[str, Dict[str, Any]] = {}
+            for name, metadata in sorted(self.registry.agents.items()):
+                key = metadata.identity
+                if key not in self._capability_manifest:
+                    spec = {"module_path": metadata.module_path, "class_name": metadata.class_name}
+                    own_package = metadata.module_path.rpartition(".")[0] == __package__
+                    actions = public_actions(Path(__file__).resolve().parent, spec) if own_package else []
+                    self._capability_manifest[key] = {"actions": tuple(sorted(set(actions) | set(metadata.capabilities)))}
+                profile = self._agent_dependency_profiles.get(name, {})
+                matrix[name] = {
+                    "definition_id": key,
+                    "module_path": metadata.module_path,
+                    "class_name": metadata.class_name,
+                    "version": str(metadata.version),
+                    "actions": list(self._capability_manifest[key]["actions"]),
+                    "torch_required": bool(profile.get("torch_required", False)),
+                    "requires": sorted(self.DEFAULT_REQUIREMENTS.get(name, {}).values()),
+                    "availability": self._availability_of(name, metadata),
+                }
+            return matrix
+
+    def _availability_of(self, name: str, metadata: AgentMetaData) -> str:
+        reasons = [reason for key, reason in self.unavailable_agents.items()
+                   if key == metadata.identity or key.startswith(f"{metadata.identity}#")]
+        if reasons:
+            return f"unavailable: {reasons[0]}"
+        missing = self.missing_requirements(name)
+        if missing:
+            return f"unavailable: not installed: {', '.join(missing)}"
+        if self._agent_dependency_profiles.get(name, {}).get("torch_required") and self._torch_probe.get("status") == "unavailable":
+            return "unavailable: torch is required and not available"
+        healths = [record.snapshot().get("health", "unknown") for record in self._runtime_records.values()
+                   if record.identity.agent_type == name]
+        if healths:
+            return "healthy" if "healthy" in healths else str(healths[-1])
+        return "not_started"
+
+    def find_capable_agents(self, action: str) -> list[str]:
+        """Registered agent types that publicly offer ``action``."""
+        wanted = require_non_empty_string(action, "action")
+        return [name for name, row in self.capability_matrix().items() if wanted in row["actions"]]
+
+    def route_agent(self, candidates: Sequence[str], metrics: Mapping[str, Any], *, create_if_missing: bool = True, shared_memory: Any = None,
+                    required_action: Optional[str] = None, **kwargs: Any) -> Any:
+        """Pick the best-scoring usable candidate. With ``required_action`` only agents that offer it qualify.
+
+        Every rejected candidate is recorded with its reason, in the selection event and in the error when none is left.
+        """
         started_ms = monotonic_ms()
         normalized = [self.normalize_agent_type(candidate) for candidate in candidates]
-        available = [
-            name
-            for name in normalized
-            if self._get_metadata(name).identity not in self.unavailable_agents
-        ]
+        matrix = self.capability_matrix() if required_action is not None else {}
+        rejected: Dict[str, str] = {}
+        available = []
+        for name in normalized:
+            metadata = self._get_metadata(name)
+            if metadata.identity in self.unavailable_agents:
+                rejected[name] = self.unavailable_agents[metadata.identity]
+            elif required_action is not None and required_action not in matrix[name]["actions"]:
+                rejected[name] = f"does not offer action '{required_action}'"
+            elif required_action is not None and matrix[name]["availability"].startswith("unavailable"):
+                rejected[name] = matrix[name]["availability"]
+            else:
+                available.append(name)
         if not available:
             raise AgentSelectionError(
                 "No routable agents available",
                 component="agent_factory",
                 operation="route_agent",
-                context={"candidates": list(normalized), "unavailable": dict(self.unavailable_agents)},
+                context={"candidates": list(normalized), "rejected": rejected, "unavailable": dict(self.unavailable_agents)},
             )
 
         scored = sorted(((candidate, self._score_health_candidate(candidate, metrics)) for candidate in available), key=lambda item: item[1], reverse=True)
         selected, score = scored[0]
-        self._record_event("agent.route.selected", {"selected": selected, "score": score, "candidates": available})
+        self._record_event("agent.route.selected", {"selected": selected, "score": score, "candidates": available, "rejected": rejected})
 
         self._profile_hot_path("factory.routing", started_ms, selected=selected, candidates=available, create_if_missing=create_if_missing)
         if create_if_missing:
@@ -776,8 +864,31 @@ class AgentFactory:
         return metadata
 
     def _probe_torch_runtime(self) -> Dict[str, str]:
+        """Report whether torch is installed, without importing it (an import costs seconds and hundreds of megabytes).
+
+        ``installed`` is not a claim that it works: :meth:`_verified_torch_probe` loads it when an agent needs it.
+        """
         if not bool(self.agent_factory_config.get("probe_torch_runtime", True)):
+            self._torch_verified = True
             return {"status": "disabled"}
+        try:
+            present = importlib.util.find_spec("torch") is not None
+        except (ImportError, ValueError):
+            present = False
+        if not present:
+            self._torch_verified = True
+            return {"status": "unavailable", "error": "ModuleNotFoundError: No module named 'torch'"}
+        return {"status": "installed"}
+
+    def _verified_torch_probe(self) -> Dict[str, str]:
+        """The probe after actually loading torch, once per factory. A broken native runtime is reported as unavailable."""
+        if not self._torch_verified:
+            self._torch_probe = self._load_torch_runtime()
+            self._torch_verified = True
+        return self._torch_probe
+
+    @staticmethod
+    def _load_torch_runtime() -> Dict[str, str]:
         try:
             torch_module = importlib.import_module("torch")
             return {
@@ -793,8 +904,22 @@ class AgentFactory:
         profile = dict(self._agent_dependency_profiles.get(normalized, {}))
         profile.setdefault("torch_required", False)
         profile["agent_type"] = normalized
+        profile["requires"] = dict(self.DEFAULT_REQUIREMENTS.get(normalized, {}))
+        profile["missing_packages"] = self.missing_requirements(normalized)
         profile["torch_probe"] = dict(self._torch_probe)
         return profile
+
+    def missing_requirements(self, agent_type: str) -> list[str]:
+        """Packages from :attr:`DEFAULT_REQUIREMENTS` that are not installed. Looks them up without importing them."""
+        missing = []
+        for module, package in self.DEFAULT_REQUIREMENTS.get(self.normalize_agent_type(agent_type), {}).items():
+            try:
+                present = module in sys.modules or importlib.util.find_spec(module) is not None
+            except (ImportError, ValueError):
+                present = False
+            if not present:
+                missing.append(package)
+        return missing
 
     @staticmethod
     def _runtime_unavailable_key(metadata: AgentMetaData, scope_id: str) -> str:
@@ -818,11 +943,21 @@ class AgentFactory:
                     "reason": reason,
                 },
             )
+        own_implementation = metadata.module_path == self.DEFAULT_AGENT_SPECS.get(agent_type, {}).get("module_path")
+        missing = self.missing_requirements(agent_type) if own_implementation else []
+        if missing:
+            # Not remembered as unavailable: installing the package is enough to recover.
+            raise AgentInitializationError(
+                f"Agent '{agent_type}' needs Python packages that are not installed: {', '.join(missing)}",
+                component="agent_factory",
+                operation="ensure_agent_available",
+                context={"agent_type": agent_type, "definition_id": definition_id, "missing_packages": missing},
+            )
         profile = self.get_agent_dependency_report(agent_type)
         if (
             self.settings.block_torch_required_when_unavailable
             and profile.get("torch_required")
-            and self._torch_probe.get("status") != "available"
+            and self._verified_torch_probe().get("status") != "available"
         ):
             reason = f"torch required by design; torch runtime unavailable ({self._torch_probe.get('error', 'unknown')})"
             self.unavailable_agents[definition_id] = reason

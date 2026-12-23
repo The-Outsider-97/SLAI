@@ -2,25 +2,19 @@ name: LSTP integration
 
 on:
   push:
-    branches: [SLAI-v.2.3]
+    branches: [SLAI-v.2.5]
     paths:
-      - 'run_lstp.py'
-      - 'setup_lstp.py'
       - 'model/**'
       - 'src/integrations/**'
       - 'src/agents/language_agent.py'
       - 'src/agents/language/configs/language_config.yaml'
-      - 'deployment/test/test_lstp_*.py'
       - '.github/workflows/lstp-integration.yml'
   pull_request:
     paths:
-      - 'run_lstp.py'
-      - 'setup_lstp.py'
       - 'model/**'
       - 'src/integrations/**'
       - 'src/agents/language_agent.py'
       - 'src/agents/language/configs/language_config.yaml'
-      - 'deployment/test/test_lstp_*.py'
       - '.github/workflows/lstp-integration.yml'
   workflow_dispatch:
 
@@ -36,11 +30,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install pytest
-      - run: python setup_lstp.py
-      - run: python run_lstp.py doctor
-      - run: >
-          python -m pytest
-          deployment/test/test_lstp_contract.py
-          deployment/test/test_lstp_runtime_integration.py
-          -q
+      - run: git submodule update --init --depth 1 model/LSTP
+      - run: python -m pip install -e model/LSTP pytest
+      - run: python -m pytest -q
+        working-directory: model/LSTP
+      - run: python -c "import src.integrations.lstp_adapter"

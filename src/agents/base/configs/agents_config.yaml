@@ -775,10 +775,14 @@ knowledge_agent:
 language_agent:
   lantra:
     enabled: true
-    required: true
+    # false = without a loadable checkpoint the agent starts degraded: the rule-based pipeline works, neural operations refuse.
+    # true = the agent does not start without LANTRA.
+    required: false
 
 
 learning_agent:
+    # A training run stops between steps when this budget is used up and says so in its result.
+    max_train_seconds: 900
     rl_algorithm: null
     embedding_dim: 512
     strategy_weights: [0.25, 0.25, 0.25, 0.25]

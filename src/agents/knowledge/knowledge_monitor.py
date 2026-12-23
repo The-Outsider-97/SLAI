@@ -116,7 +116,7 @@ class KnowledgeMonitor:
                 self._governor = Governor(knowledge_agent=self.agent)
                 if hasattr(self._governor, "agent"):
                     try:
-                        self._governor = self.agent
+                        self._governor.agent = self.agent
                     except (AttributeError, TypeError):
                         pass
             except Exception as exc:  # pragma: no cover

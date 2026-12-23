@@ -64,3 +64,39 @@ fastlane/test_output
 # Local domain-model datasets, runs and promoted pairs (never published implicitly)
 data/domain_models/
 src/agents/stem/models/domain_pairs/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+.venv*/
+venv/
+
+# Secrets: copy .env.example to .env and fill it in locally
+.env
+
+# Front-end dependencies and build output
+node_modules/
+applications/spt/dist/
+applications/aether/dist/
+applications/chronos/dist/
+
+# Runtime state written while agents run
+/actions.db
+/evaluation_logs/
+/data/governance/
+/data/planning/
+/logs/runtime/
+/src/agents/subagents/
+/src/agents/execution/cache/
+/src/agents/execution/checkpointing/
+/src/agents/language/checkpoints/
+/src/agents/language/cache/
+/src/agents/language/memory/
+/src/agents/language/sessions/
+/src/agents/learning/checkpoints/
+/src/agents/planning/checkpoints/
+/src/agents/quality/storage/
+/src/agents/evaluators/configs/src/

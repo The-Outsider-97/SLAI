@@ -326,10 +326,10 @@ class DQNAgent:
 
         tau = self.target_soft_update_tau
         with torch.no_grad():
-            for target_W, policy_W in zip(self.target_net.Ws, self.policy_net.Ws):
-                target_W.mul_(1.0 - tau).add_(policy_W, alpha=tau)
-            for target_b, policy_b in zip(self.target_net.bs, self.policy_net.bs):
-                target_b.mul_(1.0 - tau).add_(policy_b, alpha=tau)
+            targets, policies = self.target_net._trained_parameters(), self.policy_net._trained_parameters()
+            for target_group, policy_group in zip(targets, policies):       # weights, then biases; dueling heads included
+                for target, policy in zip(target_group, policy_group):
+                    target.mul_(1.0 - tau).add_(policy, alpha=tau)
 
     def select_action(self, processed_state: TensorLike, explore: bool = True) -> int:
         """Select an action with epsilon-greedy exploration."""

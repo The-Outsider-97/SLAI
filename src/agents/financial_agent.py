@@ -545,7 +545,7 @@ class FinancialAgent(BaseAgent):
         self.portfolio = FinancialPortfolio(self.data, self.valuation)
         self.intelligence = FinancialIntelligence(self.data, self.valuation)
         self.report = FinancialReport()
-        self.memory = memory or FinancialMemory()  # financial (local) memory; SharedMemory is BaseAgent's
+        self.memory = memory if memory is not None else FinancialMemory()  # financial (local) memory; SharedMemory is BaseAgent's
 
         self._peers: dict[str, Any] = {}
         self._peer_lock = threading.RLock()
@@ -2077,11 +2077,8 @@ class FinancialAgent(BaseAgent):
     def shutdown(self) -> None:
         """Stop this runtime; local state and SharedMemory are not cleared."""
 
-        lifecycle = self._runtime_status.lifecycle
-        if lifecycle in {RuntimeLifecycle.STOPPING, RuntimeLifecycle.STOPPED}:
+        if not self._begin_shutdown():
             return
-        self.transition_runtime_lifecycle(RuntimeLifecycle.STOPPING)
-        self.operational_state = "stopping"
         self.transition_runtime_lifecycle(RuntimeLifecycle.STOPPED)
         self.operational_state = "stopped"
         logger.info("FinancialAgent stopped | agent_id=%s", self.agent_id)

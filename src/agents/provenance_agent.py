@@ -1061,11 +1061,8 @@ class ProvenanceAgent(BaseAgent):
             logger.warning("ProvenanceAgent shutdown failed during garbage collection: %s", exc)
 
     def shutdown(self) -> None:
-        lifecycle = self._runtime_status.lifecycle
-        if lifecycle in {RuntimeLifecycle.STOPPING, RuntimeLifecycle.STOPPED}:
+        if not self._begin_shutdown():
             return
-        self._transition_runtime_lifecycle(RuntimeLifecycle.STOPPING)
-        self.operational_state = "stopping"
         self._publish_state()
 
         failure: Optional[BaseException] = None

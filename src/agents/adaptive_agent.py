@@ -33,7 +33,7 @@ import torch # type: ignore
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Deque, Dict, Iterable, List, Mapping, MutableMapping, Optional, Sequence, Tuple, Callable
+from typing import Any, ClassVar, Deque, Dict, Iterable, List, Mapping, MutableMapping, Optional, Sequence, Tuple, Callable
 from collections import Counter, defaultdict, deque
 
 from .base_agent import BaseAgent
@@ -728,22 +728,29 @@ class AdaptiveAgent(BaseAgent):
         self._publish_learning_outcomes(summary)
         return summary
 
+    TASK_FIELDS: ClassVar[Tuple[str, ...]] = ("type", "goal", "context", "description")
+
     def _normalize_task_payload(self, task_data: Any) -> Dict[str, Any]:
-        if task_data is None:
-            return {"type": self.default_task_type, "goal": None, "context": {}, "description": ""}
-        if isinstance(task_data, Mapping):
+        """Accept a task mapping or a plain-text description. Anything else is refused: a task runs a full learning episode."""
+        if not isinstance(task_data, str):
+            self._require_request_mapping(task_data, self.TASK_FIELDS)
             payload = dict(task_data)
+            operation = payload.get("operation")
+            if operation is not None and operation not in ("perform_task", "adapt", "run_episode"):
+                raise InvalidValueError(f"Unsupported AdaptiveAgent operation: {str(operation)[:80]!r}")
             payload.setdefault("type", self.default_task_type)
             payload.setdefault("goal", None)
             payload.setdefault("context", {})
             payload.setdefault("description", str(payload.get("type", self.default_task_type)))
             ensure_instance(payload["context"], Mapping, "task_payload.context", component="adaptive_agent")
             return payload
+        if not task_data.strip():
+            raise InvalidValueError("AdaptiveAgent task description must not be empty")
         return {
             "type": self.default_task_type,
             "goal": None,
             "context": {},
-            "description": str(task_data),
+            "description": task_data,
         }
 
     def _prepare_task_context(self, task_payload: Mapping[str, Any]) -> None:
@@ -761,11 +768,6 @@ class AdaptiveAgent(BaseAgent):
                 logger.warning("Environment task-context injection failed: %s", exc, exc_info=True)
         elif context_setter is not None:
             logger.warning("Environment %s exposes a non-callable set_task_context attribute.", type(self.env).__name__)
-        if hasattr(self.env, "set_task_context"):
-            try:
-                self.env.set_task_context(context)
-            except Exception as exc:
-                logger.warning("Environment task-context injection failed: %s", exc)
 
         if hasattr(self.policy_manager, "set_task_goal"):
             try:
@@ -1905,11 +1907,8 @@ class AdaptiveAgent(BaseAgent):
 
     def shutdown(self) -> None:
         """Persist adaptive state and consolidate policy memory once."""
-        lifecycle = self._runtime_status.lifecycle
-        if lifecycle in {RuntimeLifecycle.STOPPING, RuntimeLifecycle.STOPPED}:
+        if not self._begin_shutdown():
             return
-        self._transition_runtime_lifecycle(RuntimeLifecycle.STOPPING)
-        self.operational_state = "stopping"
 
         if self.auto_save_state:
             self._run_optional_runtime_operation(

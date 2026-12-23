@@ -102,6 +102,7 @@ class PlanningMemory:
 
         # Auto‑save timer
         self._auto_save_timer: Optional[threading.Timer] = None
+        self._auto_save_stopped = False
         self._last_auto_save_time: float = 0.0
 
         # Ensure directories and load latest checkpoint
@@ -432,7 +433,7 @@ class PlanningMemory:
             logger.error(f"Auto‑save failed: {e}")
         finally:
             # Reschedule only if auto_save_interval is still > 0
-            if self.auto_save_interval > 0:
+            if self.auto_save_interval > 0 and not self._auto_save_stopped:
                 self._start_auto_save()
 
     def auto_save(self) -> None:
@@ -445,7 +446,8 @@ class PlanningMemory:
             self._last_auto_save_time = now
 
     def stop_auto_save(self) -> None:
-        """Stop the auto‑save timer."""
+        """Stop the auto‑save timer, also when a save is running right now."""
+        self._auto_save_stopped = True
         if self._auto_save_timer:
             self._auto_save_timer.cancel()
             self._auto_save_timer = None

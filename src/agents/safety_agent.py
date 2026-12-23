@@ -871,6 +871,9 @@ class SafetyAgent(BaseAgent):
         warnings: List[str] = []
         degraded_components: List[str] = []
         sanitized_text = self._safe_text(input_text)
+        if task_data is None or (isinstance(task_data, (str, bytes, Mapping, Sequence, set, frozenset)) and not len(task_data)) or not input_text.strip():
+            # Finding no risk in nothing is not evidence of safety, so an empty request is never cleared.
+            blockers.append("nothing_to_assess")
 
         if self.verbose_console:
             printer.status("SAFETY", f"Assessment {assessment_id}: {context_type}", "info")

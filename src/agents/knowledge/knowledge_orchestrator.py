@@ -49,7 +49,7 @@ class KnowledgeOrchestrator:
 
         # Dependency injection with practical defaults
         self.memory = memory or KnowledgeMemory()
-        self.cache = cache or KnowledgeCache()
+        self.cache = cache if cache is not None else KnowledgeCache()
         self.rule_engine = rule_engine or RuleEngine()
         
         self.governor = governor or Governor(

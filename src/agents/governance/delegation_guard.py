@@ -26,6 +26,7 @@ _IDENT = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
 NON_DELEGABLE = frozenset({
     "shutdown", "close", "stop", "kill", "terminate", "reset", "register", "unregister",
     "set_config", "load_config", "save_state", "load_state", "attach_providers",
+    "process_heartbeat", "transition_runtime_lifecycle",
 })
 
 Authorizer = Callable[[str, str, str], None]

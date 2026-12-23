@@ -216,8 +216,14 @@ class GovernanceCore:
         """Seed regulatory profiles from deployment configuration. Idempotent: unchanged content creates no new version."""
         from .risk_classification import _profile_from_json
 
+        entries = list(entries or ())
+        if not entries:
+            return {"registered": [], "errors": []}
+        if not self.key_configured:
+            # Without a signing key no profile can be registered. The gate still starts, and health reports the missing key.
+            return {"registered": [], "errors": ["identity_signing_key_not_configured"]}
         admin, registered, errors = self._system_admin(), [], []
-        for entry in entries or ():
+        for entry in entries:
             try:
                 profile = _profile_from_json(json.dumps(dict(entry)))
                 self.profiles.register(profile, admin, "configuration bootstrap")

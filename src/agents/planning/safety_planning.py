@@ -44,7 +44,7 @@ printer = PrettyPrinter()
 class DistributedOrchestrator:
     """Deterministic decomposition helper for distributed repair strategies."""
 
-    def __init__(self) -> None:
+    def __init__(self, resource_monitor: Optional[ResourceMonitor] = None) -> None:
         self.do_config = get_config_section("distributed_decomposition") or {}
         self.max_horizontal_splits = int(self.do_config.get("max_horizontal_splits", 4))
         require_positive(self.max_horizontal_splits, "distributed.max_horizontal_splits")
@@ -53,7 +53,8 @@ class DistributedOrchestrator:
         self.split_duration_factor = float(self.do_config.get("split_duration_factor", 0.50))
         self.split_resource_factor = float(self.do_config.get("split_resource_factor", 0.50))
 
-        self.resource_monitor = ResourceMonitor()
+        # Each monitor polls the whole cluster in its own thread, so share the caller's when there is one.
+        self.resource_monitor = resource_monitor if resource_monitor is not None else ResourceMonitor()
         validate_probability(clamp(self.split_duration_factor, 0.0, 1.0), "distributed.split_duration_factor")
         validate_probability(clamp(self.split_resource_factor, 0.0, 1.0), "distributed.split_resource_factor")
 
@@ -184,7 +185,7 @@ class SafetyPlanning:
         self.resource_monitor = resource_monitor or ResourceMonitor()
         self.calculations.set_resource_monitor(self.resource_monitor)
 
-        self.distributed_orchestrator = distributed_orchestrator or DistributedOrchestrator()
+        self.distributed_orchestrator = distributed_orchestrator or DistributedOrchestrator(self.resource_monitor)
         self.adjustment_queue: PriorityQueue[Tuple[int, float, str, Dict[str, Any]]] = PriorityQueue(
             maxsize=int(self.safety_config.get("queue_max_size", 1000))
         )

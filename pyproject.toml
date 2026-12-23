@@ -1,6 +1,6 @@
 [project]
 name = "slai"
-version = "2.4.0"
+version = "2.5.0"
 
 description = "Scalable Learning Artificial Intelligence — Modular Agent Framework"
 
@@ -35,6 +35,8 @@ documents = [
     "pandas",
     "pyarrow",
     "Pillow",
+    "fonttools>=4.40",
+    "uharfbuzz>=0.39",
 ]
 
 web = [
@@ -51,6 +53,8 @@ neural = [
     "torch",
     "torchvision",
     "transformers",
+    "huggingface-hub>=0.25",
+    "deepmerge",
     "sentence-transformers",
     "einops",
     "rotary-embedding-torch",
@@ -68,6 +72,7 @@ scientific = [
     "ruptures",
     "gymnasium",
     "joblib",
+    "rdflib",
 ]
 
 media = [
@@ -95,13 +100,16 @@ integrations = [
 ]
 
 lstp = [
-    "lstp==0.1.0a1",
+    # LSTP itself supports Python 3.11 and newer only.
+    "lstp==0.1.0a1; python_version >= '3.11'",
 ]
 
 [dependency-groups]
 dev = [
     "pytest",
     "pytest-cov>=5",
+    "pytest-timeout",
+    "hypothesis",
     "ruff",
 ]
 

@@ -367,11 +367,8 @@ class NegotiationAgent(BaseAgent):
         }
 
     def shutdown(self) -> None:
-        lifecycle = self._runtime_status.lifecycle
-        if lifecycle in {RuntimeLifecycle.STOPPING, RuntimeLifecycle.STOPPED}:
+        if not self._begin_shutdown():
             return
-        self.transition_runtime_lifecycle(RuntimeLifecycle.STOPPING)
-        self.operational_state = "stopping"
         self.transition_runtime_lifecycle(RuntimeLifecycle.STOPPED)
         self.operational_state = "stopped"
         logger.info("NegotiationAgent stopped | agent_id=%s", self.agent_id)

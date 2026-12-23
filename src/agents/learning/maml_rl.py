@@ -855,6 +855,13 @@ class MAMLAgent:
         self.loss_stats.update(value)
         return value
 
+    def train_after_episode(self) -> float:
+        """One meta-update on one sampled task: the unit of learning an outer loop may ask for after each episode.
+
+        MAML learns from adaptation across tasks, not from single steps, and :meth:`train` is a complete training run.
+        """
+        return float(self.execute({"num_tasks": 1})["meta_loss"])
+
     def execute(self, task_data: Dict[str, Any]) -> Dict[str, Any]:
         if not isinstance(task_data, dict):
             raise InvalidConfigError("execute expects a task_data dictionary.")

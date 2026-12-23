@@ -188,6 +188,8 @@ class SharedMemory:
         self.callbacks: dict[str, list[Callable[[Any], Any]]] = defaultdict(list)
         self._tags: dict[Hashable, list[str]] = defaultdict(list)
         self._size_by_key: dict[Hashable, int] = {}
+        # Measured size of each stored version, parallel to ``_data[key]``, so a write measures only the value it adds.
+        self._version_sizes: dict[Hashable, deque[int]] = {}
 
         self.current_memory = 0
         self._access_log: OrderedDict[Hashable, float] = OrderedDict()
@@ -639,6 +641,7 @@ class SharedMemory:
             self._priority_queue.clear()
             self._tags.clear()
             self._size_by_key.clear()
+            self._version_sizes.clear()
             self.current_memory = 0
             self._last_cleanup_time = time.time()
             self._last_cleanup_count = 0
@@ -1011,6 +1014,7 @@ class SharedMemory:
         self._access_log.pop(key, None)
         self._tags.pop(key, None)
         self._size_by_key.pop(key, None)
+        self._version_sizes.pop(key, None)
 
     # ===================================
     #  11. Miscellaneous Magic Methods
@@ -1325,8 +1329,14 @@ class SharedMemory:
         if key not in self._data:
             self._data[key] = deque(maxlen=self._max_versions)
         versions = self._data[key]
+        sizes = self._version_sizes.get(key)
+        in_step = sizes is not None and sizes.maxlen == versions.maxlen and len(sizes) == len(versions)
         versions.append(VersionedItem(timestamp=current_time, value=value))
-        self._refresh_key_size_locked(key)
+        if in_step:
+            sizes.append(self._calculate_size(value))
+            self._apply_key_size_locked(key, sum(sizes))
+        else:
+            self._refresh_key_size_locked(key)
         self._touch_access_locked(key, current_time)
 
     def _set_expiration_locked(self, key: Hashable, ttl: Optional[float], *, current_time: float) -> None:
@@ -1345,8 +1355,14 @@ class SharedMemory:
         self._access_log[key] = timestamp
 
     def _refresh_key_size_locked(self, key: Hashable) -> None:
+        """Measure every retained version of ``key`` again (load, resize, or first write)."""
+        versions = self._data.get(key) or ()
+        sizes = deque((self._calculate_size(version.value) for version in versions), maxlen=self._max_versions)
+        self._version_sizes[key] = sizes
+        self._apply_key_size_locked(key, sum(sizes))
+
+    def _apply_key_size_locked(self, key: Hashable, new_size: int) -> None:
         old_size = self._size_by_key.get(key, 0)
-        new_size = self._calculate_key_size_locked(key)
         self._size_by_key[key] = new_size
         self.current_memory += new_size - old_size
         self.current_memory = max(0, self.current_memory)
@@ -1358,6 +1374,7 @@ class SharedMemory:
         return sum(self._calculate_size(version.value) for version in versions)
 
     def _recalculate_memory_locked(self) -> None:
+        self._version_sizes = {}
         self._size_by_key = {key: self._calculate_key_size_locked(key) for key in self._data}
         self.current_memory = sum(self._size_by_key.values())
 
@@ -1481,6 +1498,11 @@ class SharedMemory:
         event_type: str,
         metadata: Optional[Mapping[str, Any]] = None,
     ) -> None:
+        callbacks = list(self.callbacks.get(str(key), []))
+        callbacks.extend(self._matching_subscribers_locked(str(key)))
+        callbacks.extend(self._matching_subscribers_locked("memory_events"))
+        if not callbacks:
+            return          # fingerprinting the whole value is only worth its cost when someone is listening
         event = {
             "event_type": event_type,
             "key": self._safe_key_repr(key),
@@ -1488,9 +1510,6 @@ class SharedMemory:
             "metadata": normalize_metadata(metadata or {}, drop_none=True),
             "value_fingerprint": stable_hash(value, length=16) if value is not None else None,
         }
-        callbacks = list(self.callbacks.get(str(key), []))
-        callbacks.extend(self._matching_subscribers_locked(str(key)))
-        callbacks.extend(self._matching_subscribers_locked("memory_events"))
         for callback in callbacks:
             self._dispatch_callback(callback, event)
 

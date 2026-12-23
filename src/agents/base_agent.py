@@ -769,6 +769,24 @@ class BaseAgent(abc.ABC):
     ) -> None:
         self._runtime_status.mark_degraded(channel, operation, error, retryable=retryable)
 
+    #: Set by the first :meth:`_begin_shutdown`; the lifecycle state cannot answer this (see there).
+    _shutdown_begun: bool = False
+
+    def _begin_shutdown(self) -> bool:
+        """Return True exactly once, for the call that has to release this agent's resources.
+
+        ``AgentFactory`` moves an instance to STOPPING before it calls ``shutdown()``. An agent that treated STOPPING as "already
+        shut down" therefore never closed its databases, threads or sessions when it was released.
+        """
+        with self._lock:
+            if self._shutdown_begun:
+                return False
+            self._shutdown_begun = True
+        if self._runtime_status.lifecycle not in {RuntimeLifecycle.STOPPING, RuntimeLifecycle.STOPPED}:
+            self._transition_runtime_lifecycle(RuntimeLifecycle.STOPPING)
+        self.operational_state = "stopping"
+        return True
+
     def _mark_runtime_recovered(self, channel: str, operation: str) -> None:
         self._runtime_status.mark_recovered(channel, operation)
 
@@ -1488,6 +1506,30 @@ class BaseAgent(abc.ABC):
         return fn(*args, **kwargs)
 
 
+    #: Operation names the default dispatcher understands. Agents with named operations override ``perform_task``.
+    _DISPATCH_OPERATIONS: ClassVar[Mapping[str, str]] = {
+        "predict": "predict",
+        "inference": "predict",
+        "infer": "predict",
+        "get_action": "get_action",
+        "action": "get_action",
+        "act": "act",
+    }
+
+    def _require_request_mapping(self, task_data: Any, fields: Iterable[str], *, operation: str = "perform_task") -> Mapping[str, Any]:
+        """Return ``task_data`` when it is a mapping using at least one field this agent understands, else raise.
+
+        Costly or state-changing defaults (training, evaluation) must never be triggered by a malformed or misrouted request.
+        """
+        accepted = frozenset(fields)
+        if not isinstance(task_data, Mapping):
+            raise BaseValidationError(f"{self.name} expects a mapping request, got {type(task_data).__name__}.",
+                                      component=self.name, operation=operation)
+        if accepted.isdisjoint(task_data):
+            raise BaseValidationError(f"{self.name} request uses none of its supported fields.", component=self.name,
+                                      operation=operation, details={"supported": sorted(accepted)})
+        return task_data
+
     def perform_task(self, task_data: Any) -> Any:
         context = None
         operation = None
@@ -1510,14 +1552,15 @@ class BaseAgent(abc.ABC):
         dispatch_order = list(self.DEFAULT_CAPABILITY_ORDER)
 
         if operation:
-            preferred = {
-                "predict": "predict",
-                "inference": "predict",
-                "infer": "predict",
-                "get_action": "get_action",
-                "action": "get_action",
-                "act": "act",
-            }.get(str(operation).strip().lower())
+            preferred = self._DISPATCH_OPERATIONS.get(str(operation).strip().lower())
+            if preferred is None:
+                # Falling back to predict() here would answer a request the agent does not support as if it had been done.
+                raise BaseValidationError(
+                    f"{self.name} does not support operation {str(operation)[:80]!r}.",
+                    component=self.name,
+                    operation="perform_task",
+                    details={"supported": sorted(self._DISPATCH_OPERATIONS)},
+                )
 
             if preferred:
                 dispatch_order = [

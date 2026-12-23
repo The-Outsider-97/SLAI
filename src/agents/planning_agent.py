@@ -11,7 +11,7 @@ import random
 import time
 
 from collections import defaultdict, deque
-from typing import Any as TypingAny, Callable, Deque, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
+from typing import Any as TypingAny, Callable, Deque, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
 from .base.utils.main_config_loader import load_global_config, get_config_section
 from .base_agent import BaseAgent
@@ -120,7 +120,7 @@ class PlanningAgent(BaseAgent):
         # Backward-compatible alias.  This is agent config, not planning subsystem config.
         self.planning_config = self.agent_config
 
-        self.shared_memory = shared_memory
+        self.shared_memory = shared_memory if shared_memory is not None else self.shared_memory
         self.agent_factory = agent_factory
 
         history_window = _coerce_int(self.agent_config.get("execution_history_window"), 100)
@@ -156,8 +156,8 @@ class PlanningAgent(BaseAgent):
         self.scheduler = DeadlineAwareScheduler()
         self.metrics = PlanningMetrics()
         self.heuristic_selector = HeuristicSelector()
-        self.safety_planner = SafetyPlanning()
         self.resource_monitor = ResourceMonitor()
+        self.safety_planner = SafetyPlanning(resource_monitor=self.resource_monitor)
         self.executor = PlanningExecutor()
         self.executor.agent = self
         self.probabilistic_planner = ProbabilisticPlanner()
@@ -1895,6 +1895,64 @@ class PlanningAgent(BaseAgent):
                     "ram": getattr(self.resource_monitor, "ram_usage", 0.0),
                 },
             )
+
+    OPERATIONS = ("status", "generate_plan", "run")
+
+    def perform_task(self, task_data: Any) -> Dict[str, TypingAny]:
+        """Dispatch ``status`` (the default for an empty request), ``generate_plan`` or ``run``.
+
+        ``goal`` is a :class:`Task`, or the name of a task registered with :meth:`register_task`. ``generate_plan`` only plans;
+        ``run`` also validates and executes the plan. Unknown requests are refused instead of being answered with the status.
+        """
+        if task_data is None:
+            return self.predict()
+        if isinstance(task_data, Task):
+            task_data = {"operation": "generate_plan", "goal": task_data}
+        if not isinstance(task_data, Mapping):
+            raise PlanningError(f"PlanningAgent expects a request mapping or a Task, got {type(task_data).__name__}")
+        operation = task_data.get("operation", "generate_plan" if "goal" in task_data else "status")
+        unknown = sorted(set(map(str, task_data)) - {"operation", "goal", "context", "governance_context"})
+        if operation not in self.OPERATIONS or unknown:
+            raise PlanningError(f"Unsupported PlanningAgent request; operations: {', '.join(self.OPERATIONS)}",
+                                context={"operation": str(operation)[:80], "unknown_fields": unknown[:20]})
+        if operation == "status":
+            return self.predict()
+        goal = task_data.get("goal")
+        if isinstance(goal, str):
+            goal = self.task_library.get(goal)
+        if not isinstance(goal, Task):
+            raise PlanningError("PlanningAgent needs 'goal': a Task or the name of a registered task",
+                                context={"registered": sorted(self.task_library)[:50]})
+        if operation == "run":
+            result = run_planning_cycle(self, goal)
+            if result:
+                state = str(dict(result.get("execution_result") or {}).get("status", "")).lower()
+                return {"status": "success" if state in {"success", "succeeded", "completed"} else "failed", "goal": goal.name, **result}
+            return {"status": "failed", "goal": goal.name, "error": str((self.last_error or {}).get("message", "planning cycle failed"))}
+        plan = self.generate_plan(goal)
+        if not plan:
+            return {"status": "failed", "goal": goal.name, "error": str((self.last_error or {}).get("message", "no executable plan"))}
+        return {"status": "success", "goal": goal.name, "plan_length": len(plan),
+                "plan": [{"id": task.id, "name": task.name, "dependencies": self._dependency_ids(task)} for task in plan]}
+
+    def shutdown(self) -> None:
+        """Stop the monitoring and auto-save threads this agent started and close its workflow store. Safe to call twice."""
+        errors: List[BaseException] = []
+        steps = [self.executor.stop_monitoring, self.resource_monitor.stop_monitoring]
+        for owner in (self.executor, self.safety_planner, self.heuristic_selector, self.probabilistic_planner):
+            stop = getattr(getattr(owner, "memory", None), "stop_auto_save", None)
+            if callable(stop):
+                steps.append(stop)
+        if self._revision_workflows is not None:
+            steps.append(self._revision_workflows.close)
+        for step in steps:
+            try:
+                step()
+            except Exception as exc:        # release everything that can be released, then report the first failure
+                errors.append(exc)
+        self._revision_workflows = None
+        if errors:
+            raise errors[0]
 
     def predict(self, state: Any = None) -> Dict[str, TypingAny]:
         return {

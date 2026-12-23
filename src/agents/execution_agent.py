@@ -113,7 +113,7 @@ class ExecutionAgent(BaseAgent):
                  ):
         super().__init__(shared_memory=shared_memory, agent_factory=agent_factory, config=config, checkpoint_manager=checkpoint_manager)
         self.adaptive_agent = None
-        self.shared_memory = shared_memory
+        self.shared_memory = shared_memory if shared_memory is not None else self.shared_memory
         self.agent_factory = agent_factory
 
         self.config = load_global_config()
@@ -716,11 +716,8 @@ class ExecutionAgent(BaseAgent):
 
     def shutdown(self) -> None:
         """Persist execution state and release agent-owned storage handles."""
-        lifecycle = self._runtime_status.lifecycle
-        if lifecycle in {RuntimeLifecycle.STOPPING, RuntimeLifecycle.STOPPED}:
+        if not self._begin_shutdown():
             return
-        self._transition_runtime_lifecycle(RuntimeLifecycle.STOPPING)
-        self.operational_state = "stopping"
         try:
             self.shared_memory.set(f"agent_state:{self.name}", self.state)
             if self._owns_execution_memory:

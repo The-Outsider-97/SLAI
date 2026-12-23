@@ -98,7 +98,7 @@ class LearningAgent(BaseAgent):
         )
         self._lock = RLock()
 
-        self.shared_memory = shared_memory
+        self.shared_memory = shared_memory if shared_memory is not None else self.shared_memory
         self.agent_factory = agent_factory
         self.config = load_global_config()
         self.learning_config: Dict[str, Any] = dict(get_config_section("learning_agent") or {})
@@ -124,6 +124,7 @@ class LearningAgent(BaseAgent):
 
         self.batch_size = coerce_int(self.learning_config.get("batch_size", 32), default=32, minimum=1)
         self.max_episode_steps = coerce_int(self.learning_config.get("max_episode_steps", 128), default=128, minimum=1)
+        self.max_train_seconds = coerce_float(self.learning_config.get("max_train_seconds", 900.0), default=900.0, minimum=0.1)
         self.max_eval_episodes = coerce_int(self.learning_config.get("max_eval_episodes", 3), default=3, minimum=1)
         self.recovery_trigger_threshold = coerce_int(self.learning_config.get("recovery_trigger_threshold", 3), default=3, minimum=1)
         self.task_embedding_dim = coerce_int(self.learning_config.get("task_embedding_dim", 256), default=256, minimum=1)
@@ -671,6 +672,10 @@ class LearningAgent(BaseAgent):
         so a single bad step never aborts an episode.
         """
         try:
+            # Learners whose ``train()`` is a complete training run expose the matching unit of work instead.
+            if callable(getattr(type(agent), "train_on_transition", None)):
+                return self._record_learner_loss(strategy, agent.train_on_transition(*transition))
+
             # Store transition
             if hasattr(agent, "store_transition"):
                 agent.store_transition(*transition)
@@ -691,10 +696,7 @@ class LearningAgent(BaseAgent):
                 if isinstance(raw_loss, (int, float)) and np.isfinite(raw_loss):
                     loss = float(raw_loss)
 
-            if loss is not None:
-                self.multi_task_learner.update_loss(strategy, loss)
-                self.performance_metrics["strategy_loss"][strategy] = loss
-                return loss
+            return self._record_learner_loss(strategy, loss)
 
         except LearningError as exc:
             logger.warning(
@@ -713,10 +715,28 @@ class LearningAgent(BaseAgent):
             )
         return None
 
+    def _record_learner_loss(self, strategy: str, loss: Optional[float]) -> Optional[float]:
+        if loss is None or not np.isfinite(loss):
+            return None
+        self.multi_task_learner.update_loss(strategy, float(loss))
+        self.performance_metrics["strategy_loss"][strategy] = float(loss)
+        return float(loss)
+
+    def _agent_learn_episode(self, strategy: str, agent: Any) -> Optional[float]:
+        """The learning step of a learner that updates once per episode (see ``train_after_episode``)."""
+        try:
+            return self._record_learner_loss(strategy, agent.train_after_episode())
+        except Exception as exc:  # noqa: BLE001 - same contract as _agent_learn_step: visible, never fatal to the episode
+            logger.warning("Episode learning step failed | strategy=%s | %s: %s", strategy, type(exc).__name__, exc)
+            self.error_history.append(
+                {"strategy": strategy, "error": str(exc), "error_type": type(exc).__name__, "timestamp": time.time()})
+            return None
+
     # ------------------------------------------------------------------
     # Episode runner
     # ------------------------------------------------------------------
-    def _run_episode(self, strategy: str, agent: Any, max_steps: int, seed: Optional[int], train: bool = True) -> Dict[str, Any]:
+    def _run_episode(self, strategy: str, agent: Any, max_steps: int, seed: Optional[int], train: bool = True,
+                     deadline: Optional[float] = None) -> Dict[str, Any]:
         """Execute one full episode and return a structured report.
 
         During training:
@@ -734,8 +754,14 @@ class LearningAgent(BaseAgent):
         skipped_updates = 0
         step_idx = 0
         t_start = monotonic_seconds()
+        out_of_time = False
+        learns_per_episode = train and callable(getattr(type(agent), "train_after_episode", None))
 
         for step_idx in range(max_steps):
+            if step_idx and deadline is not None and monotonic_seconds() >= deadline:
+                step_idx -= 1               # this step never ran
+                out_of_time = True
+                break
             state_arr = self._prepare_state_array(state)
             action_id = self._agent_action(agent, state_arr, explore=train)
             if action_id < 0:
@@ -749,13 +775,14 @@ class LearningAgent(BaseAgent):
             if train:
                 # Regression fix: this call was dropped in fb195fe0, after which train mode never updated any strategy learner
                 # (and still reported success).  The transition goes to the learner, which updates once its replay allows.
-                loss = self._agent_learn_step(strategy, agent, (state_arr, action_id, reward, next_arr, done))
-                if loss is not None:
-                    losses.append(loss)
-                    self.learner_update_count += 1
-                else:
-                    skipped_updates += 1
-                    self.learner_update_skips += 1
+                if not learns_per_episode:
+                    loss = self._agent_learn_step(strategy, agent, (state_arr, action_id, reward, next_arr, done))
+                    if loss is not None:
+                        losses.append(loss)
+                        self.learner_update_count += 1
+                    else:
+                        skipped_updates += 1
+                        self.learner_update_skips += 1
                 self.multi_task_learner.rebalance()
                 # StrategySelector is supervised only by validated external/evaluation
                 # evidence. Do not train it to reproduce its own previous decision.
@@ -770,6 +797,15 @@ class LearningAgent(BaseAgent):
 
             if done:
                 break
+
+        if learns_per_episode:
+            loss = self._agent_learn_episode(strategy, agent)
+            if loss is not None:
+                losses.append(loss)
+                self.learner_update_count += 1
+            else:
+                skipped_updates += 1
+                self.learner_update_skips += 1
 
         elapsed_ms = int((monotonic_seconds() - t_start) * 1000)
 
@@ -820,6 +856,7 @@ class LearningAgent(BaseAgent):
             "learner_update_skips": skipped_updates,
             "trained": bool(train and losses),
             "train_mode": train,
+            "stopped_by_time_budget": out_of_time,
             "elapsed_ms": elapsed_ms,
             "timestamp": utc_now().isoformat(),
         }
@@ -950,8 +987,15 @@ class LearningAgent(BaseAgent):
         episode_reports: List[Dict[str, Any]] = []
         per_episode_rewards: List[float] = []
         t_start = monotonic_seconds()
+        # One MAML or RSI step is itself a whole meta-iteration, so a step count alone does not bound the run.
+        budget = coerce_float(task_data.get("max_seconds", self.max_train_seconds), default=self.max_train_seconds, minimum=0.1)
+        deadline = t_start + budget
+        budget_exhausted = False
 
         for episode_idx in range(episodes):
+            if episode_idx and monotonic_seconds() >= deadline:
+                budget_exhausted = True
+                break
             probe_state = self._extract_state(self.env.reset(seed=seed))
             strategy, agent, trace = self._select_strategy(probe_state, metadata)
             report = self._run_episode(
@@ -960,14 +1004,16 @@ class LearningAgent(BaseAgent):
                 max_steps=max_steps,
                 seed=seed,
                 train=True,
+                deadline=deadline,
             )
             report["episode_index"] = episode_idx
             report["selection_trace"] = dict(trace)
             episode_reports.append(report)
             per_episode_rewards.append(report["episode_reward"])
             self._record_shared_memory(report, trace)
+            budget_exhausted = budget_exhausted or report["stopped_by_time_budget"]
 
-        self.training_iterations += episodes
+        self.training_iterations += len(episode_reports)
         self.last_training_time = utc_now()
 
         reward_summary = summarize_rewards(per_episode_rewards)
@@ -980,7 +1026,10 @@ class LearningAgent(BaseAgent):
             "trained": learner_updates > 0,  # True only if at least one learner optimisation step actually ran
             "learner_updates": learner_updates,
             "learner_update_skips": sum(int(r.get("learner_update_skips", 0)) for r in episode_reports),
-            "episodes": episodes,
+            "episodes": len(episode_reports),
+            "episodes_requested": episodes,
+            "time_budget_seconds": budget,
+            "time_budget_exhausted": budget_exhausted,
             "avg_reward": reward_summary["mean"],
             "reward_summary": reward_summary,
             "reports": episode_reports,
@@ -1247,6 +1296,9 @@ class LearningAgent(BaseAgent):
     # ------------------------------------------------------------------
     # Public interface
     # ------------------------------------------------------------------
+    #: Fields that identify a learning request; ``mode`` alone is enough, the others imply the default ``train`` mode.
+    REQUEST_FIELDS = ("mode", "episodes", "max_steps", "max_seconds", "seed", "task_metadata", "signal")
+
     def perform_task(self, task_data: Any) -> Dict[str, Any]:
         """Top-level dispatcher — entry point for all agent calls.
 
@@ -1264,13 +1316,15 @@ class LearningAgent(BaseAgent):
             - ``"mode"``          : str — one of the above modes.
             - ``"episodes"``      : int — number of episodes to run.
             - ``"max_steps"``     : int — step cap per episode.
+            - ``"max_seconds"``   : float — time budget of a training run (default ``learning_agent.max_train_seconds``).
             - ``"seed"``          : int | None — env reset seed.
             - ``"task_metadata"`` : dict — metadata passed to strategy selector.
         """
         if task_data is None:
-            task_data = {}
-        if not isinstance(task_data, dict):
-            task_data = {"payload": task_data}
+            task_data = {}          # documented default: one training cycle on the configured environment
+        else:
+            # A misrouted or malformed request must not start training.
+            task_data = dict(self._require_request_mapping(task_data, self.REQUEST_FIELDS))
 
         mode = str(task_data.get("mode", "train")).strip().lower()
 

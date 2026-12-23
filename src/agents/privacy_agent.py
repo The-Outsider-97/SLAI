@@ -108,7 +108,7 @@ class PrivacyAgent(BaseAgent):
             agent_factory=agent_factory,
             config=config,
         )
-        self.shared_memory = shared_memory or self.shared_memory
+        self.shared_memory = shared_memory if shared_memory is not None else self.shared_memory
         self.agent_factory = agent_factory
 
         self.config = load_global_config()

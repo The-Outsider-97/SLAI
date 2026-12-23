@@ -260,7 +260,7 @@ class CollaborationManager:
         self.max_concurrent_tasks = self.runtime_config.max_concurrent_tasks
         self.load_factor = self.runtime_config.load_factor
 
-        self.registry = registry or AgentRegistry(
+        self.registry = registry if registry is not None else AgentRegistry(
             shared_memory=self.shared_memory,
             auto_discover=self.runtime_config.auto_discover_agents,
             agent_factory=self.agent_factory,

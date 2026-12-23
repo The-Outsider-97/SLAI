@@ -202,7 +202,7 @@ class ReaderAgent(BaseAgent):
 
     def __init__(self, shared_memory, agent_factory, config: Optional[Mapping[str, Any]] = None) -> None:
         super().__init__(shared_memory=shared_memory, agent_factory=agent_factory)
-        self.shared_memory = shared_memory
+        self.shared_memory = shared_memory if shared_memory is not None else self.shared_memory
         self.agent_factory = agent_factory
 
         self.agent_config: Dict[str, Any] = dict(get_config_section("reader_agent") or {})

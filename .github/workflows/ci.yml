@@ -60,20 +60,18 @@ jobs:
 
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
         with:
           persist-credentials: false
 
+      - name: Fetch the pinned LSTP source
+        run: git submodule update --init --depth 1 model/LSTP
+
       - name: Install uv and Python
         uses: astral-sh/setup-uv@ae62891fec2bb8e7d6c99fc78c9fec3a63790f8d
-
         with:
           version: "0.11.33"
-          python-version: "3.10"
+          python-version: "3.12"
           enable-cache: true
-
-      - name: Provision pinned LSTP
-        run: python setup_lstp.py --no-install
 
       - name: Verify dependency lock
         run: uv lock --check
@@ -83,14 +81,23 @@ jobs:
 
       - name: Verify Python sources compile
         run: |
-          uv run python -m compileall -q src
-          uv run python -m compileall -q deployment
+          uv run python -m compileall -q src deployment
           uv run python -m py_compile slailm.py
-          uv run python -m py_compile setup_lstp.py
 
-      - name: Verify release invariant tests
+      - name: Build the SPT client its tests serve
+        working-directory: applications/spt
+        run: npm install --no-audit --no-fund && npm run build
+
+      - name: Verify the runtime contract of every registered agent
+        env:
+          SLAI_MODEL_SOURCE: local
+          SLAI_MODEL_OFFLINE: "1"
         run: |
-          uv run python -m pytest -q deployment/test
+          uv run python -m pytest -q tests/release
+
+      - name: Check the release evidence register
+        run: |
+          uv run python -m deployment.release_gate check
 
       - name: Verify coordination and factory contracts
         env:

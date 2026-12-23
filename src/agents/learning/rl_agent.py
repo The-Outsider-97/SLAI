@@ -388,11 +388,12 @@ class RLAgent:
             return random.choice(self.possible_actions)
         return self._strategy_action(state)
 
-    def select_action(self, state: Any) -> Any:
-        return self._epsilon_greedy(self._process_state(state))
+    def select_action(self, state: Any, explore: bool = True) -> Any:
+        processed = self._process_state(state)
+        return self._epsilon_greedy(processed) if explore else self._greedy_action(processed)
 
-    def act(self, state: Any) -> Any:
-        return self.select_action(state)
+    def act(self, state: Any, explore: bool = True) -> Any:
+        return self.select_action(state, explore=explore)
 
     def step(self, state: Any) -> Any:
         processed = self._process_state(state)
@@ -551,6 +552,10 @@ class RLAgent:
             new_q = old_q + self.learning_rate * td_error * e
             updated.append((s, a, new_q))
         return updated
+
+    def train_on_transition(self, state: Any, action: Any, reward: float, next_state: Any, done: bool) -> float:
+        """One Q(lambda) update from one environment step taken by an outer training loop. Returns ``|TD error|``."""
+        return abs(self.learn_transition(state, action, reward, next_state, done)["td_error"])
 
     def learn(self, next_state: Any, reward: float, done: bool) -> Optional[Dict[str, float]]:
         """Apply one Q(λ) update from the most recent (state, action)."""

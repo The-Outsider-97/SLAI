@@ -110,7 +110,7 @@ class LayoutTests(unittest.TestCase):
 
     def test_public_capabilities_are_the_documented_operations(self):
         public = {n for n, v in vars(PredictionAgent).items() if callable(v) and not n.startswith("_")}
-        self.assertEqual(public - CAPABILITIES, {"perform_task", "alternative_execute", "metrics_snapshot", "diagnostics", "shutdown"})
+        self.assertEqual(public - CAPABILITIES, {"perform_task", "alternative_execute", "metrics_snapshot", "diagnostics", "shutdown", "process_heartbeat"})
         self.assertTrue(CAPABILITIES <= public)
         self.assertFalse(any("bind" in n or "approve" in n or "register" in n for n in public))
         self.assertTrue(callable(bind_trusted_runtime))

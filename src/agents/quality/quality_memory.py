@@ -1062,12 +1062,21 @@ class QualityMemory:
                 context={"storage_dir": str(self._storage_dir)},
             ) from exc
 
+    def _open_sqlite_store(self) -> SqliteQualityStore:
+        """Open the database, creating it only when there is no earlier Quality Memory whose records would be left behind."""
+        if self._sqlite_file.exists() or self._state_file.exists() or self._journal_file.exists():
+            return SqliteQualityStore(self._sqlite_file)        # refuses an unmigrated legacy state
+        store = SqliteQualityStore(self._sqlite_file, create=True)
+        store.set_meta("migration_complete", "1")
+        logger.info("Quality Memory SQLite created | file=%s", self._sqlite_file)
+        return store
+
     def _bootstrap_from_disk(self) -> None:
         if self.backend == "memory":
             return
 
         if self.backend == "sqlite":
-            self._sqlite_store = SqliteQualityStore(self._sqlite_file)
+            self._sqlite_store = self._open_sqlite_store()
             with self._lock:
                 self._load_sqlite_hot_state()
             logger.info("Quality Memory SQLite WAL restored from %s", self._sqlite_file)

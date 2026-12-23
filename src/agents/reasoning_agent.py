@@ -1808,7 +1808,8 @@ class ReasoningAgent(BaseAgent):
             )
 
         payload = dict(task_data)
-        task_type = str(payload.get("task_type", "forward_chaining")).strip().lower()
+        # ``operation`` is the name every other agent uses; an unsupported one must not fall through to the default.
+        task_type = str(payload.get("task_type", payload.get("operation", "forward_chaining"))).strip().lower()
         supported = {
             "add_fact",
             "validate_fact",

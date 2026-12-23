@@ -35,6 +35,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping
 from typing import Any, Dict, Optional
 
+from .base.utils.base_errors import BaseStateError
 from .base.utils.config_contract import ConfigContractError, assert_valid_config_contract
 from .base.utils.main_config_loader import get_config_section, load_global_config
 from .base_agent import BaseAgent
@@ -42,7 +43,7 @@ from .prediction.prediction_engine import PredictionEngine
 from .prediction.prediction_types import RuntimeLimits
 from .prediction.utils.prediction_errors import (PredictionAuthorizationError, PredictionConfigurationError,
                                                 PredictionDependencyError, PredictionError, PredictionValidationError)
-from .runtime_contracts import RuntimeLifecycle
+from .runtime_contracts import RuntimeContractViolation, RuntimeLifecycle
 from logs.logger import PrettyPrinter, get_logger  # pyright: ignore[reportMissingImports]
 
 
@@ -404,26 +405,26 @@ class PredictionAgent(BaseAgent):
         }
 
     def shutdown(self) -> None:
-        lifecycle = self._runtime_status.lifecycle
-        if lifecycle in {RuntimeLifecycle.STOPPING, RuntimeLifecycle.STOPPED}:
+        if not self._begin_shutdown():
             return
-        self.transition_runtime_lifecycle(RuntimeLifecycle.STOPPING)
-        self.operational_state = "stopping"
         self.transition_runtime_lifecycle(RuntimeLifecycle.STOPPED)
         self.operational_state = "stopped"
         logger.info("PredictionAgent stopped | agent_id=%s", self.agent_id)
 
     def process_heartbeat(self, heartbeat: Dict[str, Any]) -> None:
-        """Heartbeat from the host; update the agent's runtime status."""
+        """Heartbeat from the host; may report this agent active or degraded, never stop or fail it."""
         if not isinstance(heartbeat, Mapping):
             logger.warning("PredictionAgent heartbeat is not a mapping | type=%s", type(heartbeat).__name__)
             return
         lifecycle = heartbeat.get("lifecycle")
-        if isinstance(lifecycle, (RuntimeLifecycle, str)):
+        if isinstance(lifecycle, str):
             try:
-                self.transition_runtime_lifecycle(lifecycle)
-            except BaseException as exc:
-                logger.warning("PredictionAgent ignored invalid heartbeat lifecycle | value=%s | type=%s", lifecycle, type(exc).__name__)
+                requested = RuntimeLifecycle(lifecycle)
+                if requested not in (RuntimeLifecycle.ACTIVE, RuntimeLifecycle.DEGRADED):
+                    raise ValueError("stopping an agent belongs to its owner")
+                self.transition_runtime_lifecycle(requested)
+            except (ValueError, RuntimeContractViolation, BaseStateError) as exc:
+                logger.warning("PredictionAgent ignored heartbeat lifecycle | value=%.40s | type=%s", lifecycle, type(exc).__name__)
 
 
 def _engine_of(agent: PredictionAgent) -> PredictionEngine:

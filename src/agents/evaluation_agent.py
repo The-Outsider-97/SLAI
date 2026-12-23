@@ -1749,10 +1749,29 @@ class EvaluationAgent(BaseAgent):
                 "error_type": type(exc).__name__, "execution": "not_executed",
             }
 
+    #: Evidence a lightweight evaluation can be computed from.
+    EVIDENCE_FIELDS = (
+        "predictions",
+        "expected_outputs",
+        "probabilities",
+        "safety_incidents",
+        "safety_result",
+        "resource_result",
+        "agent_performance_metrics",
+        "control_loop_execution",
+    )
+
     def perform_task(self, task_data: Any) -> Any:
         """Route ``independent_comparison``; every other task keeps the BaseAgent capability dispatch."""
-        if isinstance(task_data, Mapping) and task_data.get("operation") == "independent_comparison":
-            return self._independent_comparison(task_data.get("payload"))
+        if isinstance(task_data, Mapping):
+            operation = task_data.get("operation")
+            if operation == "independent_comparison":
+                return self._independent_comparison(task_data.get("payload"))
+            if operation == "generate_tests":
+                return self.generate_tests(task_data)
+        if task_data is None or (isinstance(task_data, Mapping) and not task_data):
+            return self.predict(None)       # health telemetry only; nothing is evaluated
+        self._require_request_mapping(task_data, self.EVIDENCE_FIELDS + ("operation", "task_data", "input_data", "payload"))
         return super().perform_task(task_data)
 
     def evaluate_independently(self, records: Sequence[Mapping[str, Any]], *, profile: str,
@@ -1800,16 +1819,7 @@ class EvaluationAgent(BaseAgent):
                     "persist_results": False,
                 }
                 if isinstance(state, Mapping):
-                    for key in (
-                        "predictions",
-                        "expected_outputs",
-                        "probabilities",
-                        "safety_incidents",
-                        "safety_result",
-                        "resource_result",
-                        "agent_performance_metrics",
-                        "control_loop_execution",
-                    ):
+                    for key in self.EVIDENCE_FIELDS:
                         if key in state:
                             lightweight_params[key] = state[key]
 

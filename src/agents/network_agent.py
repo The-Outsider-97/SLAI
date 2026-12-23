@@ -107,7 +107,7 @@ class NetworkAgent(BaseAgent):
 
     def __init__(self, shared_memory, agent_factory, config=None, **kwargs):
         super().__init__(shared_memory=shared_memory, agent_factory=agent_factory, config=config)
-        self.shared_memory = shared_memory or self.shared_memory
+        self.shared_memory = shared_memory if shared_memory is not None else self.shared_memory
         self.agent_factory = agent_factory
 
         # Keep config handling pattern intact while allowing runtime overrides.

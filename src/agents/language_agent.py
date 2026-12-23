@@ -217,7 +217,7 @@ class LanguageAgent(BaseAgent):
         self.language_config: Dict[str, Any] = dict(get_config_section("language_agent") or {})
         if config:
             self.language_config.update(dict(config))
-        self.shared_memory = shared_memory
+        self.shared_memory = shared_memory if shared_memory is not None else self.shared_memory
         self.agent_factory = agent_factory
         self.pipeline_history: Deque[Dict[str, Any]] = deque(maxlen=coerce_int(self.language_config.get("history_limit"), default=200, minimum=1))
         self.stage_failures: Counter[str] = Counter()
@@ -331,6 +331,8 @@ class LanguageAgent(BaseAgent):
                 required = self.lantra_required if name == "lantra" else self.fail_on_missing_required_component
                 if required:
                     raise
+                # Runs on without this component, but reports it: health is degraded and neural operations refuse.
+                self._mark_runtime_degraded("model" if name == "lantra" else "component", f"initialize.{name}", exc)
         if not hasattr(self, "safety_guard"):
             self.safety_guard = SafetyGuard()
         if not hasattr(self, "dialogue_context"):
@@ -778,8 +780,8 @@ class LanguageAgent(BaseAgent):
                 if isinstance(value, str):
                     metadata = {str(k): v for k, v in input_data.items() if k not in {key, "session_id"}}
                     return value, input_data.get("session_id"), metadata
-            return str(dict(input_data)), input_data.get("session_id"), {}
-        return str(input_data), None, {}
+        raise LanguageAgentRuntimeError(
+            "LanguageAgent needs text: a string, or a mapping with 'text', 'query', 'input', 'message', 'content' or 'payload'.")
 
     def _normalize_stage_name(self, stage: Any) -> str:
         value = str(stage or "").strip()

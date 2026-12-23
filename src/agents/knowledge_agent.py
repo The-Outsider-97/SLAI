@@ -24,10 +24,12 @@ import time
 import numpy as np # type: ignore
 
 from collections import Counter, defaultdict, deque
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Callable
 
+from .base.utils.base_errors import BaseValidationError
 from .base.utils.main_config_loader import load_global_config, get_config_section
 from .base_agent import BaseAgent
 from .runtime_contracts import RuntimeLifecycle
@@ -65,7 +67,7 @@ class KnowledgeAgent(BaseAgent):
                  monitor: Optional[Any] = None, orchestrator: Optional[Any] = None,
                  runtime_metrics: Optional[Any] = None ):
         super().__init__(shared_memory=shared_memory, agent_factory=agent_factory, config=config)
-        self.shared_memory = shared_memory
+        self.shared_memory = shared_memory if shared_memory is not None else self.shared_memory
         self.agent_factory = agent_factory
         self.config = load_global_config()
         self.knowledge_config = get_config_section('knowledge_agent') or {}
@@ -120,6 +122,7 @@ class KnowledgeAgent(BaseAgent):
         )
         self.rule_engine = rule_engine if rule_engine is not None else self._create_rule_engine()
         self.governor = governor
+        self._owns_governor = governor is None
         if self.governor is None:
             self.governor = self._initialize_governance()
         self._owns_synchronizer = synchronizer is None
@@ -638,12 +641,19 @@ class KnowledgeAgent(BaseAgent):
         return " ".join(sorted(expanded))
 
     def predict(self, state: Any = None) -> Dict[str, Any]:
-        query = "" if state is None else str(state)
+        """Answer a text query, given directly or as ``{"query": ...}`` (``text`` is accepted too), with its best match."""
+        query = state
+        if isinstance(state, Mapping):
+            query = state.get("query", state.get("text"))
+        if not isinstance(query, str) or not query.strip():
+            raise BaseValidationError("KnowledgeAgent needs a non-empty text query.", component=self.name, operation="predict",
+                                      details={"received": type(query).__name__})
         results = self.retrieve(query, k=1)
         if not results:
-            return {"top_result": "No results found", "confidence_score": 0.0, "document_id": None}
+            return {"status": "no_match", "top_result": "No results found", "confidence_score": 0.0, "document_id": None}
         score, doc = results[0]
         return {
+            "status": "success",
             "top_result": doc.get("text", ""),
             "confidence_score": float(score),
             "document_id": doc.get("doc_id"),
@@ -1462,11 +1472,8 @@ class KnowledgeAgent(BaseAgent):
         return report
 
     def shutdown(self) -> None:
-        lifecycle = self._runtime_status.lifecycle
-        if lifecycle in {RuntimeLifecycle.STOPPING, RuntimeLifecycle.STOPPED}:
+        if not self._begin_shutdown():
             return
-        self._transition_runtime_lifecycle(RuntimeLifecycle.STOPPING)
-        self.operational_state = "stopping"
         try:
             if self._owns_orchestrator:
                 self.orchestrator.stop()
@@ -1475,6 +1482,10 @@ class KnowledgeAgent(BaseAgent):
             logger.warning("Knowledge orchestrator shutdown is degraded: %s", exc)
         finally:
             try:
+                if self._owns_monitor and hasattr(self.monitor, "stop_monitoring"):
+                    self.monitor.stop_monitoring()
+                if self._owns_governor and hasattr(self.governor, "stop_monitoring"):
+                    self.governor.stop_monitoring()
                 self._query_executor.shutdown(wait=False, cancel_futures=True)
             finally:
                 self.operational_state = "stopped"

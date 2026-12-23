@@ -341,12 +341,15 @@ class NeuralNetwork(nn.Module):
         self.use_dueling = coerce_bool(self.nn_config.get("dueling", False))
 
         if self.use_dueling:
-            # Last hidden dimension feeds into both V and A streams
+            # The last hidden layer feeds a value head V and an advantage head A; the output is V + A - mean(A).
+            # They take the place of the last weight matrix, which stays allocated (and untrained) so that weight
+            # dictionaries keep one entry per layer.
             shared_dim = self.layer_dims[-2]
-            self.W_val = nn.Parameter(torch.empty((shared_dim, 1), device=target_device, dtype=self.dtype), requires_grad=False)
-            self.b_val = nn.Parameter(torch.zeros(1, device=target_device, dtype=self.dtype), requires_grad=False)
-            self.W_adv = nn.Parameter(torch.empty((shared_dim, self.output_dim), device=target_device, dtype=self.dtype), requires_grad=False)
-            self.b_adv = nn.Parameter(torch.zeros(self.output_dim, device=target_device, dtype=self.dtype), requires_grad=False)
+            head_device = self.device_override or (torch.device(target_device) if target_device is not None else torch.device("cpu"))
+            self.W_val = nn.Parameter(torch.zeros((shared_dim, 1), device=head_device, dtype=self.dtype), requires_grad=False)
+            self.b_val = nn.Parameter(torch.zeros(1, device=head_device, dtype=self.dtype), requires_grad=False)
+            self.W_adv = nn.Parameter(torch.zeros((shared_dim, self.output_dim), device=head_device, dtype=self.dtype), requires_grad=False)
+            self.b_adv = nn.Parameter(torch.zeros(self.output_dim, device=head_device, dtype=self.dtype), requires_grad=False)
 
         if self.weight_init not in self.SUPPORTED_WEIGHT_INITS:
             raise InvalidConfigError("Unsupported neural network weight_init", config_key="neural_network.weight_init", received_value=self.weight_init)
@@ -452,19 +455,44 @@ class NeuralNetwork(nn.Module):
             fan_in, fan_out = self.layer_dims[i], self.layer_dims[i + 1]
             activation_name = self.hidden_activation_name if i < self.num_layers - 1 else self.output_activation_name
             weight = torch.empty((fan_in, fan_out), device=target_device, dtype=self.dtype)
-            if self.weight_init == "zeros":
-                nn.init.zeros_(weight)
-            elif self.weight_init == "normal":
-                nn.init.normal_(weight, mean=0.0, std=0.02)
-            elif self.weight_init == "orthogonal":
-                nn.init.orthogonal_(weight)
-            elif self.weight_init == "kaiming" or (self.weight_init == "auto" and activation_name in {"relu", "leaky_relu"}):
-                nn.init.kaiming_uniform_(weight, nonlinearity="relu")
-            else:
-                nn.init.xavier_uniform_(weight)
+            self._fill_weight(weight, activation_name)
             bias = torch.zeros(fan_out, device=target_device, dtype=self.dtype)
             self.Ws.append(nn.Parameter(weight, requires_grad=False))
             self.bs.append(nn.Parameter(bias, requires_grad=False))
+        if self.use_dueling:
+            for head in (self.W_val, self.W_adv):
+                self._fill_weight(head, self.output_activation_name)
+
+    def _fill_weight(self, weight: torch.Tensor, activation_name: str) -> None:
+        if self.weight_init == "zeros":
+            nn.init.zeros_(weight)
+        elif self.weight_init == "normal":
+            nn.init.normal_(weight, mean=0.0, std=0.02)
+        elif self.weight_init == "orthogonal":
+            nn.init.orthogonal_(weight)
+        elif self.weight_init == "kaiming" or (self.weight_init == "auto" and activation_name in {"relu", "leaky_relu"}):
+            nn.init.kaiming_uniform_(weight, nonlinearity="relu")
+        else:
+            nn.init.xavier_uniform_(weight)
+
+    def _trained_parameters(self) -> Tuple[List[torch.Tensor], List[torch.Tensor]]:
+        """Weights and biases in the order of ``dWs`` / ``dBs``: every layer, then the dueling heads."""
+        weights, biases = list(self.Ws), list(self.bs)
+        if self.use_dueling:
+            weights += [self.W_val, self.W_adv]
+            biases += [self.b_val, self.b_adv]
+        return weights, biases
+
+    def _regularized_weights(self) -> List[torch.Tensor]:
+        return [*list(self.Ws)[:-1], self.W_val, self.W_adv] if self.use_dueling else list(self.Ws)
+
+    def _output_logits(self, features: torch.Tensor) -> torch.Tensor:
+        """Final linear transform: the plain last layer, or the combined dueling heads."""
+        if not self.use_dueling:
+            return features @ self.Ws[-1] + self.bs[-1]
+        value = features @ self.W_val + self.b_val
+        advantage = features @ self.W_adv + self.b_adv
+        return value + advantage - advantage.mean(dim=-1, keepdim=True)
 
     def _prepare_input(self, X: TensorLike) -> Tuple[torch.Tensor, bool]:
         # Convert input to tensor on the correct device/dtype
@@ -515,15 +543,12 @@ class NeuralNetwork(nn.Module):
         self._cache = {"inputs": X, "layer_outputs": []}
         current_a = X
         
-        # If dueling is enabled, share all layers except the final output projection
-        num_shared_layers = self.num_layers - 1 if self.use_dueling else self.num_layers
-        
-        for i in range(num_shared_layers):
-            z = current_a @ self.Ws[i] + self.bs[i]
+        for i in range(self.num_layers):
+            z = current_a @ self.Ws[i] + self.bs[i] if i < self.num_layers - 1 else self._output_logits(current_a)
             if self.nan_guard:
                 _ensure_finite_tensor(z, f"layer_{i}_pre_activation")
             
-            # Hidden layers use hidden activations; the final shared layer (if not dueling) uses output activation
+            # Hidden layers use hidden activations; the final layer uses the output activation
             activation = self.hidden_activations[i] if i < self.num_layers - 1 else self.output_activation
             current_a = activation.forward(z)
             
@@ -531,24 +556,14 @@ class NeuralNetwork(nn.Module):
                 _ensure_finite_tensor(current_a, f"layer_{i}_activation")
             self._cache["layer_outputs"].append({"z": z, "a": current_a})
     
-        if self.use_dueling:
-            # current_a contains the shared features from the penultimate layer
-            val = current_a @ self.W_val + self.b_val
-            adv = current_a @ self.W_adv + self.b_adv
-            
-            # Dueling combination formula with mean centering[cite: 1]
-            q_values = val + (adv - adv.mean(dim=-1, keepdim=True))
-            self._cache["dueling"] = {"val": val, "adv": adv, "features": current_a}
-            return q_values.squeeze(0) if squeezed else q_values
-        else:
-            return current_a.squeeze(0) if squeezed else current_a  # type: ignore
+        return current_a.squeeze(0) if squeezed else current_a  # type: ignore
 
     def predict_logits(self, X: TensorLike) -> torch.Tensor:
         X, squeezed = self._prepare_input(X)
         current_a = X
         logits = None
         for i in range(self.num_layers):
-            z = current_a @ self.Ws[i] + self.bs[i]
+            z = current_a @ self.Ws[i] + self.bs[i] if i < self.num_layers - 1 else self._output_logits(current_a)
             logits = z
             current_a = self.hidden_activations[i].forward(z) if i < self.num_layers - 1 else self.output_activation.forward(z)
         if logits is None:
@@ -558,9 +573,9 @@ class NeuralNetwork(nn.Module):
     def regularization_penalty(self) -> torch.Tensor:
         penalty = torch.zeros((), device=self.device, dtype=self.dtype)
         if self.l1_lambda > 0.0:
-            penalty = penalty + self.l1_lambda * sum(W.abs().sum() for W in self.Ws)
+            penalty = penalty + self.l1_lambda * sum(W.abs().sum() for W in self._regularized_weights())
         if self.l2_lambda > 0.0:
-            penalty = penalty + 0.5 * self.l2_lambda * sum(W.pow(2).sum() for W in self.Ws)
+            penalty = penalty + 0.5 * self.l2_lambda * sum(W.pow(2).sum() for W in self._regularized_weights())
         return penalty
 
     def compute_loss(self, y_pred_output: torch.Tensor, y_true: torch.Tensor) -> torch.Tensor:
@@ -580,8 +595,9 @@ class NeuralNetwork(nn.Module):
         if not self._cache.get("layer_outputs"):
             raise TrainingError("backward requires a forward pass first")
         m = max(int(y_true.shape[0] if y_true.ndim > 0 else 1), 1)
-        self.dWs = [torch.zeros_like(W) for W in self.Ws]
-        self.dBs = [torch.zeros_like(b) for b in self.bs]
+        weights, biases = self._trained_parameters()
+        self.dWs = [torch.zeros_like(W) for W in weights]
+        self.dBs = [torch.zeros_like(b) for b in biases]
 
         final_cache = self._cache["layer_outputs"][-1]
         if isinstance(self.loss_fn, CrossEntropyLoss):
@@ -592,16 +608,28 @@ class NeuralNetwork(nn.Module):
 
         for i in reversed(range(self.num_layers)):
             a_prev = self._cache["inputs"] if i == 0 else self._cache["layer_outputs"][i - 1]["a"]
-            self.dWs[i] = a_prev.T @ delta
-            self.dBs[i] = torch.sum(delta, dim=0)
-            if self.l2_lambda > 0.0:
-                self.dWs[i] += self.l2_lambda * self.Ws[i]
-            if self.l1_lambda > 0.0:
-                self.dWs[i] += self.l1_lambda * torch.sign(self.Ws[i])
-            if i > 0:
+            if self.use_dueling and i == self.num_layers - 1:
+                # d(V + A - mean A): the value head sees the summed error, the advantage head the centred one.
+                delta_val = delta.sum(dim=-1, keepdim=True)
+                delta_adv = delta - delta.mean(dim=-1, keepdim=True)
+                for slot, head, head_delta in ((self.num_layers, self.W_val, delta_val), (self.num_layers + 1, self.W_adv, delta_adv)):
+                    self.dWs[slot] = self._with_penalty_gradient(a_prev.T @ head_delta, head)
+                    self.dBs[slot] = torch.sum(head_delta, dim=0)
+                da_prev = delta_val @ self.W_val.T + delta_adv @ self.W_adv.T
+            else:
+                self.dWs[i] = self._with_penalty_gradient(a_prev.T @ delta, self.Ws[i])
+                self.dBs[i] = torch.sum(delta, dim=0)
                 da_prev = delta @ self.Ws[i].T
+            if i > 0:
                 prev_z = self._cache["layer_outputs"][i - 1]["z"]
                 delta = _activation_backward(self.hidden_activations[i - 1], prev_z, da_prev)
+
+    def _with_penalty_gradient(self, gradient: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
+        if self.l2_lambda > 0.0:
+            gradient = gradient + self.l2_lambda * weight
+        if self.l1_lambda > 0.0:
+            gradient = gradient + self.l1_lambda * torch.sign(weight)
+        return gradient
 
     def _global_grad_norm(self) -> torch.Tensor:
         total = torch.zeros((), device=self.device, dtype=self.dtype)
@@ -628,7 +656,8 @@ class NeuralNetwork(nn.Module):
         if not self.dWs or not self.dBs:
             raise TrainingError("No gradients available. Call backward() before update_parameters().")
         with torch.no_grad():
-            self.optimizer.step(self.Ws, self.bs, self.dWs, self.dBs)
+            weights, biases = self._trained_parameters()
+            self.optimizer.step(weights, biases, self.dWs, self.dBs)
 
     def train_step(self, X_batch: TensorLike, y_batch: TensorLike) -> float:
         step_start = time.perf_counter()
@@ -670,14 +699,27 @@ class NeuralNetwork(nn.Module):
         return self.predict(X, return_probabilities=True)
 
     def get_weights(self) -> Dict[str, List[torch.Tensor]]:
-        return {"Ws": [W.detach().clone() for W in self.Ws], "bs": [b.detach().clone() for b in self.bs]}
+        weights = {"Ws": [W.detach().clone() for W in self.Ws], "bs": [b.detach().clone() for b in self.bs]}
+        if self.use_dueling:
+            weights["heads"] = [head.detach().clone() for head in (self.W_val, self.b_val, self.W_adv, self.b_adv)]
+        return weights
 
     def set_weights(self, weights_dict: Mapping[str, List[torch.Tensor]]) -> None:
         if "Ws" not in weights_dict or "bs" not in weights_dict:
             raise CheckpointError("<memory>", operation="load", message="weights_dict must contain 'Ws' and 'bs'")
         if len(weights_dict["Ws"]) != self.num_layers or len(weights_dict["bs"]) != self.num_layers:
             raise CheckpointError("<memory>", operation="load", message="Weight/bias layer count mismatch")
+        heads = weights_dict.get("heads")
+        own_heads = (self.W_val, self.b_val, self.W_adv, self.b_adv) if self.use_dueling else ()
+        if len(heads or ()) != len(own_heads):
+            raise CheckpointError("<memory>", operation="load", message=(
+                "dueling heads are missing: these weights come from a network without them, or were saved by a version that lost them"
+                if own_heads else "these weights belong to a dueling network"))
+        if any(tuple(new.shape) != tuple(own.shape) for new, own in zip(heads or (), own_heads)):
+            raise CheckpointError("<memory>", operation="load", message="Dueling head shape mismatch")
         with torch.no_grad():
+            for own, new in zip(own_heads, heads or ()):
+                own.copy_(new.to(device=self.device, dtype=self.dtype))
             for i, (W_new, b_new) in enumerate(zip(weights_dict["Ws"], weights_dict["bs"])):
                 W_new = W_new.to(device=self.device, dtype=self.dtype)
                 b_new = b_new.to(device=self.device, dtype=self.dtype)
@@ -711,17 +753,19 @@ class NeuralNetwork(nn.Module):
             "gradient_explosion_threshold": self.gradient_explosion_threshold,
             "weight_init": self.weight_init,
             "nan_guard": self.nan_guard,
+            "dueling": self.use_dueling,
         }
 
     def diagnostics(self) -> Dict[str, Any]:
-        weight_norm = math.sqrt(sum(float(W.detach().pow(2).sum().item()) for W in self.Ws))
-        bias_norm = math.sqrt(sum(float(b.detach().pow(2).sum().item()) for b in self.bs))
+        weights, biases = self._trained_parameters()
+        weight_norm = math.sqrt(sum(float(W.detach().pow(2).sum().item()) for W in weights))
+        bias_norm = math.sqrt(sum(float(b.detach().pow(2).sum().item()) for b in biases))
         return {
             "config": self.get_config(),
             "device": str(self.device),
             "dtype": str(self.dtype),
             "num_layers": self.num_layers,
-            "parameter_count": int(sum(W.numel() + b.numel() for W, b in zip(self.Ws, self.bs))),
+            "parameter_count": int(sum(W.numel() + b.numel() for W, b in zip(weights, biases))),
             "weight_norm": weight_norm,
             "bias_norm": bias_norm,
             "training_steps": self.training_steps,

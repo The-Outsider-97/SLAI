@@ -793,6 +793,13 @@ class RSIAgent:
     
         return float(episode_reward), float(np.mean(losses)) if losses else 0.0
 
+    def train_on_transition(self, state: Any, action: int, reward: float, next_state: Any, done: bool) -> Optional[float]:
+        """Remember one environment step and run one gradient step on replay. Returns the loss, or ``None`` during warm-up."""
+        self.remember(state, action, reward, next_state, done)
+        before = self.total_gradient_steps
+        _, loss = self._optimise_from_batch()
+        return loss if self.total_gradient_steps > before else None
+
     def learn_step(self, experience_batch: Iterable[ExperienceLike]) -> Tuple[float, float]:
         for exp in experience_batch:
             transition = self._coerce_transition(exp)

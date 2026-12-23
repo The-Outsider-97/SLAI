@@ -39,6 +39,8 @@ pynvml
 pypdf
 pyperclip
 pytest
+pytest-timeout
+hypothesis
 PyQt5
 pyyaml>=6.0
 rdflib

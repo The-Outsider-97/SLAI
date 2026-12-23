@@ -458,7 +458,7 @@ class NLUEngine:
     def __init__(self, wordlist_instance: Optional[Wordlist] = None, *, nlp_engine: Optional["NLPEngine"] = None, tokenizer: Optional[Any] = None, transformer: Optional[Any] = None, memory: Optional[Any] = None, semantic_runtime: Optional[Any] = None) -> None:
         self.config = load_global_config()
         self.nlu_config = get_config_section("nlu") or {}
-        self.wordlist = wordlist_instance or Wordlist()
+        self.wordlist = wordlist_instance if wordlist_instance is not None else Wordlist()
         self.nlp_engine = nlp_engine
         self.tokenizer = tokenizer
         self.transformer = transformer
