@@ -1,2 +1,0 @@
-/* The look comes from the shared start-up screen (startup/loader.css). A dialog shown without showModal() has no backdrop, so the page itself carries its colour. */
-html, body { height: 100%; margin: 0; background: #121318; }
