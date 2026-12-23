@@ -543,7 +543,7 @@ items:
     status: OPEN
     evidence:
     - src/full_system_benchmark.py
-    finding: Not run in this round.
+    finding: 'Does not run on a GitHub checkout: it needs train_lantra.py and a LANTRA checkpoint, which are kept on the training machine.'
   '08.05':
     title: Compatibility and native formats
     priority: P0
