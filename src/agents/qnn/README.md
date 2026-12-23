@@ -99,6 +99,7 @@ check. Circuit tests separately require unitary evolution to preserve norm.
 | Mode | Required fields | Result |
 |---|---|---|
 | `infer` | `input_sequences` | output states, Born probabilities, norm error |
+| `infer`, `evaluate` with `shots` | also `shots` (1 to 10,000,000), optional `seed` | `measurements`: how often each outcome was read, qubit 0 first; the seed used |
 | `evaluate` | `input_sequences`, `target_outputs` | inference evidence plus `loss` and state fidelity |
 | `train` | evaluation fields, optional positive `steps` | updated parameters, loss, fidelity, gradient norm and variance |
 

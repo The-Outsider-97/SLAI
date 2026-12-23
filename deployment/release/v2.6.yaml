@@ -26,8 +26,17 @@ items:
     status: IN PROGRESS
     evidence:
     - tests/release/test_agent_runtime_contract.py
-    finding: Unknown operations and malformed requests are refused by every agent; Adaptive, Learning, Evaluation, Knowledge, Language,
-      Planning, Reasoning and BaseAgent dispatch were fixed.
+    - tests/release/test_orchestrator_v26.py
+    - tests/release/test_collaborative_v26.py
+    - tests/release/test_science_agents_v26.py
+    - tests/release/test_simulation_v26.py
+    - tests/release/test_verification_v26.py
+    - tests/release/test_animation_v26.py
+    - tests/release/test_software_v26.py
+    - tests/release/test_alignment_v26.py
+    - tests/release/test_perception_v26.py
+    finding: Unknown operations and malformed requests are refused by every agent; a risk that is no number, missing decisions, non-unitary
+      gates and wrong units are refused instead of guessed.
     next: Versioned schemas and fuzzing for the older agents.
   '01.03':
     title: Domain correctness
@@ -35,8 +44,17 @@ items:
     status: IN PROGRESS
     evidence:
     - tests/release/test_learning_really_learns.py
-    finding: Neural-network gradients checked against numerical differentiation.
-    next: Reference cases per agent; not reviewed in this round.
+    - tests/release/test_prediction_v26.py
+    - tests/release/test_science_agents_v26.py
+    - tests/release/test_simulation_v26.py
+    - tests/release/test_verification_v26.py
+    - tests/release/test_animation_v26.py
+    - tests/release/test_software_v26.py
+    - tests/release/test_alignment_v26.py
+    - tests/release/test_perception_v26.py
+    finding: Simulation, STEM, QNN, Verification, Animation, Software, Alignment, Prediction and Learning are compared with independent
+      answers (closed forms, SciPy, exhaustive search, programs run before and after a patch).
+    next: Reference cases for the remaining agents.
   '01.04':
     title: Goal and authority discipline
     priority: P0
@@ -49,11 +67,28 @@ items:
   '01.05':
     title: Intelligent method selection
     priority: P1
-    status: OPEN
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_handler_v26.py
+    - tests/release/test_prediction_v26.py
+    finding: The Handler tries the next fitting strategy instead of using up its attempts on one that does not apply; Prediction selects
+      by back-test.
+    next: Measured selection quality for the other agents.
   '01.06':
     title: Reasoning and explanation quality
     priority: P1
-    status: OPEN
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_science_agents_v26.py
+    - tests/release/test_simulation_v26.py
+    - tests/release/test_verification_v26.py
+    - tests/release/test_animation_v26.py
+    - tests/release/test_software_v26.py
+    - tests/release/test_alignment_v26.py
+    - tests/release/test_perception_v26.py
+    finding: 'Results say what they are worth: weights used, tolerance missed, interventions ignored, nothing to compare, proof only
+      from contradictory assumptions.'
+    next: Same for the remaining agents.
   '01.07':
     title: Degraded and unavailable modes
     priority: P0
@@ -62,8 +97,9 @@ items:
     - tests/release/test_agent_runtime_contract.py
     - tests/release/test_factory_and_memory.py
     - tests/release/test_start_without_keys_or_state.py
-    finding: All 35 agents start or name what is missing; Governance, Quality, Execution and Language start without key, database, shared
-      memory or checkpoint.
+    - tests/release/test_handler_v26.py
+    finding: All 35 agents start or name what is missing; the Handler recovers temporary failures, stops at refusals and leaves a broken
+      agent alone.
     next: Fault injection for timeouts and corrupted input per agent.
   '01.08':
     title: Agent memory fitness
@@ -71,9 +107,10 @@ items:
     status: IN PROGRESS
     evidence:
     - tests/release/test_factory_and_memory.py
-    finding: Spatial agents shared one process-wide world, so one project saw another's entities; each agent now owns its world. Falsy
-      empty memories passed by a caller are no longer replaced.
-    next: Scope, expiry and restore tests for the other local memories.
+    - tests/release/test_shared_memory_v26.py
+    finding: 'Shared Memory: stored values cannot change by accident, held leases survive a full memory, ordered delivery, keys survive
+      a snapshot. Spatial agents no longer share one world.'
+    next: Tenant isolation and access rules per key; restore tests for the other local memories.
   '01.09':
     title: Domain-specific metrics
     priority: P1
@@ -81,7 +118,12 @@ items:
   '01.10':
     title: Robustness and generalization
     priority: P1
-    status: OPEN
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_perception_v26.py
+    - tests/release/test_simulation_v26.py
+    finding: Noisy, empty and out-of-range inputs are refused or noted for Perception, Simulation and STEM.
+    next: Out-of-distribution tests with trained models.
   '01.11':
     title: Human-facing usefulness
     priority: P1
@@ -465,7 +507,8 @@ items:
     status: IN PROGRESS
     evidence:
     - tests/release/test_factory_and_memory.py
-    finding: Per-write re-measurement of all versions and per-metric history copies removed.
+    - tests/release/test_shared_memory_v26.py
+    finding: Per-write re-measurement of all versions, full scans on every count and per-metric history copies removed.
   '06.04':
     title: Dependency minimization
     priority: P1
@@ -484,7 +527,8 @@ items:
     status: IN PROGRESS
     evidence:
     - tests/release/test_factory_and_memory.py
-    finding: Metric history and the observability report index are bounded.
+    - tests/release/test_shared_memory_v26.py
+    finding: Metric history, observability reports, priority queue and delivery threads are bounded.
     next: 24-hour soak.
   '06.07':
     title: Concurrency and backpressure

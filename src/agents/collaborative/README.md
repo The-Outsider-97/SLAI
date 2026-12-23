@@ -18,7 +18,10 @@ As of the latest `CollaborativeAgent` update, this folder is now best understood
 - `policy_engine.py` — prioritized allow/deny/review policy rules.
 - `router_strategy.py` — ranking strategies (e.g., weighted and least-loaded).
 - `reliability.py` — retry/backoff and circuit-breaker protections.
-- `shared_memory.py` — thread/process-safe shared state with TTL/versioning/pub-sub/CAS/metrics.
+- `shared_memory.py` — thread-safe shared state with TTL/versioning/pub-sub/CAS/leases/metrics.
+  - Lists and dictionaries are copied in and out: change your copy, then `set` or `compare_and_swap` it. Arrays, tensors and other objects are shared, so do not change them in place.
+  - `acquire_lease`, `renew_lease` and `release_lease` are for locks: a held lease survives a full memory and only its owner can change it.
+  - Other processes use it through `SharedMemoryManager`: `start()` gives the memory, `address` and `authkey`; the other process calls `connect(address)` with the key in `SLAI_SHARED_MEMORY_AUTHKEY` (hexadecimal). The key gives full access, including running code, so never put it in a file that is shared.
 - `utils/collaboration_error.py` — typed collaboration exceptions + audit/report utilities.
 - `utils/collaborative_helpers.py` — normalization, result shaping, redaction, memory wrappers, metrics/audit helpers.
 - `configs/collaborative_config.yaml` — collaborative runtime tuning.
