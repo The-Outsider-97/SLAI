@@ -91,6 +91,7 @@ applications/*/dist/
 /evaluation_logs/
 /data/governance/
 /data/planning/
+/data/prediction/
 /logs/runtime/
 /src/agents/subagents/
 /src/agents/execution/cache/

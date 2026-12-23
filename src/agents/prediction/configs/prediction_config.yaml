@@ -58,6 +58,14 @@ prediction:
     selection_fraction: 0.5          # earlier origins choose the model; later origins calibrate its intervals
     min_relative_improvement: 0.02   # otherwise the simplest baseline is kept
 
+  # A run of one-sided misses larger than earlier errors marks a lasting jump; earlier values are then moved to the new level.
+  level_shift:
+    enabled: true
+    run_length: 3
+    error_quantile: 0.95
+    min_earlier_errors: 20
+    max_estimation_points: 12        # points after the jump used to measure its size
+
   uncertainty:
     min_calibration: 20              # out-of-sample residuals needed before any interval is published
     default_coverage: 0.9

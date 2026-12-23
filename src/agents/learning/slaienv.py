@@ -14,6 +14,7 @@ configuration flow through ``learning_config.yaml`` and ``get_config_section``.
 
 from __future__ import annotations
 
+import contextlib
 import cv2 # type: ignore
 import math
 import time
@@ -24,7 +25,7 @@ from gymnasium.envs.registration import EnvSpec # type: ignore
 
 from collections import deque
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Deque, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple, Union
 
 from ..base.modules.physics_constraints import PhysicsEngine
 from .utils.config_loader import load_global_config, get_config_section
@@ -602,6 +603,16 @@ class SLAIEnv(gym.Env):
                 if xmin <= x <= xmax and ymin <= y <= ymax:
                     return True
         return False
+
+    @contextlib.contextmanager
+    def evaluation_mode(self) -> Iterator[None]:
+        """Episodes inside are only played: nothing is stored for replay and the novelty detector does not learn from them."""
+        kept = self.memory_enabled, self.train_novelty_detector
+        self.memory_enabled = self.train_novelty_detector = False
+        try:
+            yield
+        finally:
+            self.memory_enabled, self.train_novelty_detector = kept
 
     def _ensure_novelty_dim(self, state_dim: int) -> None:
         if getattr(self.novelty_detector, "input_dim", state_dim) != int(state_dim):

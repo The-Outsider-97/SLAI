@@ -176,9 +176,16 @@ class PredictionMonitor:
                 window.pop(entry, None)
                 return
             nominal = record.get("coverage")
-            window[entry] = {**score, "nominal": nominal, "reference_mae": record.get("calibration_mae")}
+            window[entry] = {**score, "nominal": nominal, "reference_mae": record.get("calibration_mae"),
+                             "level_shift": record.get("level_shift")}
             while len(window) > self.settings.monitoring["window"]:
                 window.popitem(last=False)
+
+    def restore(self, record: Mapping[str, Any]) -> None:
+        """Put the scores of a journalled forecast back into its window."""
+        if record["state"] != ForecastState.INVALIDATED.value:
+            for step, outcome in sorted(record.get("outcomes", {}).items(), key=lambda item: int(item[0])):
+                self._remember(record, int(step), outcome.get("score"))
 
     def _forget(self, record: Mapping[str, Any]) -> None:
         with self._lock:
@@ -227,6 +234,10 @@ class PredictionMonitor:
             losses = np.asarray([s["loss"] for s in scores if "loss" in s], dtype=float)
             if adwin_change(losses, cfg["drift_delta"]):
                 report["alerts"].append("drift_detected")
+            jumps = [s["level_shift"] for s in scores[-cfg["min_outcomes"]:] if s.get("level_shift")]
+            if jumps and jumps[-1]["points_since"] <= cfg["min_outcomes"]:
+                report["alerts"].append("level_shift")
+                report["level_shift"] = jumps[-1]
             report["status"] = "degraded" if report["alerts"] else "healthy"
             report["recommendation"] = "review_and_consider_retraining" if report["alerts"] else "none"
             reports.append(report)

@@ -28,13 +28,16 @@ from __future__ import annotations
 
 __version__ = "2.5.0"
 
+import os
 import threading
 import time
 
 from collections import Counter
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any, Dict, Optional
 
+from .base.modules.forecast_journal import ForecastJournal
 from .base.utils.base_errors import BaseStateError
 from .base.utils.config_contract import ConfigContractError, assert_valid_config_contract
 from .base.utils.main_config_loader import get_config_section, load_global_config
@@ -89,6 +92,7 @@ class PredictionAgent(BaseAgent):
         "advisory_key_prefix",
         "publish_learning_evidence",
         "learning_inbox_key",
+        "journal_path",
         "max_history",
         "max_horizon",
         "max_concurrency",
@@ -131,7 +135,7 @@ class PredictionAgent(BaseAgent):
         self._load_agent_config()
         self._engine: Optional[PredictionEngine] = None
         if self.enabled:
-            self._engine = PredictionEngine.from_runtime_limits(self._limits)
+            self._engine = PredictionEngine.from_runtime_limits(self._limits, journal=self._open_journal())
         self._requests_total = self._requests_success = self._requests_failed = 0
         self._runtime_total_ms = 0.0
         self._operation_counts: Counter[str] = Counter()
@@ -162,6 +166,14 @@ class PredictionAgent(BaseAgent):
         if not value:
             raise PredictionConfigurationError(f"prediction_agent.{key} must be non-empty")
         return value
+
+    def _open_journal(self) -> Optional[ForecastJournal]:
+        """Where forecasts survive a restart; ``SLAI_PREDICTION_JOURNAL`` overrides it and ``off`` keeps them in memory."""
+        value = os.environ.get("SLAI_PREDICTION_JOURNAL") or self.prediction_config.get("journal_path")
+        if value is None or str(value).strip().lower() == "off":
+            return None
+        path = Path(str(value)).expanduser()
+        return ForecastJournal(path if path.is_absolute() else Path(__file__).resolve().parents[2] / path)
 
     def _load_agent_config(self) -> None:
         cfg = self.prediction_config
@@ -407,6 +419,8 @@ class PredictionAgent(BaseAgent):
     def shutdown(self) -> None:
         if not self._begin_shutdown():
             return
+        if self._engine is not None:
+            self._engine.close()
         self.transition_runtime_lifecycle(RuntimeLifecycle.STOPPED)
         self.operational_state = "stopped"
         logger.info("PredictionAgent stopped | agent_id=%s", self.agent_id)

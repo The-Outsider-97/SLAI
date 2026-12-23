@@ -244,9 +244,10 @@ items:
     status: IN PROGRESS
     evidence:
     - tests/release/test_agent_runtime_contract.py
+    - tests/release/test_learning_control.py
     - tests/learning/test_learning_agent_train_path.py
-    finding: A misrouted request can no longer start training or a 500-step episode.
-    next: Duplicate and out-of-order feedback.
+    finding: A misrouted request can no longer start training; rewards that are not finite stop before learning.
+    next: Duplicate and out-of-order feedback inside an episode.
   '04.02':
     title: Policy identity and credit assignment
     priority: P0
@@ -266,11 +267,21 @@ items:
   '04.05':
     title: Safe exploration
     priority: P0
-    status: OPEN
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_learning_control.py
+    finding: 'Every learner acts through one guard: configured bans, the environment''s mask and a host rule; a failing rule refuses.'
+    next: The host must supply the rule for its own environment.
   '04.06':
     title: Drift and novelty detection
     priority: P1
-    status: OPEN
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_learning_control.py
+    - tests/release/test_prediction_v26.py
+    finding: The policy in use is replayed on the episodes it was promoted on, so a changed environment is noticed; Prediction reports
+      jumps.
+    next: Detection delay for Learning on representative shifts.
   '04.07':
     title: Continual learning and forgetting
     priority: P1
@@ -281,13 +292,19 @@ items:
     status: IN PROGRESS
     evidence:
     - tests/release/test_learning_really_learns.py
+    - tests/release/test_learning_control.py
     - tests/agents/test_alignment_checkpoint_readiness.py
-    finding: Dueling heads are part of weights and checkpoints; weights without them are refused unchanged.
-    next: Dueling checkpoints saved earlier never contained trained heads and must be retrained.
+    finding: The checkpoint held none of the four learners' weights; it does now, and loads without running code.
+    next: Replayed experience is not stored; dueling checkpoints saved earlier must be retrained.
   '04.09':
     title: Controlled model promotion
     priority: P0
-    status: OPEN
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_learning_control.py
+    - benchmarks/learning/promotion_gate.py
+    finding: Candidate against champion on equal episodes, exact versions recorded, optional approval, rollback.
+    next: Evidence on a real task.
   '04.10':
     title: Learning efficiency
     priority: P1
@@ -307,44 +324,69 @@ items:
   '05.01':
     title: Prediction inventory
     priority: P0
-    status: OPEN
+    status: IN PROGRESS
     evidence:
-    - src/agents/prediction/README.md
+    - docs/PREDICTOR_INVENTORY.md
+    next: Owners have not confirmed the table.
   '05.02':
     title: Forecast contract
     priority: P0
-    status: OPEN
+    status: IN PROGRESS
     evidence:
     - tests/agents/test_prediction_engine.py
-    finding: Existing suite; not reviewed in this round.
+    - tests/release/test_prediction_v26.py
+    next: Independent review.
   '05.03':
     title: Temporal evaluation and baseline
     priority: P0
-    status: OPEN
+    status: IN PROGRESS
     evidence:
     - tests/agents/test_prediction_engine.py
-    - benchmarks/prediction
-    finding: Existing suite; not reviewed in this round.
+    - benchmarks/prediction/real_data.py
+    finding: Compared with simple baselines on 13 public series, gates fixed before the run.
+    next: Data of a real SLAI workload.
   '05.04':
     title: Point forecast skill
     priority: P1
-    status: OPEN
+    status: IN PROGRESS
+    evidence:
+    - benchmarks/prediction/real_data.py
+    finding: Error 0.75 of the baseline (upper bound 0.94); worst series 1.02; errors per step and bias reported.
+    next: Data of a real SLAI workload.
   '05.05':
     title: Probabilistic forecast skill
     priority: P1
-    status: OPEN
+    status: IN PROGRESS
+    evidence:
+    - benchmarks/prediction/real_data.py
+    finding: Quantile loss 0.81 of the baseline.
+    next: Event forecasts on real data.
   '05.06':
     title: Calibration and sharpness
     priority: P1
-    status: OPEN
+    status: IN PROGRESS
+    evidence:
+    - benchmarks/prediction/real_data.py
+    finding: 90% intervals cover 90% (worst series 85%).
+    next: After a jump, coverage is 83 to 85%, just under the 85% gate.
   '05.07':
     title: Uncertainty and abstention
     priority: P0
-    status: OPEN
+    status: IN PROGRESS
+    evidence:
+    - benchmarks/prediction/real_data.py
+    - tests/agents/test_prediction_engine.py
+    finding: 'Risk-coverage curve: the more confident half has about half the average error.'
+    next: Limits per risk class.
   '05.08':
     title: Distribution-shift robustness
     priority: P1
-    status: OPEN
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_prediction_v26.py
+    - benchmarks/prediction/evaluate.py
+    finding: Jumps in level are recognised and followed; error after a jump went from 2-8% worse to 8% better than the baseline.
+    next: Gradual and seasonal shifts are not measured separately.
   '05.09':
     title: Ensemble and model selection
     priority: P1
@@ -352,10 +394,12 @@ items:
   '05.10':
     title: Outcome reconciliation
     priority: P0
-    status: OPEN
+    status: IN PROGRESS
     evidence:
+    - tests/release/test_prediction_v26.py
     - tests/agents/test_prediction_integration.py
-    finding: Existing suite; not reviewed in this round.
+    finding: Forecasts are written once to an append-only journal and survive a crash; health states what was not scored.
+    next: The journal is not encrypted.
   '05.11':
     title: Decision utility
     priority: P1
@@ -363,10 +407,11 @@ items:
   '05.12':
     title: Predictive authority limits
     priority: P0
-    status: OPEN
+    status: IN PROGRESS
     evidence:
     - tests/agents/test_prediction_architecture.py
-    finding: Existing suite; not reviewed in this round.
+    - tests/agents/test_prediction_hookups.py
+    next: Independent review.
   '06.01':
     title: Performance baseline and budgets
     priority: P0

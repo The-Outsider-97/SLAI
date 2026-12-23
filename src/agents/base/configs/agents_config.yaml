@@ -783,6 +783,19 @@ language_agent:
 learning_agent:
     # A training run stops between steps when this budget is used up and says so in its result.
     max_train_seconds: 900
+    # Training works on a candidate. It becomes the policy in use only if, on the same seeded episodes, it is not worse than
+    # the current one by more than tolerance x the spread of the current one's returns.
+    promotion:
+        enabled: true
+        episodes: 8
+        tolerance: 0.25
+        max_rejections: 10          # then the candidate is dropped and training starts again from the policy in use
+        require_approval: false     # true: a passing candidate waits for approve_policy()
+    # Actions listed here never reach the environment, whichever learner, exploration or reward asks for them.
+    exploration:
+        forbidden_actions: []
+        refusal_penalty: 1.0
+        max_consecutive_refusals: 25
     rl_algorithm: null
     embedding_dim: 512
     strategy_weights: [0.25, 0.25, 0.25, 0.25]
@@ -1978,6 +1991,10 @@ prediction_agent:
   shared_latest_key: "prediction_agent.latest"
   shared_event_topic: "prediction.events"
   shared_memory_ttl_seconds: 86400
+
+  # Forecasts, outcomes and calibrations survive a restart here (append-only, not encrypted, never the input series).
+  # null keeps them in memory; a host that binds a protected memory store replaces this file.
+  journal_path: "data/prediction/journal.sqlite3"
 
   # Connections to other agents. Off by default because they publish more than ids.
   publish_advisory: false               # per-target freshness/reliability that Adaptive may read

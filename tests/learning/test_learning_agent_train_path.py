@@ -47,7 +47,7 @@ def make_agent():
     a.observation_count = 0; a.training_iterations = 0; a.learner_update_count = 0; a.learner_update_skips = 0
     a.performance_history = []; a.performance_metrics = {"strategy_loss": {}, "strategy_accuracy": {}}
     a._global_reward_stats = mock.MagicMock(); a._reward_stats = {}; a.error_history = []
-    a._external_services = {}; a.learning_config = {}
+    a._external_services = {}; a.learning_config = {}; a.promotion_enabled = False  # its stand-in learner has no weights to compare
     return a
 
 

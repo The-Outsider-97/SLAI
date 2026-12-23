@@ -80,6 +80,54 @@ def rolling_origins(records: Sequence[Record], series: Series, settings: Predict
                    np.asarray(actuals).reshape(len(lengths), horizon)[order], stable)
 
 
+@dataclass(frozen=True)
+class LevelShift:
+    """A lasting jump in level that starts at ``position``."""
+
+    position: int
+    size: float
+    points_since: int
+
+
+def find_level_shift(values: np.ndarray, lengths: Sequence[int], one_step: np.ndarray, forecast: Callable[[np.ndarray, int], np.ndarray],
+                     *, run: int, quantile: float, minimum: int, longest: int) -> LevelShift | None:
+    """The latest place where the model kept missing in one direction by more than it used to.
+
+    ``one_step[i]`` is actual minus forecast for the point after ``lengths[i]`` values.  A shift starts where ``run``
+    consecutive errors share a sign and each exceeds the ``quantile`` of the absolute errors before them.  Its size is the
+    mean gap between the values since then and what the model forecast from just before the shift, so trend and season do
+    not count as a jump.  A model that adapts by itself produces no such run, and then nothing is reported.
+    """
+    errors = np.asarray(one_step, dtype=float)
+    for start in range(len(errors) - run, minimum - 1, -1):
+        window = errors[start: start + run]
+        if not np.all(np.isfinite(window)) or not (np.all(window > 0) or np.all(window < 0)):
+            continue
+        earlier = np.abs(errors[:start])
+        earlier = earlier[np.isfinite(earlier)]
+        if len(earlier) < minimum:
+            return None
+        if np.min(np.abs(window)) <= np.quantile(earlier, quantile):
+            continue
+        position = int(lengths[start])
+        since = len(values) - position
+        used = min(since, longest)
+        gap = values[position: position + used] - forecast(values[:position], used)
+        return LevelShift(position, float(np.mean(gap)), since)
+    return None
+
+
+def align_level(origins: Origins, values: np.ndarray, shift: LevelShift) -> tuple[Origins, np.ndarray]:
+    """Move the values before the shift to the level after it (intervention adjustment); needs a prefix-stable series."""
+    aligned = values.copy()
+    aligned[: shift.position] += shift.size
+    actuals = origins.actuals.copy()
+    for i, length in enumerate(origins.lengths):
+        before = max(0, min(shift.position - length, actuals.shape[1]))
+        actuals[i, :before] += shift.size
+    return Origins(tuple(aligned[:length] for length in origins.lengths), origins.lengths, origins.times, actuals, True), aligned
+
+
 def point_metrics(predicted: np.ndarray, actual: np.ndarray, scale: float | None = None) -> dict[str, Any]:
     mask = np.isfinite(actual) & np.isfinite(predicted)
     count = int(mask.sum())
@@ -169,6 +217,6 @@ def origin_losses(predicted: np.ndarray, actual: np.ndarray) -> np.ndarray:
 
 
 __all__ = [
-    "Origins", "block_bootstrap", "brier", "crps_gaussian", "crps_samples", "log_loss", "mase_scale",
+    "LevelShift", "Origins", "align_level", "block_bootstrap", "brier", "crps_gaussian", "crps_samples", "find_level_shift", "log_loss", "mase_scale",
     "origin_losses", "pinball", "point_metrics", "reliability", "rolling_origins",
 ]

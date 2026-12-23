@@ -1,6 +1,4 @@
-import heapq
 import random
-import time
 import numpy as np # type: ignore
 
 from collections import defaultdict, deque
@@ -29,7 +27,8 @@ class DistributedReplayBuffer:
         self.config = load_global_config()
         dist_config = dict(get_config_section("distributed") or {})
         if user_config:
-            dist_config.update(user_config)
+            nested = user_config.get("distributed")  # callers pass the settings flat or under the section name
+            dist_config.update(nested if isinstance(nested, dict) else user_config)
         self.buffer_config = dist_config
 
         self.capacity = int(dist_config.get("capacity", 100_000))
@@ -40,9 +39,9 @@ class DistributedReplayBuffer:
 
         self.buffer: Deque[Experience] = deque(maxlen=self.capacity)
         self.timestamps: Deque[datetime] = deque(maxlen=self.capacity)
-        self.priorities: List[Tuple[float, int]] = []  # max-heap through negative values
+        self.priorities: Deque[float] = deque(maxlen=self.capacity)  # one per experience, in the same order
         self.agent_experience_map: Dict[Any, int] = defaultdict(int)
-        self.agent_rewards: Dict[Any, List[float]] = defaultdict(list)
+        self.agent_rewards: Dict[Any, Deque[float]] = defaultdict(deque)
         self.reward_stats = {"sum": 0.0, "max": -np.inf, "min": np.inf}
         self.fairness_stats = {
             "demographic_parity_violations": 0,
@@ -56,9 +55,9 @@ class DistributedReplayBuffer:
 
         self.lock = RLock()
 
-        if seed is not None:
-            random.seed(seed)
-            np.random.seed(seed)
+        # its own generators: creating a buffer must not reseed the rest of the process
+        self._random = random.Random(seed)
+        self._np_random = np.random.default_rng(seed)
 
         logger.info(
             "Initialized distributed replay buffer (capacity=%s, alpha=%s, staleness=%s)",
@@ -100,9 +99,6 @@ class DistributedReplayBuffer:
         done: Any,
         priority: Optional[float] = None,
     ) -> bool:
-        start_time = time.perf_counter()
-        printer.status("PUSH", "Attempting to push experience...", "info")
-
         acquired = self.lock.acquire(timeout=PUSH_TIMEOUT_SECONDS)
         if not acquired:
             logger.error("[ReplayBuffer] Lock acquisition failed — timeout exceeded")
@@ -124,22 +120,18 @@ class DistributedReplayBuffer:
 
             if evicted_experience is not None:
                 evicted_agent_id = evicted_experience[0]
+                self.reward_stats["sum"] -= evicted_experience[3]
+                if self.agent_rewards[evicted_agent_id]:
+                    self.agent_rewards[evicted_agent_id].popleft()
                 if self.agent_experience_map[evicted_agent_id] > 0:
                     self.agent_experience_map[evicted_agent_id] -= 1
                     if self.agent_experience_map[evicted_agent_id] == 0:
                         del self.agent_experience_map[evicted_agent_id]
 
-            index = len(self.buffer) - 1
-            heapq.heappush(self.priorities, (-resolved_priority, index))
+            self.priorities.append(resolved_priority)
             self.agent_experience_map[agent_id] += 1
             self._track_reward_stats(agent_id=agent_id, reward=normalized_reward)
 
-            duration = time.perf_counter() - start_time
-            printer.status(
-                "PUSH",
-                f"✔ Pushed | Agent: {agent_id} | Priority: {resolved_priority:.4f} | Time: {duration:.4f}s",
-                "success",
-            )
             return True
         except Exception:
             logger.exception("[ReplayBuffer] Exception in push()")
@@ -160,38 +152,30 @@ class DistributedReplayBuffer:
         self.agent_rewards[agent_id].append(reward)
 
     def _remove_stale_experiences(self) -> None:
-        now = datetime.utcnow()
-        filtered_buffer: Deque[Experience] = deque(maxlen=self.capacity)
-        filtered_timestamps: Deque[datetime] = deque(maxlen=self.capacity)
-
+        oldest_allowed = datetime.utcnow() - self.staleness_threshold
         removed_count = 0
-        for exp, ts in zip(self.buffer, self.timestamps):
-            if now - ts <= self.staleness_threshold:
-                filtered_buffer.append(exp)
-                filtered_timestamps.append(ts)
-            else:
-                removed_count += 1
+        while self.timestamps and self.timestamps[0] < oldest_allowed:  # experiences are stored in order of arrival
+            self.timestamps.popleft()
+            self.buffer.popleft()
+            self.priorities.popleft()
+            removed_count += 1
 
         if removed_count:
             logger.info("Removed %s stale experiences", removed_count)
-            self.buffer = filtered_buffer
-            self.timestamps = filtered_timestamps
             self._rebuild_statistics()
 
     def _rebuild_statistics(self) -> None:
         self.agent_experience_map = defaultdict(int)
-        self.agent_rewards = defaultdict(list)
+        self.agent_rewards = defaultdict(deque)
         self.reward_stats = {"sum": 0.0, "max": -np.inf, "min": np.inf}
-        self.priorities = []
 
-        for idx, exp in enumerate(self.buffer):
+        for exp in self.buffer:
             agent_id, _, _, reward, _, _ = exp
             self.agent_experience_map[agent_id] += 1
             self.agent_rewards[agent_id].append(reward)
             self.reward_stats["sum"] += reward
             self.reward_stats["max"] = max(self.reward_stats["max"], reward)
             self.reward_stats["min"] = min(self.reward_stats["min"], reward)
-            heapq.heappush(self.priorities, (-self._resolve_priority(priority=None, reward=reward), idx))
 
     def sample(
         self,
@@ -228,11 +212,7 @@ class DistributedReplayBuffer:
             return processed_batch
 
     def _prioritized_sample(self, batch_size: int, beta: float):
-        valid_entries: List[Tuple[float, int]] = [(-p, idx) for p, idx in self.priorities if idx < len(self.buffer)]
-        if len(valid_entries) < batch_size:
-            raise ValueError("Not enough valid priority entries for prioritized sampling")
-
-        priority_values = np.array([entry[0] for entry in valid_entries], dtype=np.float64)
+        priority_values = np.array(self.priorities, dtype=np.float64)
         value_sum = priority_values.sum()
         probabilities = (
             np.ones_like(priority_values) / len(priority_values)
@@ -240,9 +220,8 @@ class DistributedReplayBuffer:
             else priority_values / value_sum
         )
 
-        sampled_positions = np.random.choice(len(valid_entries), size=batch_size, replace=False, p=probabilities)
-        selected_indices = np.array([valid_entries[pos][1] for pos in sampled_positions], dtype=np.int64)
-        sampled_probabilities = probabilities[sampled_positions]
+        selected_indices = self._np_random.choice(len(priority_values), size=batch_size, replace=False, p=probabilities).astype(np.int64)
+        sampled_probabilities = probabilities[selected_indices]
 
         experiences = [self.buffer[idx] for idx in selected_indices]
 
@@ -254,7 +233,7 @@ class DistributedReplayBuffer:
         rewards = np.array([exp[3] for exp in self.buffer], dtype=np.float64)
         shifted = rewards - rewards.min() + MIN_PRIORITY
         probs = shifted / shifted.sum() if shifted.sum() > 0 else np.ones_like(shifted) / len(shifted)
-        indices = np.random.choice(len(self.buffer), size=batch_size, replace=False, p=probs)
+        indices = self._np_random.choice(len(self.buffer), size=batch_size, replace=False, p=probs)
         return self._process_batch([self.buffer[idx] for idx in indices])
 
     def _agent_balanced_sample(self, batch_size: int, distribution: Optional[Dict[Any, float]]):
@@ -271,18 +250,18 @@ class DistributedReplayBuffer:
             if not agent_samples:
                 continue
             take = min(requested, len(agent_samples))
-            samples.extend(random.sample(agent_samples, take))
+            samples.extend(self._random.sample(agent_samples, take))
 
         if len(samples) < batch_size:
             remaining = batch_size - len(samples)
-            samples.extend(random.sample(list(self.buffer), remaining))
+            samples.extend(self._random.sample(list(self.buffer), remaining))
         elif len(samples) > batch_size:
             samples = samples[:batch_size]
 
         return self._process_batch(samples)
 
     def _uniform_sample(self, batch_size: int):
-        indices = random.sample(range(len(self.buffer)), batch_size)
+        indices = self._random.sample(range(len(self.buffer)), batch_size)
         return self._process_batch([self.buffer[idx] for idx in indices])
 
     def _process_batch(self, batch: Sequence[Experience]):
@@ -339,7 +318,7 @@ class DistributedReplayBuffer:
         with self.lock:
             for idx, priority in zip(indices, new_priorities):
                 if 0 <= idx < len(self.buffer):
-                    heapq.heappush(self.priorities, (-self._resolve_priority(priority, self.buffer[idx][3]), idx))
+                    self.priorities[idx] = self._resolve_priority(priority, self.buffer[idx][3])
 
     def apply_augmentation(self, batch, augment_fn: Callable):
         return augment_fn(batch)
@@ -378,6 +357,7 @@ class DistributedReplayBuffer:
             meta = {
                 "capacity": self.capacity,
                 "prioritization_alpha": self.alpha,
+                "priorities_in_order": True,
                 "staleness_threshold": self.staleness_threshold.total_seconds(),
                 "reward_stats": self.reward_stats,
                 "fairness_stats": self.fairness_stats,
@@ -387,7 +367,7 @@ class DistributedReplayBuffer:
                 filepath,
                 buffer=np.array(self.buffer, dtype=object),
                 timestamps=np.array(self.timestamps, dtype=object),
-                priorities=np.array([-p[0] for p in self.priorities], dtype=np.float64),
+                priorities=np.array(self.priorities, dtype=np.float64),
                 meta=meta,
             )
 
@@ -406,10 +386,12 @@ class DistributedReplayBuffer:
             self.buffer = deque(data["buffer"].tolist(), maxlen=self.capacity)
             self.timestamps = deque(data["timestamps"].tolist(), maxlen=self.capacity)
 
-            self.priorities = []
-            for idx, priority in enumerate(data["priorities"]):
-                if idx < len(self.buffer):
-                    heapq.heappush(self.priorities, (-float(priority), idx))
+            stored = [float(priority) for priority in data["priorities"]]
+            # files written before 2.6 hold priorities in heap order, which cannot be matched to experiences
+            if meta.get("priorities_in_order") and len(stored) == len(self.buffer):
+                self.priorities = deque(stored, maxlen=self.capacity)
+            else:
+                self.priorities = deque((self._resolve_priority(None, exp[3]) for exp in self.buffer), maxlen=self.capacity)
 
             self._rebuild_statistics()
 

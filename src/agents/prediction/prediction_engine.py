@@ -24,7 +24,7 @@ from . import prediction_evaluation as pe
 from . import prediction_selection as ps
 from . import prediction_uncertainty as pu
 from .models import event_models, state_models, temporal_models
-from .prediction_memory import PredictionMemory
+from .prediction_memory import GuardedJournal, PredictionMemory
 from .prediction_monitor import PredictionMonitor
 from .prediction_registry import (PredictionRegistry, check_predictor_categorical, financial_output,
                                   plan_success_output, simulation_output)
@@ -102,7 +102,7 @@ def _count_items(value: Any, limit: int) -> None:
 
 class PredictionEngine:
     def __init__(self, *, config: Mapping[str, Any] | None = None, limits: RuntimeLimits | None = None,
-                 memory_store: Any = None, provenance: Any = None, clock: Callable[[], float] = time.time) -> None:
+                 memory_store: Any = None, provenance: Any = None, journal: Any = None, clock: Callable[[], float] = time.time) -> None:
         self._limits = limits
         self._config_source = config
         self.clock = clock
@@ -110,13 +110,39 @@ class PredictionEngine:
         self._record_locks = tuple(threading.Lock() for _ in range(32))
         self.settings = PredictionSettings.from_mapping(config if config is not None else load_global_config(), limits)
         self.registry = PredictionRegistry(self.settings)
-        self.memory = PredictionMemory(self.settings, memory_store)
+        self.journal = None if journal is None or memory_store is not None else GuardedJournal(journal)
+        self.memory = PredictionMemory(self.settings, memory_store, self.journal)
         self.monitor = PredictionMonitor(self.settings)
+        self._purged_at = self.clock()
+        if self.journal is not None:
+            self._resume(self.journal)
         self._provenance = None
         self._active = 0
         self._counts = {"issued": 0, "limited": 0, "abstained": 0}
         if provenance is not None:
             self.bind_trusted_runtime(provenance=provenance)
+
+    def _resume(self, journal: GuardedJournal) -> None:
+        """Continue after a restart with the forecasts, health windows and calibration artifacts of before."""
+        journal.purge(self._purged_at - self.settings.persistence["ttl_seconds"])
+        for record in journal.recent(self.settings.limits["max_forecasts_indexed"]):
+            self.memory.restore(record)
+            self.monitor.restore(record)
+        for record in journal.calibrations()[-self.settings.limits["max_calibration_artifacts"]:]:
+            self.registry.restore_calibration(record)
+        if journal.damaged:
+            logger.warning("Prediction journal has unreadable rows | count=%d", journal.damaged)
+
+    def _save(self, record: Mapping[str, Any]) -> None:
+        now = self.clock()
+        self.memory.save(record, now)
+        if self.journal is not None and now - self._purged_at > 3600.0:
+            self._purged_at = now
+            self.journal.purge(now - self.settings.persistence["ttl_seconds"])
+
+    def close(self) -> None:
+        if self.journal is not None:
+            self.journal.close()
 
     @classmethod
     def from_runtime_limits(cls, limits: RuntimeLimits | None = None, **kwargs: Any) -> "PredictionEngine":
@@ -130,9 +156,12 @@ class PredictionEngine:
             raise PredictionDependencyError("A bound port lacks the required interface", context={"port": "provenance"})
         with self._lock:
             if memory_store is not None:
-                if len(self.memory):
+                if sum(self._counts.values()):
                     raise PredictionDependencyError("A memory store must be bound before any forecast is issued")
                 self.memory = PredictionMemory(self.settings, memory_store)
+                if self.journal is not None:
+                    self.journal.close()
+                    self.journal = None
             self._provenance = provenance or self._provenance
             for manifest, predictor in predictors or ():
                 self.registry.bind_predictor(manifest, predictor)
@@ -141,6 +170,8 @@ class PredictionEngine:
 
     def approve_calibration(self, tenant_id: str, artifact_id: str, approver: str) -> dict[str, Any]:
         record = self.registry.approve_calibration(identifier(tenant_id, "tenant_id"), artifact_id, approver)
+        if self.journal is not None:
+            self.journal.approve_calibration(tenant_id, artifact_id, approver, self.clock())
         self._record_event("calibration_approved", {"calibration_id": record["artifact_id"], "version": record["version"], "approver": approver})
         return self._calibration_view(record)
 
@@ -222,11 +253,12 @@ class PredictionEngine:
             "target": call.target.to_dict(), "model_id": model_id, "model_version": output.model_version,
             "config_revision": call.settings.revision, "data_cutoff_epoch": call.as_of, "step_seconds": call.horizon.step_seconds,
             "valid_until_epoch": call.valid_until, "coverage": call.coverage, "calibration_mae": call.calibration_mae,
+            "level_shift": output.diagnostics.get("level_shift"),
             "forecasts": [{k: f[k] for k in ("step", "time_epoch", "point", "interval", "probabilities", "mean", "horizon_seconds", "event_probability") if k in f}
                           for f in forecasts],
             "outcomes": {}, "result": result,
         }
-        self.memory.save(record)
+        self._save(record)
         with self._lock:
             self._counts[status.value] += 1
         self._record_event("forecast_issued", {"forecast_id": forecast_id, "model_id": model_id, "model_version": output.model_version,
@@ -288,24 +320,34 @@ class PredictionEngine:
 
         origins = pe.rolling_origins(records, series, settings, call.target, h, min_train, call.check)
         call.check()
-        if requested in ("auto", "ensemble"):
-            choice = ps.select(origins, usable, h, params, settings, ensemble=requested == "ensemble", check=call.check)
-            model_id, weights, calibration = choice.model_id, choice.weights, choice.calibration
-            predictions = choice.predictions
+        def choose(at: pe.Origins) -> tuple[str, dict[str, float] | None, slice, np.ndarray]:
+            if requested not in ("auto", "ensemble"):
+                return requested, None, slice(0, None), ps.forecasts_at(at, requested, h, params, call.check)
+            choice = ps.select(at, usable, h, params, settings, ensemble=requested == "ensemble", check=call.check)
             call.selection = {"requested": requested, "candidates": list(usable), "scores_mae": choice.scores,
-                              "selection_origins": choice.selection_origins, "weights": weights, "reason": choice.reason}
-        else:
-            model_id, weights, calibration = requested, None, slice(0, None)
-            predictions = {requested: ps.forecasts_at(origins, requested, h, params, call.check)}
+                              "selection_origins": choice.selection_origins, "weights": choice.weights, "reason": choice.reason}
+            rolled = ps.combine(choice.predictions, choice.weights) if choice.weights else choice.predictions[choice.model_id]
+            return choice.model_id, choice.weights, choice.calibration, rolled
 
-        if weights:
-            used = {name: temporal_models.FORECASTERS[name](series.values, h, params) for name in weights}
-            point = ps.combine(used, weights)
-            backtest = ps.combine(predictions, weights)
-        else:
-            point = temporal_models.FORECASTERS[model_id](series.values, h, params)
-            backtest = predictions[model_id]
-        residuals = origins.actuals[calibration] - backtest[calibration]
+        def forecast(values: np.ndarray, steps: int) -> np.ndarray:
+            if weights:
+                return ps.combine({name: temporal_models.FORECASTERS[name](values, steps, params) for name in weights}, weights)
+            return temporal_models.FORECASTERS[model_id](values, steps, params)
+
+        model_id, weights, calibration, backtest = choose(origins)
+        values, widen, shift = series.values, 1.0, None
+        cfg = settings.level_shift
+        if cfg["enabled"] and method != "model" and call.calibration_id is None and origins.prefix_stable and len(origins):
+            shift = pe.find_level_shift(values, origins.lengths, origins.actuals[:, 0] - backtest[:, 0], forecast, run=cfg["run_length"],
+                                        quantile=cfg["error_quantile"], minimum=cfg["min_earlier_errors"], longest=cfg["max_estimation_points"])
+        if shift is not None:
+            origins, values = pe.align_level(origins, values, shift)
+            model_id, weights, calibration, backtest = choose(origins)
+            # the size of the jump is itself an estimate from few points, and the errors must carry that uncertainty
+            widen = float(np.sqrt(1.0 + 1.0 / min(shift.points_since, cfg["max_estimation_points"])))
+            warnings.append("the level of the series jumped; earlier values were moved to the new level before forecasting")
+        point = forecast(values, h)
+        residuals = (origins.actuals[calibration] - backtest[calibration]) * widen
 
         if call.calibration_id is not None:
             residuals = self._approved_residuals(call, model_id, h)
@@ -324,9 +366,12 @@ class PredictionEngine:
         diagnostics = {
             "data_quality": pdata.quality_summary(series, call.as_of),
             "backtest": {"origins": int(len(test)), "leak_free_vintages": not origins.prefix_stable,
-                         "steps": [pe.point_metrics(backtest[calibration][:, k], test[:, k], pe.mase_scale(series.values, season or 1))
+                         "steps": [pe.point_metrics(backtest[calibration][:, k], test[:, k], pe.mase_scale(values, season or 1))
                                    for k in range(h)] if len(test) else []},
         }
+        if shift is not None:
+            diagnostics["level_shift"] = {"started_at": iso(float(series.times[shift.position])), "size": shift.size,
+                                          "points_since": shift.points_since}
         assumptions = [temporal_models.ASSUMPTIONS[name] for name in (weights or {model_id: 1.0})]
         if method in ("conformal", "adaptive_conformal"):
             assumptions.append("Future errors resemble past out-of-sample errors; intervals are empirical, not guaranteed.")
@@ -916,6 +961,7 @@ class PredictionEngine:
                 "kind": "residuals", "target_id": call.target.target_id, "model_id": model_id, "step_seconds": call.horizon.step_seconds,
                 "horizon": call.horizon.steps, "residuals": columns, "input_digest": call.input_digest,
                 "config_revision": settings.revision, "created_at": iso(call.now)})
+            self._keep_calibration(record)
             self._record_event("calibration_created", {"calibration_id": record["artifact_id"], "model_id": model_id, "version": record["version"]})
             return {"status": record["status"], "calibration": self._calibration_view(record), "warnings": warnings}
 
@@ -950,8 +996,13 @@ class PredictionEngine:
                         "log_loss_after": pe.log_loss(held, np.asarray(codes[split:]), epsilon)},
             "input_digest": digest([[list(map(float, l)), c] for l, c in zip(logits, codes)]),
             "config_revision": settings.revision, "created_at": iso(self.clock())})
+        self._keep_calibration(record)
         self._record_event("calibration_created", {"calibration_id": record["artifact_id"], "model_id": model_id, "version": record["version"]})
         return {"status": record["status"], "calibration": self._calibration_view(record), "warnings": []}
+
+    def _keep_calibration(self, record: Mapping[str, Any]) -> None:
+        if self.journal is not None:
+            self.journal.save_calibration(record)
 
     @staticmethod
     def _calibration_view(record: Mapping[str, Any]) -> dict[str, Any]:
@@ -1064,7 +1115,7 @@ class PredictionEngine:
                                                 context={"field": "forecast_id"})
             updated, result = self.monitor.reconcile(record, outcome, self.clock())
             if result != "duplicate":
-                self.memory.save(updated)
+                self._save(updated)
         if result != "duplicate":
             self._record_event(f"outcome_{result}", {"forecast_id": forecast_id, "state": updated["state"]})
         return {"forecast_id": forecast_id, "result": result, "state": updated["state"]}
@@ -1131,7 +1182,7 @@ class PredictionEngine:
         tenant = identifier(tenant_id, "tenant_id")
         record = self.memory.load(tenant, item["forecast_id"])
         self.monitor.forget_forecast(record)
-        self.memory.delete(tenant, record["forecast_id"])
+        self.memory.delete(tenant, record["forecast_id"], self.clock())
         self._record_event("forecast_deleted", {"forecast_id": record["forecast_id"]})
         return {"forecast_id": record["forecast_id"], "deleted": True}
 
@@ -1143,13 +1194,38 @@ class PredictionEngine:
 
     def get_predictive_health(self, tenant_id: str, request: Any = None) -> dict[str, Any]:
         item = fields(request or {}, (), ("target_id",), name="request")
-        reports = self.monitor.health(identifier(tenant_id, "tenant_id"), item.get("target_id"))
-        return {"targets": reports, "advice_only": True}
+        tenant = identifier(tenant_id, "tenant_id")
+        reports = self.monitor.health(tenant, item.get("target_id"))
+        return {"targets": reports, "accounting": self._accounting(tenant, item.get("target_id")), "advice_only": True}
+
+    def _accounting(self, tenant: str, target_id: str | None) -> dict[str, dict[str, int]]:
+        """What the scores leave out: every issued step is scored, unscored for a stated reason, overdue or not due yet."""
+        now, out = self.clock(), {}
+        for record in self.memory.records(tenant):
+            target = record["target"]["target_id"]
+            if target_id is not None and target != target_id:
+                continue
+            row = out.setdefault(target, dict.fromkeys(("forecasts", "abstained", "invalidated", "steps_scored", "steps_missing",
+                                                        "steps_unscorable", "steps_overdue", "steps_not_due"), 0))
+            row["forecasts"] += 1
+            if record["status"] == "abstained" or record["state"] == ForecastState.INVALIDATED.value:
+                row["abstained" if record["status"] == "abstained" else "invalidated"] += 1
+                continue
+            for step in record["forecasts"]:
+                outcome = record.get("outcomes", {}).get(str(step["step"]))
+                if outcome is not None:
+                    row["steps_missing" if outcome.get("missing") else "steps_scored" if outcome.get("score") else "steps_unscorable"] += 1
+                else:
+                    due = step.get("time_epoch") or record["data_cutoff_epoch"] + step["step"] * record["step_seconds"]
+                    row["steps_overdue" if now > due else "steps_not_due"] += 1
+        return out
 
     def stats(self) -> dict[str, Any]:
         with self._lock:
             return {"config_revision": self.settings.revision, "active": self._active, "forecasts_indexed": len(self.memory),
-                    "protected_store_bound": self.memory.enabled, "provenance_bound": self._provenance is not None,
+                    "protected_store_bound": self.memory.enabled,
+                    "journal": None if self.journal is None else {"path": str(self.journal.path), "damaged_rows": self.journal.damaged},
+                    "provenance_bound": self._provenance is not None,
                     "results": dict(self._counts)}
 
 

@@ -27,7 +27,10 @@ Academic References
 5. Drift     : Gama et al. (2014). Survey on Concept Drift Adaptation.
 """
 
+import contextlib
 import hashlib
+import inspect
+import random
 import time
 import numpy as np # type: ignore
 import torch # type: ignore
@@ -44,7 +47,9 @@ from .base.utils.main_config_loader import get_config_section, load_global_confi
 from .base_agent import BaseAgent
 from .learning.learning_factory import LearningFactory
 from .learning.external_dispatch import dispatch as _external_dispatch
+from .learning.guarded_env import GuardedEnv
 from .learning.learning_signal import LearningSignal
+from .learning.promotion import PromotionGate, export_learner, finite_return, import_learner
 from .learning.slaienv import SLAIEnv
 from .learning.strategy_selector import StrategySelector
 from .learning.utils.learning_error import *
@@ -194,8 +199,13 @@ class LearningAgent(BaseAgent):
         }
 
         # ---- Core subsystems ----------------------------------------------
-        env = kwargs.get("env") or SLAIEnv()
-        self.env: SLAIEnv = env
+        exploration = dict(self.learning_config.get("exploration") or {})
+        self.env = GuardedEnv(  # every learner acts through this one object
+            kwargs.get("env") or SLAIEnv(),
+            forbidden=exploration.get("forbidden_actions") or (),
+            penalty=coerce_float(exploration.get("refusal_penalty", 1.0), default=1.0, minimum=0.0),
+            max_consecutive_refusals=coerce_int(exploration.get("max_consecutive_refusals", 25), default=25, minimum=1),
+        )
 
         self.state_processor = StateProcessor(env=self.env)
         self.learning_calculations = LearningCalculations()
@@ -205,6 +215,16 @@ class LearningAgent(BaseAgent):
         self.strategy_selector = StrategySelector()
         self._initialize_strategy_selector()
         self.recovery_system = RecoverySystem(learning_agent=self)
+
+        promotion = dict(self.learning_config.get("promotion") or {})
+        self.promotion_enabled = promotion.get("enabled", True) is not False
+        self.promotion = PromotionGate(
+            self._score_policy,
+            episodes=coerce_int(promotion.get("episodes", 8), default=8, minimum=3),
+            tolerance=coerce_float(promotion.get("tolerance", 0.25), default=0.25, minimum=0.0),
+            max_rejections=coerce_int(promotion.get("max_rejections", 10), default=10, minimum=1),
+            require_approval=promotion.get("require_approval", False) is True,
+        )
 
         # ---- Runtime counters --------------------------------------------
         self.observation_count: int = 0
@@ -638,9 +658,12 @@ class LearningAgent(BaseAgent):
         for method_name in ("act", "select_action"):
             method = getattr(agent, method_name, None)
             if callable(method):
-                try:
+                accepted = inspect.signature(method).parameters
+                if "explore" in accepted:
                     raw = method(state, explore=explore)
-                except TypeError:
+                elif "deterministic" in accepted:  # MAML's name for the same choice
+                    raw = method(state, deterministic=not explore)
+                else:
                     raw = method(state)
                 # Convert to int safely
                 try:
@@ -714,6 +737,32 @@ class LearningAgent(BaseAgent):
                 {"strategy": strategy, "error": str(exc), "error_type": type(exc).__name__, "timestamp": time.time()}
             )
         return None
+
+    def _score_policy(self, strategy: str, agent: Any, seeds: Sequence[int]) -> List[float]:
+        """Greedy return on each seeded episode; learns nothing, records nothing and leaves the random generators as they were."""
+        kept = random.getstate(), np.random.get_state(), torch.get_rng_state()
+        only_play = getattr(self.env, "evaluation_mode", None)
+        returns: List[float] = []
+        try:
+            with only_play() if callable(only_play) else contextlib.nullcontext():
+                for seed in seeds:
+                    random.seed(seed)
+                    np.random.seed(seed % (2 ** 32))
+                    torch.manual_seed(seed)
+                    state, rewards = self._extract_state(self.env.reset(seed=seed)), []
+                    for _ in range(self.max_episode_steps):
+                        action = self._agent_action(agent, self._prepare_state_array(state), explore=False)
+                        state, reward, done, info = self._safe_step(self.env, action)
+                        # the task's own reward: an exploration bonus changes while learning and would make scores incomparable
+                        rewards.append(float(info.get("raw_reward", reward)))
+                        if done:
+                            break
+                    returns.append(finite_return(rewards))
+        finally:
+            random.setstate(kept[0])
+            np.random.set_state(kept[1])
+            torch.set_rng_state(kept[2])
+        return returns
 
     def _record_learner_loss(self, strategy: str, loss: Optional[float]) -> Optional[float]:
         if loss is None or not np.isfinite(loss):
@@ -991,27 +1040,36 @@ class LearningAgent(BaseAgent):
         budget = coerce_float(task_data.get("max_seconds", self.max_train_seconds), default=self.max_train_seconds, minimum=0.1)
         deadline = t_start + budget
         budget_exhausted = False
+        candidates: Dict[str, Any] = {}  # strategies this run trains; the policies in use are kept aside
 
-        for episode_idx in range(episodes):
-            if episode_idx and monotonic_seconds() >= deadline:
-                budget_exhausted = True
-                break
-            probe_state = self._extract_state(self.env.reset(seed=seed))
-            strategy, agent, trace = self._select_strategy(probe_state, metadata)
-            report = self._run_episode(
-                strategy=strategy,
-                agent=agent,
-                max_steps=max_steps,
-                seed=seed,
-                train=True,
-                deadline=deadline,
-            )
-            report["episode_index"] = episode_idx
-            report["selection_trace"] = dict(trace)
-            episode_reports.append(report)
-            per_episode_rewards.append(report["episode_reward"])
-            self._record_shared_memory(report, trace)
-            budget_exhausted = budget_exhausted or report["stopped_by_time_budget"]
+        try:
+            for episode_idx in range(episodes):
+                if episode_idx and monotonic_seconds() >= deadline:
+                    budget_exhausted = True
+                    break
+                probe_state = self._extract_state(self.env.reset(seed=seed))
+                strategy, agent, trace = self._select_strategy(probe_state, metadata)
+                if self.promotion_enabled and strategy not in candidates and agent is self.agents.get(strategy):
+                    self.promotion.begin(strategy, agent)
+                    candidates[strategy] = agent
+                report = self._run_episode(
+                    strategy=strategy,
+                    agent=agent,
+                    max_steps=max_steps,
+                    seed=seed,
+                    train=True,
+                    deadline=deadline,
+                )
+                report["episode_index"] = episode_idx
+                report["selection_trace"] = dict(trace)
+                episode_reports.append(report)
+                per_episode_rewards.append(report["episode_reward"])
+                self._record_shared_memory(report, trace)
+                budget_exhausted = budget_exhausted or report["stopped_by_time_budget"]
+        except BaseException:
+            for strategy, agent in candidates.items():
+                self.promotion.abandon(strategy, agent)
+            raise
 
         self.training_iterations += len(episode_reports)
         self.last_training_time = utc_now()
@@ -1048,6 +1106,17 @@ class LearningAgent(BaseAgent):
         if len(self.error_history) >= self.recovery_trigger_threshold:
             logger.warning("Error threshold reached (%d errors) — triggering recovery", len(self.error_history))
             result["recovery"] = self.recovery_system.execute_recovery()
+
+        decisions = []
+        for strategy, agent in candidates.items():
+            if sum(int(r.get("learner_updates", 0)) for r in episode_reports if r["strategy"] == strategy):
+                decisions.append(self.promotion.finish(strategy, agent))
+                changed = decisions[-1]["environment_changed"]
+                if changed is not None:
+                    self.performance_metrics["concept_drift_detected"][strategy] = changed
+            else:
+                self.promotion.abandon(strategy, agent)  # nothing was learned, so there is nothing to compare
+        result["promotion"] = decisions
 
         logger.info(
             "Training complete | episodes=%d | avg_reward=%.4f | trend=%.4f",
@@ -1128,6 +1197,8 @@ class LearningAgent(BaseAgent):
         model_state = {
             "policy": policy_net.state_dict(),
             "state_embedder": state_embedder.state_dict(),
+            "learners": {name: torch.frombuffer(bytearray(export_learner(name, self.agents[name])), dtype=torch.uint8)
+                         for name in self.task_ids if name in self.agents},
         }
     
         return {
@@ -1280,6 +1351,10 @@ class LearningAgent(BaseAgent):
                 message="Strategy optimizer is not initialized.",
             )
     
+        learners = model_state.get("learners") or {}  # absent in checkpoints written before 2.6
+        for name, blob in learners.items():
+            if name in self.agents:
+                import_learner(name, self.agents[name], blob.cpu().numpy().tobytes())
         self.strategy_selector.policy_net.load_state_dict(policy_state, strict=True)
         self.strategy_selector.state_embedder.load_state_dict(embedder_state, strict=True)
         self.strategy_selector.optimizer.load_state_dict(optimizer_state)
@@ -1297,7 +1372,7 @@ class LearningAgent(BaseAgent):
     # Public interface
     # ------------------------------------------------------------------
     #: Fields that identify a learning request; ``mode`` alone is enough, the others imply the default ``train`` mode.
-    REQUEST_FIELDS = ("mode", "episodes", "max_steps", "max_seconds", "seed", "task_metadata", "signal")
+    REQUEST_FIELDS = ("mode", "episodes", "max_steps", "max_seconds", "seed", "task_metadata", "signal", "strategy", "reason")
 
     def perform_task(self, task_data: Any) -> Dict[str, Any]:
         """Top-level dispatcher — entry point for all agent calls.
@@ -1308,6 +1383,7 @@ class LearningAgent(BaseAgent):
         ``"evaluate"`` — Evaluation loop (no gradient updates).
         ``"auto"``     — Train if stale, else evaluate.
         ``"health"``   — Health/diagnostics snapshot.
+        ``"rollback"`` — Bring back the policy that the current one of ``strategy`` replaced.
 
         Parameters
         ----------
@@ -1335,6 +1411,16 @@ class LearningAgent(BaseAgent):
 
         if mode == "evaluate":
             return self._evaluate(task_data)
+
+        if mode == "rollback":
+            strategy = str(task_data.get("strategy", ""))
+            if strategy not in self.agents:
+                raise InvalidConfigError("rollback requires the name of a strategy", config_key="strategy", received_value=strategy[:40])
+            try:
+                return {"status": "ok", "mode": "rollback",
+                        "promotion": self.promotion.rollback(strategy, self.agents[strategy], str(task_data.get("reason", "requested")))}
+            except ValueError as exc:
+                raise InvalidConfigError(str(exc), config_key="strategy", received_value=strategy) from exc
 
         if mode == "observe":
             payload = task_data.get("signal", task_data)
@@ -1406,7 +1492,7 @@ class LearningAgent(BaseAgent):
             )
 
         raise InvalidConfigError(
-            f"Unsupported perform_task mode: {mode!r}. Expected one of: 'train', 'evaluate', 'auto', 'health', 'observe', "
+            f"Unsupported perform_task mode: {mode!r}. Expected one of: 'train', 'evaluate', 'auto', 'health', 'rollback', 'observe', "
             "'ingest_pending', 'query', 'external', 'operational_trl', 'operational_sdqn'.",
             config_key="mode",
             received_value=mode,
@@ -1501,6 +1587,9 @@ class LearningAgent(BaseAgent):
                 "max": global_snap.maximum,
             },
             "strategy_health": strategy_health,
+            "promotion": self.promotion.status(),
+            "environment_changed": {k: bool(v) for k, v in self.performance_metrics["concept_drift_detected"].items()},
+            "actions_refused": self.env.refusals,
             "learning_signals": {
                 "stored": len(self.learning_factory.signal_history),
                 "memory_restore_path": self.learning_factory.memory_restore_path,
@@ -1513,6 +1602,11 @@ class LearningAgent(BaseAgent):
 # ---------------------------------------------------------------------------
 # Module-level utility
 # ---------------------------------------------------------------------------
+def approve_policy(agent: LearningAgent, strategy: str, candidate: str, approver: str) -> Dict[str, Any]:
+    """Host-side approval of the exact candidate version that was reviewed; on purpose not a delegable agent operation."""
+    return agent.promotion.approve(strategy, agent.agents[strategy], candidate, approver)
+
+
 def _pad_or_trim(values: List[float], target_len: int, fill: float = 0.0) -> List[float]:
     """Return *values* padded with *fill* or truncated to *target_len*."""
     if len(values) >= target_len:

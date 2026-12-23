@@ -72,6 +72,8 @@ _TIME_KEYS = {"regular_tolerance": (0.0, 0.49), "max_staleness_steps": (0.0, 1e6
 _SELECTION_KEYS = ("candidates", "min_folds", "selection_fraction", "min_relative_improvement")
 _UNCERTAINTY_KEYS = ("min_calibration", "default_coverage", "quantiles", "adaptive_gamma", "out_of_support_ranges",
                      "min_event_support", "min_at_risk", "log_loss_epsilon")
+_LEVEL_SHIFT_DEFAULTS = {"enabled": True, "run_length": 3, "error_quantile": 0.95, "min_earlier_errors": 20,
+                         "max_estimation_points": 12}
 _MONITOR_KEYS = ("window", "min_outcomes", "coverage_tolerance", "error_ratio_alert", "drift_delta")
 _MODEL_KEYS = ("enabled", "experimental", "smoothing_alphas", "smoothing_betas", "damping_phis", "ar_order",
                "ridge_lambda", "prior_precision", "category_smoothing", "manifest_allowlist", "gp_lags", "gp_window",
@@ -98,13 +100,14 @@ class PredictionSettings:
     uncertainty: Mapping[str, Any]
     monitoring: Mapping[str, Any]
     persistence: Mapping[str, Any]
+    level_shift: Mapping[str, Any]
     revision: str
 
     @classmethod
     def from_mapping(cls, config: Mapping[str, Any], narrowing: RuntimeLimits | None = None) -> "PredictionSettings":
         try:
             root = fields(config["prediction"], ("schema_version", "limits", "time", "data", "models", "selection",
-                                                 "uncertainty", "monitoring", "persistence"), name="prediction")
+                                                 "uncertainty", "monitoring", "persistence"), ("level_shift",), name="prediction")
             integer(root["schema_version"], "schema_version", 1, 1)
 
             limits = dict(fields(root["limits"], (*_LIMIT_KEYS, "timeout_seconds"), name="limits"))
@@ -171,6 +174,14 @@ class PredictionSettings:
             monitoring["error_ratio_alert"] = number(monitoring["error_ratio_alert"], "monitoring.error_ratio_alert", 1.0, 1e6)
             monitoring["drift_delta"] = number(monitoring["drift_delta"], "monitoring.drift_delta", 1e-9, 0.5)
 
+            shift = dict(fields(root.get("level_shift") or _LEVEL_SHIFT_DEFAULTS, tuple(_LEVEL_SHIFT_DEFAULTS), name="level_shift"))
+            if not isinstance(shift["enabled"], bool):
+                raise PredictionValidationError("Must be true or false", context={"field": "level_shift.enabled"})
+            shift["run_length"] = integer(shift["run_length"], "level_shift.run_length", 2, 50)
+            shift["error_quantile"] = number(shift["error_quantile"], "level_shift.error_quantile", 0.5, 0.9999)
+            shift["min_earlier_errors"] = integer(shift["min_earlier_errors"], "level_shift.min_earlier_errors", 5, 5000)
+            shift["max_estimation_points"] = integer(shift["max_estimation_points"], "level_shift.max_estimation_points", 2, 1000)
+
             persistence = dict(fields(root["persistence"], ("owner", "classification", "session_purpose", "session_tag", "ttl_seconds"), name="persistence"))
             for key in ("owner", "classification", "session_purpose", "session_tag"):
                 persistence[key] = identifier(persistence[key], f"persistence.{key}")
@@ -187,7 +198,7 @@ class PredictionSettings:
                 limits[key] = min(limits[key], integer(cap, f"runtime.{key}", 1, 10_000_000))
         if caps.timeout_seconds is not None:
             limits["timeout_seconds"] = min(limits["timeout_seconds"], number(caps.timeout_seconds, "runtime.timeout_seconds", 1e-6, 3600.0))
-        return cls(limits, time_cfg, data, models, selection, uncertainty, monitoring, persistence, revision)
+        return cls(limits, time_cfg, data, models, selection, uncertainty, monitoring, persistence, shift, revision)
 
 
 @dataclass(frozen=True)

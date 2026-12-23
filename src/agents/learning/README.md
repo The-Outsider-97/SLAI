@@ -68,6 +68,15 @@ flowchart TD
     K --> B
 ```
 
+## What keeps learning under control
+
+- **Promotion** (`promotion.py`). A training run works on a candidate. Afterwards the candidate and the policy in use play the same seeded episodes; the candidate goes live only if it is not worse than the allowed loss. A rejected candidate keeps training apart and is dropped after `max_rejections`. Every decision names the exact versions. `{"mode": "rollback", "strategy": "dqn"}` brings the replaced policy back. With `require_approval: true` a passing candidate waits for `approve_policy()`.
+- **Forbidden actions** (`guarded_env.py`). Every learner acts through one guard around the environment. Configured bans, the environment's own `action_mask()` and a host rule are checked before the environment sees an action; a rule that fails refuses.
+- **Changed environment**. If the policy in use no longer earns what it earned on the episodes it was promoted on, the environment changed; `health` reports it. This needs an environment that repeats itself for a given seed.
+- **Checkpoints** hold the weights of all four learners and load without executing code. Replayed experience is not included.
+
+Settings: `learning_agent.promotion` and `learning_agent.exploration` in `src/agents/base/configs/agents_config.yaml`.
+
 ## Configuration model
 
 The learning subsystem uses a single runtime configuration file: `configs/learning_config.yaml`.

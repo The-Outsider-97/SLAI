@@ -154,6 +154,10 @@ class PredictionRegistry:
             self._calibrations.register(key, stored)
             return stored
 
+    def restore_calibration(self, record: Mapping[str, Any]) -> None:
+        with self._lock:
+            self._calibrations.register(f"{record['tenant_id']}/{record['artifact_id']}", dict(record), replace=True)
+
     def calibration(self, tenant_id: str, artifact_id: str) -> dict[str, Any]:
         key = f"{tenant_id}/{identifier(artifact_id, 'calibration_id')}"
         with self._lock:

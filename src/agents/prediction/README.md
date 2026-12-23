@@ -72,7 +72,7 @@ context it is a caller's assertion.
 | `submit_outcome` | outcome on the record, monitor, provenance | Bind an observation to a forecast step |
 | `get_prediction` | nothing | Forecast, state, outcomes |
 | `get_model_status` | nothing | Built-in, registered and bound models |
-| `get_predictive_health` | nothing | Error, coverage, drift; advice only |
+| `get_predictive_health` | nothing | Error, coverage, drift, and what was left unscored; advice only |
 | `calibrate` | candidate artifact, provenance | No effect until a host approves it |
 | `delete_prediction` | removes a record | Not allowed by default |
 
@@ -223,8 +223,8 @@ this subsystem with `auto`.
 | seasonal with trend | 0.79 | 0.78 | met / met |
 | mean reverting | 0.87 | 0.86 | met / met |
 | random walk | 1.002 | 0.996 | **not met** (tie above 1.00) / met |
-| abrupt level shift | 1.02 (coverage 0.80) | 1.08 (coverage 0.83) | **not met / not met** |
-| all series | 0.93 | 0.93 | met / met |
+| abrupt level shift | 0.92 (coverage 0.83) | 0.92 (coverage 0.85) | error met / met, **coverage gate 0.85 not met** (0.828, 0.848) |
+| all series | 0.91 | 0.90 | met / met |
 
 Against their own simple baselines (not redrawn for the held-out run): Kaplan–Meier 0.89 (Brier), HMM with
 true parameters 0.73 (Brier), Kalman with a correct model 0.38 (absolute error).
@@ -264,16 +264,33 @@ Degradation reports on 20 streams each, after 60 stable outcomes: noise growing 
 20 (median 11 outcomes); a five-deviation level jump was flagged in only 2, because the autoregression
 absorbs it within a few steps; no false alarms.
 
+### Real series
+
+`python -m benchmarks.prediction.real_data` replays 13 public series (Nile flow, sunspots, CO2, sea temperature, equipment
+orders, eight US macro series) with gates written before the first run. Run of 23 December 2026: error 0.75 of the best simple
+baseline chosen beforehand (geometric mean, 95% upper bound 0.94, worst series 1.02), quantile loss 0.81, 90% intervals cover
+90% (worst series 85%). The gain comes from series with a season, a cycle or persistence; on most macro series `auto` ties
+with the baseline. Forecasts in the narrower half of the intervals have about half the average error, so interval width is a
+usable reason to abstain. The macro series are related, so the bound over series is optimistic.
+
+### Jumps in level
+
+When the model misses in one direction three times running, each time by more than 95% of its earlier errors, the series is
+treated as having jumped: earlier values are moved to the new level, models are chosen and calibrated again, intervals are
+widened for the uncertain size of the jump, and the result says so (`diagnostics.level_shift`, a warning, and the health alert
+`level_shift`). Missed jumps fell from 18 to 3 of 20 streams; 2 of 20 streams gave a false alarm (before: none). The first two
+or three forecasts after a jump are still wrong, which is why coverage stays just below its gate there.
+
 ## Limits and open items
 
-* Abrupt shifts break interval coverage until enough new errors arrive; `adaptive_conformal` is opt-in and
-  has not been benchmarked here.
-* Calibration artifacts, registered models and monitor windows are per process and are lost on restart.
-  Forecast records and outcomes survive when `SecureMemory` is bound and its store persists.
+* An abrupt shift breaks interval coverage for the first few steps; `adaptive_conformal` is opt-in and has not been
+  benchmarked here.
+* Forecasts, outcomes, health windows and calibration artifacts survive a restart in the journal
+  (`prediction_agent.journal_path`; append-only, checked by digest, not encrypted). Registered models are bound again by the host.
 * Outcome locking and limits are per process, not across processes.
 * Timeouts are cooperative: a registered predictor that hangs is not interrupted.
 * `cox`, `particle` and `gp` are experimental; do not promote them without evidence from the real workload.
   Cox takes fixed numeric covariates only (no time-varying covariates or strata).
 * Not implemented: Bayesian survival, automatic retraining.
-* No real workload has been evaluated. Run in shadow mode and collect outcomes before any advisory
+* No workload of a SLAI user has been evaluated, only public series. Run in shadow mode and collect outcomes before any advisory
   promotion; do not claim production readiness from these results.
