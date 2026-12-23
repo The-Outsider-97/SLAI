@@ -17,8 +17,9 @@ import numpy as np
 
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
-from statistics import NormalDist
 from typing import Any, Optional, cast
+
+from scipy.special import stdtrit
 
 from .simulation_types import *
 from .utils.config_loader import get_config_section, load_global_config
@@ -80,10 +81,11 @@ class SimulationAnalysis:
         std = math.sqrt(max(0.0, variance))
         if count > 1:
             standard_error = std / math.sqrt(count)
-            z = NormalDist().inv_cdf(0.5 + confidence / 2.0)
-            interval = (mean - z * standard_error, mean + z * standard_error)
+            # The spread is estimated from the same samples, so Student's t; the normal value is too narrow for few samples.
+            t = float(stdtrit(count - 1, 0.5 + confidence / 2.0))
+            interval = (mean - t * standard_error, mean + t * standard_error)
         else:
-            interval = (mean, mean)
+            interval = None  # one sample says nothing about the spread
         return DistributionSummary(
             count=count,
             mean=mean,
@@ -92,7 +94,7 @@ class SimulationAnalysis:
             minimum=float(np.min(array)),
             maximum=float(np.max(array)),
             quantiles=q_values,
-            confidence_interval=(float(interval[0]), float(interval[1])),
+            confidence_interval=None if interval is None else (float(interval[0]), float(interval[1])),
         )
 
     def convergence_diagnostics(
@@ -102,12 +104,19 @@ class SimulationAnalysis:
         tolerance: Optional[float] = None,
         minimum_samples: Optional[int] = None,
         window: Optional[int] = None,
+        absolute_tolerance: Optional[float] = None,
     ) -> ConvergenceDiagnostics:
+        """Whether the mean is known well enough: its standard error is within ``tolerance`` of its size.
+
+        ``absolute_tolerance`` (in the unit of the values) is an alternative for means at or near zero.  The mean must also
+        have stopped moving: the last two windows may differ by the tolerance or by what their own noise explains.
+        """
         array = self._finite_1d(values)
         tol = self.convergence_tolerance if tolerance is None else float(tolerance)
         minimum = self.convergence_min_samples if minimum_samples is None else int(minimum_samples)
         recent_window = self.convergence_window if window is None else int(window)
-        if tol <= 0.0 or minimum < 2 or recent_window < 2:
+        margin = 0.0 if absolute_tolerance is None else float(absolute_tolerance)
+        if not 0.0 < tol < math.inf or not 0.0 <= margin < math.inf or minimum < 2 or recent_window < 2:
             raise SimulationValidationError("invalid convergence settings")
         n = int(array.size)
         mean = float(np.mean(array))
@@ -115,16 +124,17 @@ class SimulationAnalysis:
         standard_error = std / math.sqrt(n) if n else math.inf
         relative_error = None if abs(mean) <= np.finfo(np.float64).eps else abs(standard_error / mean)
         shift: Optional[float] = None
+        steady = True
         if n >= 2 * recent_window:
             previous = float(np.mean(array[-2 * recent_window : -recent_window]))
             recent = float(np.mean(array[-recent_window:]))
             scale = max(abs(mean), np.finfo(np.float64).eps)
             shift = abs(recent - previous) / scale
+            steady = abs(recent - previous) <= max(tol * abs(mean), margin, 3.0 * std * math.sqrt(2.0 / recent_window))
         converged = (
             n >= minimum
-            and relative_error is not None
-            and relative_error <= tol
-            and (shift is None or shift <= tol)
+            and standard_error <= max(tol * abs(mean), margin)
+            and steady
         )
         return ConvergenceDiagnostics(
             sample_count=n,
@@ -295,7 +305,9 @@ class SimulationAnalysis:
         if a.shape != b.shape or a.size < 2:
             raise SimulationValidationError("Sobol A/B outputs must have equal length >= 2")
         variance = float(np.var(np.concatenate((a, b)), ddof=1))
-        if not math.isfinite(variance) or variance <= np.finfo(np.float64).eps:
+        center = float(np.mean(np.concatenate((a, b))))
+        rounding = np.finfo(np.float64).eps * max(float(np.max(np.abs(a))), float(np.max(np.abs(b))))
+        if not math.isfinite(variance) or variance <= (64.0 * rounding) ** 2:
             raise SimulationNumericalError("Sobol output variance is zero or numerically degenerate")
         first: dict[str, float] = {}
         total: dict[str, float] = {}
@@ -303,7 +315,7 @@ class SimulationAnalysis:
             ab = self._finite_1d(values, name=f"y_ab[{name}]")
             if ab.shape != a.shape:
                 raise SimulationValidationError("Sobol hybrid outputs must match A/B length", context={"parameter": name})
-            first[str(name)] = float(np.mean(b * (ab - a)) / variance)
+            first[str(name)] = float(np.mean((b - center) * (ab - a)) / variance)  # centred: an offset must not add noise
             total[str(name)] = float(0.5 * np.mean((a - ab) ** 2) / variance)
         return SensitivityEstimate(
             method="sobol_saltelli_jansen",

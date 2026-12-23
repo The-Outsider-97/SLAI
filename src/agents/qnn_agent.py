@@ -347,6 +347,7 @@ class QNNTask:
 
 
 QuantumGate: TypeAlias = np.ndarray
+MAX_SHOTS = 10_000_000
 
 HADAMARD = np.array([[1.0, 1.0], [1.0, -1.0]], dtype=np.complex128) / math.sqrt(2.0)
 PAULI_X = np.array([[0.0, 1.0], [1.0, 0.0]], dtype=np.complex128)
@@ -395,8 +396,12 @@ def zero_state(num_qubits: int) -> np.ndarray:
     return state
 
 
-def apply_gate(state: Any, gate: Any, target_qubits: Sequence[int], *, num_qubits: int) -> np.ndarray:
-    """Apply a k-qubit gate without materializing a full-system matrix."""
+def apply_gate(state: Any, gate: Any, target_qubits: Sequence[int], *, num_qubits: int, trusted: bool = False) -> np.ndarray:
+    """Apply a k-qubit gate without materializing a full-system matrix.
+
+    Only a unitary matrix is a quantum gate; any other would change the total probability.  ``trusted`` skips that check
+    for gates this module built itself.
+    """
 
     qubits = positive_int(num_qubits, "num_qubits")
     expected_dimension = 1 << qubits
@@ -436,6 +441,8 @@ def apply_gate(state: Any, gate: Any, target_qubits: Sequence[int], *, num_qubit
         )
     if not np.all(np.isfinite(matrix.real)) or not np.all(np.isfinite(matrix.imag)):
         raise QNNInputError("gate contains non-finite values")
+    if not trusted and not np.allclose(matrix.conj().T @ matrix, np.eye(width), rtol=0.0, atol=1.0e-9):
+        raise QNNInputError("gate must be unitary")
 
     # Axis 0 corresponds to qubit 0. ``targets`` order determines the basis
     # ordering expected by the local gate matrix.
@@ -514,18 +521,21 @@ class StateVectorCircuit:
                 rx(float(weights[qubit, 0])),
                 (qubit,),
                 num_qubits=self.num_qubits,
+                trusted=True,
             )
             current = apply_gate(
                 current,
                 ry(float(weights[qubit, 1])),
                 (qubit,),
                 num_qubits=self.num_qubits,
+                trusted=True,
             )
             current = apply_gate(
                 current,
                 rz(float(weights[qubit, 2])),
                 (qubit,),
                 num_qubits=self.num_qubits,
+                trusted=True,
             )
 
         for control, target in self._entanglement_pairs():
@@ -534,6 +544,7 @@ class StateVectorCircuit:
                 CNOT,
                 (control, target),
                 num_qubits=self.num_qubits,
+                trusted=True,
             )
 
         return np.ascontiguousarray(current, dtype=np.complex128)
@@ -1201,6 +1212,29 @@ class QNNAgent(BaseAgent):
         result["metadata"] = dict(task.metadata)
         return result
 
+    def _sampling_values(self, task_data: Any, mode: str) -> tuple[int, int | None]:
+        """``shots`` (how often to measure) and the seed that makes the drawn results repeatable."""
+        shots = task_data.get("shots") if isinstance(task_data, Mapping) else None
+        if shots is None:
+            return 0, None
+        if mode == "train":
+            raise QNNInputError("shots can be used with infer and evaluate; training uses exact probabilities")
+        if isinstance(shots, bool) or not isinstance(shots, int) or not 1 <= shots <= MAX_SHOTS:
+            raise QNNInputError(f"shots must be an integer from 1 to {MAX_SHOTS}")
+        seed = task_data.get("seed")
+        return shots, int(np.random.SeedSequence().generate_state(1)[0]) if seed is None else _non_negative_int(seed, "seed")
+
+    def _add_measurements(self, results: Sequence[dict[str, Any]], shots: int, seed: int | None) -> None:
+        """Simulate reading all qubits ``shots`` times: how often each outcome was seen, qubit 0 first."""
+        generator = np.random.default_rng(seed)
+        for result in results:
+            measurements = []
+            for probabilities in result["probabilities"]:
+                values = np.asarray(probabilities, dtype=np.float64)
+                counts = generator.multinomial(shots, values / values.sum())
+                measurements.append({format(index, f"0{self.num_qubits}b"): int(counts[index]) for index in np.flatnonzero(counts)})
+            result["measurements"] = measurements
+
     def load_classifier(self, artifact_path: str) -> dict[str, Any]:
         """Explicitly load an approved supervised classifier for inference."""
         candidate = VariationalQuantumClassifier.load(self._circuit, artifact_path)
@@ -1243,6 +1277,7 @@ class QNNAgent(BaseAgent):
                 raise QNNInputError("classify requires features")
             return self.classify_features(task_data["features"])
         mode, tasks, steps = self._task_values(task_data)
+        shots, sampling_seed = self._sampling_values(task_data, mode)
 
         baseline_model = self.state_dict() if mode == "train" else None
         baseline_gradient = (
@@ -1261,6 +1296,9 @@ class QNNAgent(BaseAgent):
                 self.load_state_dict(baseline_model)
                 self._last_gradient = baseline_gradient
             raise
+
+        if shots:
+            self._add_measurements(results, shots, sampling_seed)
 
         metric_names = (
             set.intersection(
@@ -1294,6 +1332,10 @@ class QNNAgent(BaseAgent):
         if len(results) == 1:
             for key in ("outputs", "probabilities", "latency_seconds"):
                 response[key] = results[0][key]
+            if shots:
+                response["measurements"] = results[0]["measurements"]
+        if shots:
+            response.update(shots=shots, sampling_seed=sampling_seed)
 
         # Feed BaseAgent's lightweight metric surface without making telemetry
         # success a correctness requirement for QNN execution.

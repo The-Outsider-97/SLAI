@@ -30,6 +30,18 @@ logger = get_logger("STEM Numerical Methods")
 printer = PrettyPrinter()
 
 
+_ROUNDING = 32 * sys.float_info.epsilon  # below this share of the value a difference is rounding, not a finer answer
+
+
+class IntegralEstimate(float):
+    """An integral that also says how far off it may be and whether the requested tolerance was reached."""
+
+    def __new__(cls, value: float, *, absolute_error: float = 0.0, converged: bool = True) -> "IntegralEstimate":
+        estimate = super().__new__(cls, value)
+        estimate.absolute_error, estimate.converged = float(absolute_error), bool(converged)
+        return estimate
+
+
 class NumericalMethods:
     def __init__(self, config: Optional[Mapping[str, Any]] = None) -> None:
         self.config: Dict[str, Any] = load_global_config()
@@ -342,8 +354,9 @@ class NumericalMethods:
             row=[0.5*R[k-1][0]+h*subtotal]
             for j in range(1,k+1):row.append(row[j-1]+(row[j-1]-R[k-1][j-1])/(4**j-1))
             R.append(row)
-            if abs(R[k][k]-R[k-1][k-1])<=epsilon:return float(R[k][k])
-        return float(R[-1][-1])
+            error=abs(R[k][k]-R[k-1][k-1])
+            if error<=max(epsilon,_ROUNDING*abs(R[k][k])):return self._integral(R[k][k],error,True)
+        return self._integral(R[-1][-1],abs(R[-1][-1]-R[-2][-1]) if len(R)>1 else math.inf,False)
 
     def gauss_legendre(self, f: Callable[[float], float], a: float, b: float, n: int = 5) -> float:
         validate_callable(f,"f"); left,right=validate_bounds(a,b,error_cls=STEMIntegrationError)
@@ -351,18 +364,26 @@ class NumericalMethods:
         nodes,weights=np.polynomial.legendre.leggauss(n); mid=0.5*(left+right); half=0.5*(right-left)
         return float(half*math.fsum(float(w)*ensure_finite_number(f(mid+half*float(x)),"f(x)",error_cls=STEMIntegrationError) for x,w in zip(nodes,weights)))
 
+    @staticmethod
+    def _integral(value: float, error: float, converged: bool) -> float:
+        return IntegralEstimate(value, absolute_error=error, converged=converged)
+
     def adaptive_quadrature(self, f: Callable[[float], float], a: float, b: float, *, tol: Optional[float] = None, max_depth: int = 20) -> float:
         validate_callable(f,"f"); left,right=validate_bounds(a,b,error_cls=STEMIntegrationError); epsilon=self.default_abs_tol if tol is None else ensure_positive(tol,"tol",error_cls=STEMIntegrationError)
         def simp(x0:float,x1:float)->float:
             m=0.5*(x0+x1); return (x1-x0)*(f(x0)+4*f(m)+f(x1))/6
         def rec(x0:float,x1:float,whole:float,eps:float,depth:int)->float:
             m=0.5*(x0+x1); l=simp(x0,m); r=simp(m,x1); delta=l+r-whole
-            if depth<=0:return l+r+delta/15
-            if abs(delta)<=15*eps:return l+r+delta/15
+            if abs(delta)<=max(15*eps,_ROUNDING*abs(l+r)):
+                reached[0]+=abs(delta)/15; return l+r+delta/15
+            if depth<=0:
+                unresolved[0]+=4*abs(delta)  # no smooth behaviour to rely on: a cautious estimate
+                return l+r+delta/15
             return rec(x0,m,l,eps/2,depth-1)+rec(m,x1,r,eps/2,depth-1)
-        result=float(rec(left,right,simp(left,right),epsilon,max_depth))
+        reached,unresolved=[0.0],[0.0]
+        result=float(rec(left,right,simp(left,right),epsilon,max_depth)); error=reached[0]+unresolved[0]
         if not math.isfinite(result):raise STEMIntegrationError("Adaptive quadrature produced non-finite result")
-        return result
+        return self._integral(result,error,error<=max(epsilon,_ROUNDING*abs(result)))
 
     # ------------------------------------------------------------------
     # ODE solver kernels

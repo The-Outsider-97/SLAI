@@ -63,7 +63,7 @@ class ParametricMath:
             if not raw.unit.dimension.is_dimensionless:
                 raise STEMValidationError("Nested quantities are not supported")
             unit = value.get("unit", "1")
-            target = self.one if unit == "1" else self.units.lookup(str(unit))
+            target = self.one if unit == "1" else self.units.resolve(str(unit))
             return Quantity(raw.magnitude, target)
         raise STEMValidationError("Unsupported quantity input type", context={"type": type(value).__name__})
 

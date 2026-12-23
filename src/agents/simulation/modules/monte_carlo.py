@@ -28,6 +28,12 @@ from logs.logger import get_logger  # pyright: ignore[reportMissingImports]
 logger = get_logger("Monte Carlo")
 
 
+def _whole(value: Any, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
+        raise SimulationValidationError(f"{name} must be a whole number", context={"value": str(value)[:40]})
+    return int(value)
+
+
 class MonteCarlo:
     """Bounded Monte Carlo executor with schedule-independent child seeds."""
 
@@ -65,8 +71,8 @@ class MonteCarlo:
     ) -> MonteCarloResult:
         if not callable(rollout_fn):
             raise SimulationValidationError("rollout_fn must be callable")
-        count = self.default_sample_count if sample_count is None else int(sample_count)
-        workers = self.default_concurrency if concurrency is None else int(concurrency)
+        count = self.default_sample_count if sample_count is None else _whole(sample_count, "sample_count")
+        workers = self.default_concurrency if concurrency is None else _whole(concurrency, "concurrency")
         timeout = self.default_timeout if timeout_seconds is None else float(timeout_seconds)
         keep_going = self.continue_on_error if continue_on_error is None else bool(continue_on_error)
         if count <= 0 or count > self.max_samples:
@@ -119,6 +125,9 @@ class MonteCarlo:
         failures: list[Mapping[str, Any]] = []
 
         def handle_failure(index: int, exc: BaseException) -> None:
+            # A cancelled or refused task, or Ctrl+C, is not a failed sample: the batch stops.
+            if not isinstance(exc, Exception) or isinstance(exc, PermissionError) or getattr(exc, "code", None) == "SIM-1401":
+                raise exc
             payload = {
                 "sample_index": index,
                 "seed": child_seeds[index],
@@ -155,6 +164,11 @@ class MonteCarlo:
             finally:
                 executor.shutdown(wait=True, cancel_futures=True)
 
+        if not completed:
+            raise SimulationError(
+                "every Monte Carlo sample failed", operation="monte_carlo",
+                context={"requested_samples": count, "first_failure": failures[0]["error"] if failures else None},
+            )
         ordered_results = tuple(completed[index] for index in sorted(completed))
         batch = MonteCarloResult(
             batch_id=f"mc-{uuid.uuid4().hex[:20]}",

@@ -8,6 +8,7 @@ from __future__ import annotations
 __version__ = "2.3.0"
 
 import math
+import re
 
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -19,6 +20,32 @@ from logs.logger import PrettyPrinter, get_logger # pyright: ignore[reportMissin
 
 logger = get_logger("STEM Unit System")
 printer = PrettyPrinter()
+
+
+# Units in daily use that are not SI, with their defined values: (name, SI unit of the same kind, factor, takes prefixes).
+# They are understood by ``resolve`` (and so by ``convert``), not by ``lookup``: in a formula ``h``, ``L`` and ``t`` are the
+# names of quantities.
+_PRACTICAL_UNITS: Dict[str, Tuple[str, str, float, bool]] = {
+    "min": ("minute", "s", 60.0, False), "h": ("hour", "s", 3600.0, False), "d": ("day", "s", 86400.0, False),
+    "g": ("gram", "kg", 1e-3, True), "t": ("tonne", "kg", 1000.0, False), "lb": ("pound", "kg", 0.45359237, False),
+    "oz": ("ounce", "kg", 0.028349523125, False),
+    "in": ("inch", "m", 0.0254, False), "ft": ("foot", "m", 0.3048, False), "yd": ("yard", "m", 0.9144, False),
+    "mi": ("mile", "m", 1609.344, False), "nmi": ("nautical mile", "m", 1852.0, False),
+    "L": ("litre", "m^3", 1e-3, True), "l": ("litre", "m^3", 1e-3, True), "gal": ("US gallon", "m^3", 3.785411784e-3, False),
+    "ha": ("hectare", "m^2", 1e4, False),
+    "bar": ("bar", "Pa", 1e5, True), "atm": ("standard atmosphere", "Pa", 101325.0, False),
+    "mmHg": ("millimetre of mercury", "Pa", 133.322387415, False), "psi": ("pound per square inch", "Pa", 6894.757293168361, False),
+    "lbf": ("pound-force", "N", 4.4482216152605, False), "kgf": ("kilogram-force", "N", 9.80665, False),
+    "eV": ("electronvolt", "J", 1.602176634e-19, True), "Wh": ("watt-hour", "J", 3600.0, True),
+    "cal": ("thermochemical calorie", "J", 4.184, True), "BTU": ("British thermal unit (IT)", "J", 1055.05585262, False),
+    "hp": ("mechanical horsepower", "W", 745.6998715822702, False), "kn": ("knot", "m/s", 1852.0 / 3600.0, False),
+    "rad": ("radian", "1", 1.0, True), "deg": ("degree", "1", math.pi / 180.0, False), "°": ("degree", "1", math.pi / 180.0, False),
+    "%": ("percent", "1", 0.01, False),
+}
+_UNIT_ALIASES = {"degC": "°C", "degF": "°F", "ohm": "Ω", "Ohm": "Ω", "litre": "L", "liter": "L", "hr": "h", "day": "d", "sec": "s"}
+_UNIT_TOKEN = re.compile(r"\s*(?:(?P<power>\*\*|\^)\s*(?P<exponent>\(?[+-]?\d+(?:\.\d+)?\)?)|(?P<raised>[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)"
+                         r"|(?P<operator>[*·×/()])|(?P<symbol>1|(?:(?![⁰¹²³⁴⁵⁶⁷⁸⁹])[^\W\d_])+|[°%][CF]?))")
+_RAISED_DIGITS = str.maketrans("⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹", "+-0123456789")
 
 
 class UnitSystem:
@@ -125,11 +152,80 @@ class UnitSystem:
             raise STEMUnitError("unit must be a Unit")
         return unit.symbol
 
+    def resolve(self, text: str) -> Unit:
+        """The unit written as ``text``: a registered or common unit, or a product such as ``km/h`` or ``W/(m^2*K)``."""
+        source = ensure_non_empty_string(text, "unit", error_cls=STEMUnitError).strip()
+        if len(source) > 100:
+            raise STEMUnitError("Unit is too long")
+        found = self._named(source)
+        if found is not None:
+            return found
+        tokens, position = [], 0
+        while position < len(source):
+            match = _UNIT_TOKEN.match(source, position)
+            if match is None:
+                raise STEMUnitError("Unknown unit", context={"symbol": source})
+            tokens.append((match.lastgroup, match.group(match.lastgroup)))
+            position = match.end()
+        unit, end = self._product(tokens, 0, source)
+        if end != len(tokens):
+            raise STEMUnitError("Unknown unit", context={"symbol": source})
+        return Unit(source, None, unit.dimension, unit.scale, unit.offset, unit.system)
+
+    def _named(self, symbol: str) -> Optional[Unit]:
+        symbol = _UNIT_ALIASES.get(symbol, symbol).replace("\u03bc", "\u00b5")  # the Greek letter for the micro sign
+        if symbol in self._units:
+            return self._units[symbol]
+        if symbol in _PRACTICAL_UNITS:
+            return self._practical(symbol, 1.0)
+        try:
+            return self.parse_prefixed(symbol)
+        except STEMUnitError:
+            pass
+        for prefix, (_, factor) in self._prefixes.items():
+            base = symbol[len(prefix):]
+            if symbol.startswith(prefix) and base in _PRACTICAL_UNITS and _PRACTICAL_UNITS[base][3]:
+                return self._practical(base, factor, prefix)
+        if symbol.startswith("u") and len(symbol) > 1:  # um, uL: the usual way to type the micro sign
+            return self._named("\u00b5" + symbol[1:])
+        return None
+
+    def _practical(self, symbol: str, factor: float, prefix: str = "") -> Unit:
+        name, si, scale, _ = _PRACTICAL_UNITS[symbol]
+        kind = Dimension() if si == "1" else self.resolve(si).dimension
+        return Unit(prefix + symbol, name if not prefix else None, kind, scale * factor, 0.0, "practical")
+
+    def _product(self, tokens: Sequence[Tuple[str, str]], at: int, source: str, depth: int = 0) -> Tuple[Unit, int]:
+        result, operator = None, "*"
+        while True:
+            kind, text = tokens[at] if at < len(tokens) else ("end", "")
+            if text == "(" and depth < 8:
+                factor, at = self._product(tokens, at + 1, source, depth + 1)
+                if at >= len(tokens) or tokens[at][1] != ")":
+                    raise STEMUnitError("Unknown unit", context={"symbol": source})
+            else:
+                factor = None if kind != "symbol" else Unit("1", None, Dimension()) if text == "1" else self._named(text)
+                if factor is None:
+                    raise STEMUnitError("Unknown unit", context={"symbol": source, "part": text})
+            at += 1
+            if at < len(tokens) and tokens[at][0] in ("exponent", "raised"):
+                power = float(tokens[at][1].strip("()").translate(_RAISED_DIGITS))
+                if abs(power) > 20:
+                    raise STEMUnitError("Unit exponent is out of range", context={"symbol": source})
+                factor, at = factor ** power, at + 1
+            result = factor if result is None else result / factor if operator == "/" else result * factor
+            if at >= len(tokens) or tokens[at][1] == ")":
+                return result, at
+            operator = tokens[at][1]
+            if tokens[at][0] != "operator" or operator == "(":
+                raise STEMUnitError("Unknown unit", context={"symbol": source})
+            at += 1
+
     def _resolve_unit(self, value: Any) -> Unit:
         if isinstance(value, Unit):
             return value
         if isinstance(value, str):
-            return self.lookup(value)
+            return self.resolve(value)
         raise STEMUnitError("Expected unit or unit symbol", context={"type": type(value).__name__})
 
     def convert(self, value: float, source: Any, target: Any) -> float:

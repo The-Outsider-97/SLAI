@@ -37,7 +37,7 @@ settings = VerificationSettings.from_mapping(raw)
 
 ## Optional solver backend
 
-Z3 is optional and is not imported when the package is imported. If `z3-solver` is absent, the subsystem remains importable; selecting Z3 raises `SolverUnavailableError`. Other solvers can be integrated by implementing the narrow `SolverBackend` protocol and registering a factory in a `BackendRegistry`. No mutable global backend registry or solver context is created.
+Z3 is installed with `requirements.txt` or the `scientific` extra and is only imported when a solver is needed. Without `z3-solver` the subsystem remains importable, `capabilities()["solvers"]` is empty and `satisfiability` and `validity` raise `SolverUnavailableError`; the model-checking and abstraction operations do not need a solver. A property that only follows because the assumptions contradict each other is reported as `UNKNOWN`, not `VERIFIED`. As in SMT-LIB, `x / 0` is an unspecified value, not an error (a counterexample that may rest on it carries a limitation), and integer division rounds so that the remainder is never negative, which differs from Python for negative divisors. Other solvers can be integrated by implementing the narrow `SolverBackend` protocol and registering a factory in a `BackendRegistry`. No mutable global backend registry or solver context is created.
 
 ## Software proposal hand-off
 
@@ -121,4 +121,4 @@ assert result.trace is not None
 
 ## Testing
 
-The repository test file is `tests/test_verification_subsystem.py`. Core tests do not require any optional SMT package; solver behavior is faked only at the external `SolverBackend` boundary. A real-Z3 test is automatically skipped when `z3-solver` is absent.
+`tests/release/test_verification_v26.py` checks the solver against exhaustive evaluation and the model checker against an independent graph search, on several hundred random problems. The solver tests need `z3-solver`.

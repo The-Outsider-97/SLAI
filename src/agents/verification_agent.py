@@ -511,6 +511,7 @@ class VerificationAgent(BaseAgent):
         return {
             "agent": self.name,
             "operations": tuple(item.value for item in VerificationOperation),
+            "solvers": self._satisfiability.available_backends(),  # none: satisfiability and validity cannot run
             "formal_statuses": tuple(item.value for item in VerificationStatus),
             "shared_memory": self.publish_shared_memory,
             "optional_solver_imports_in_agent": False,

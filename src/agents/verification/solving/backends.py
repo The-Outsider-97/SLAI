@@ -337,7 +337,7 @@ class BackendRegistry:
             except SolverUnavailableError:
                 continue
         raise SolverUnavailableError(
-            "no preferred solver backend is available",
+            "no preferred solver backend is available; install one with: pip install z3-solver",
             context={"preferred_backends": attempts, "registered": self.names()},
         )
 

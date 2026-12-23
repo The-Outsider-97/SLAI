@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
+
 from .backends import BackendRegistry, default_backend_registry
 from .solver import *
 from ..verification_result import VerificationProvenance, VerificationResult
@@ -19,6 +21,17 @@ class SatisfiabilityVerifier:
     ) -> None:
         self.settings = settings or SolverSettings()
         self.registry = registry or default_backend_registry()
+
+    def available_backends(self) -> tuple[str, ...]:
+        """The solvers that are installed and can be used now."""
+        found = []
+        for name in self.registry.names():
+            try:
+                self.registry.create(name)
+            except SolverUnavailableError:
+                continue
+            found.append(name)
+        return tuple(found)
 
     def _backend(self, backend_name: str | None) -> SolverBackend:
         if backend_name is not None:
@@ -43,6 +56,19 @@ class SatisfiabilityVerifier:
         if request.assumptions and not capabilities.assumptions:
             return "backend does not support solver assumptions"
         return None
+
+    @staticmethod
+    def _division_note(request: SolverRequest) -> tuple[str, ...]:
+        """In SMT logic ``x / 0`` is some unknown value, not an error, so a model may rest on a division by zero."""
+        def open_divisor(term: Term) -> bool:
+            if term.op is TermOp.DIV and any(
+                item.op not in (TermOp.INT_VAL, TermOp.REAL_VAL) or not float(Fraction(str(item.value))) for item in term.args[1:]
+            ):
+                return True
+            return any(open_divisor(item) for item in term.args)
+        if any(open_divisor(item.term) for item in request.constraints + request.assumptions):
+            return ("the model may divide by zero, which the logic leaves undefined; add 'divisor is not 0' as an assumption",)
+        return ()
 
     def check(
         self,
@@ -103,6 +129,7 @@ class SatisfiabilityVerifier:
                 provenance=provenance,
                 assumptions=assumptions,
                 model=response.model,
+                limitations=self._division_note(request),
             )
         if response.status is SolverStatus.UNSAT:
             return VerificationResult(
@@ -151,6 +178,25 @@ class SatisfiabilityVerifier:
             produce_unsat_core=self.settings.produce_unsat_cores,
         )
         raw = self.check(request, backend_name=backend_name, property_name=property_name)
+        if raw.status is VerificationStatus.UNSATISFIABLE and assumption_tuple:
+            # From contradictory assumptions everything follows, also the opposite of the property.  That is no evidence.
+            possible = self.check(
+                SolverRequest(constraints=assumption_tuple, timeout_seconds=request.timeout_seconds),
+                backend_name=backend_name, property_name=property_name,
+            )
+            if possible.status is not VerificationStatus.SATISFIABLE:
+                contradictory = possible.status is VerificationStatus.UNSATISFIABLE
+                reason = ("the assumptions contradict each other, so every property follows from them" if contradictory
+                          else "the property follows from the assumptions, but the solver could not tell whether they can all be true")
+                return VerificationResult(
+                    status=VerificationStatus.UNKNOWN,
+                    property_name=property_name,
+                    summary="Nothing is established about the property.",
+                    provenance=raw.provenance,
+                    assumptions=raw.assumptions,
+                    limitations=(reason,),
+                    unknown_reason=reason,
+                )
         if raw.status is VerificationStatus.UNSATISFIABLE:
             return VerificationResult(
                 status=VerificationStatus.VERIFIED,
@@ -168,6 +214,7 @@ class SatisfiabilityVerifier:
                 provenance=raw.provenance,
                 assumptions=raw.assumptions,
                 model=raw.model,
+                limitations=raw.limitations,
             )
         return VerificationResult(
             status=VerificationStatus.UNKNOWN,

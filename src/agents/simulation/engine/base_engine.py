@@ -65,7 +65,7 @@ class BaseEngine:
         return tuple(
             intervention
             for intervention in request.interventions
-            if intervention.applies(step, simulation_time)
+            if intervention.applies(step, simulation_time, tolerance=1.0e-6 * request.time_step)
         )
 
     @staticmethod
@@ -163,6 +163,8 @@ class BaseEngine:
             TrajectoryStep(index=0, simulation_time=0.0, state=clone_state(state))
         ]
         simulation_time = 0.0
+        time_margin = 1.0e-6 * request.time_step  # rounding of step * dt, far below one step
+        applied: set[str] = set()
         termination = TerminationReason.ACTIONS_EXHAUSTED
 
         if self._call_run_predicate(request.cancellation_check, name="cancellation_check", state=state, step=0, simulation_time=simulation_time):
@@ -189,7 +191,7 @@ class BaseEngine:
                 if self._call_run_predicate(request.cancellation_check, name="cancellation_check", state=state, step=action_index, simulation_time=simulation_time):
                     termination = TerminationReason.CANCELLED
                     break
-                if request.horizon_time is not None and simulation_time + request.time_step > float(request.horizon_time) + 1.0e-12:
+                if request.horizon_time is not None and simulation_time + request.time_step > float(request.horizon_time) + time_margin:
                     termination = TerminationReason.HORIZON_TIME
                     break
 
@@ -206,7 +208,8 @@ class BaseEngine:
                     dt=request.time_step,
                 )
                 state = outcome.state
-                simulation_time += request.time_step
+                applied.update(item.intervention_id for item in active)
+                simulation_time = (action_index + 1) * request.time_step  # adding up would drift over many steps
                 steps.append(
                     TrajectoryStep(
                         index=action_index + 1,
@@ -224,7 +227,7 @@ class BaseEngine:
                 if self._call_run_predicate(request.termination_condition, name="termination_condition", state=state, step=action_index + 1, simulation_time=simulation_time):
                     termination = TerminationReason.USER_CONDITION
                     break
-                if request.horizon_time is not None and simulation_time >= float(request.horizon_time) - 1.0e-12:
+                if request.horizon_time is not None and simulation_time >= float(request.horizon_time) - time_margin:
                     termination = TerminationReason.HORIZON_TIME
                     break
                 if request.horizon_steps is not None and action_index + 1 >= int(request.horizon_steps):
@@ -237,6 +240,12 @@ class BaseEngine:
                     termination = TerminationReason.HORIZON_STEPS
                 else:
                     termination = TerminationReason.ACTIONS_EXHAUSTED
+
+        missed = [item.intervention_id for item in request.interventions if item.intervention_id not in applied]
+        if missed:
+            warnings.append(f"interventions never applied (their step or time was not reached): {', '.join(missed[:10])}")
+        if applied and getattr(model, "accepts_interventions", True) is False:
+            warnings.append("the model does not take interventions, so they changed nothing")
 
         finished_at = utc_now_iso()
         duration = time.monotonic() - started_monotonic

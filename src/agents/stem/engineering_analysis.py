@@ -33,7 +33,7 @@ class EngineeringAnalysis:
         # multiplicative unit expressions are parsed through the safe AST.
         # Never pass user-supplied unit strings through eval or exec.
         try:
-            return self.units.lookup(symbol)
+            return self.units.resolve(symbol)
         except STEMUnitError:
             pass
         result = self.parser.evaluate_expression(symbol)

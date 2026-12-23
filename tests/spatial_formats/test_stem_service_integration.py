@@ -45,11 +45,13 @@ def test_real_stem_conversion(stem_adapter, kind, value, source, target, expecte
     assert stem_adapter.convert_quantity(result, source)["value"] == pytest.approx(value)
 
 
-def test_stem_registry_rejects_unsupported_unit_without_local_fallback(stem_adapter):
+def test_stem_registry_rejects_unsupported_unit_without_local_fallback(stem_adapter, monkeypatch):
+    from src.agents.stem.units import unit_system
     from src.agents.stem.utils.stem_errors import STEMUnitError
 
-    # Inches belong to the file schema, but are not part of the default STEM
-    # registry; the bridge must not silently substitute its local table.
+    assert stem_adapter.convert_quantity(quantity(1, "in"), "m")["value"] == pytest.approx(0.0254)
+    # A unit that the file schema knows and STEM does not: the bridge must not silently substitute its local table.
+    monkeypatch.delitem(unit_system._PRACTICAL_UNITS, "in")
     with pytest.raises(STEMUnitError):
         stem_adapter.convert_quantity(quantity(1, "in"), "m")
 

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Optional
 
 from .base_engine import BaseEngine
-from ..modules.monte_carlo import MonteCarlo
+from ..modules.monte_carlo import MonteCarlo, _whole
 from ..simulation_types import *
 from ..utils.config_loader import get_config_section, load_global_config
 from ..utils.simulation_errors import SimulationValidationError
@@ -77,7 +77,7 @@ class RolloutEngine(BaseEngine):
     ) -> MonteCarloResult:
         """Run the same externally supplied action sequence over independent streams."""
         root_seed = request.seed if seed is None else seed
-        effective_concurrency = self.monte_carlo.default_concurrency if concurrency is None else int(concurrency)
+        effective_concurrency = self.monte_carlo.default_concurrency if concurrency is None else _whole(concurrency, "concurrency")
         if effective_concurrency > 1 and not bool(getattr(model, "thread_safe", False)):
             raise SimulationValidationError(
                 "concurrent rollouts require model.thread_safe=True; use concurrency=1 for mutable environments/models",

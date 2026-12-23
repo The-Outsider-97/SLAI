@@ -995,7 +995,7 @@ class SimulationAgent(BaseAgent):
         method = str(request.options.get("method", "")).strip().lower()
         if method in {"oat", "one_at_a_time"}:
             return self.analysis.oat_effects(
-                baseline_output=float(request.options["baseline_output"]),
+                baseline_output=self._require_number_option(request, "baseline_output"),
                 perturbed_outputs=self._require_mapping_option(request, "perturbed_outputs"),
                 parameter_deltas=self._require_mapping_option(request, "parameter_deltas"),
             )
@@ -1035,11 +1035,18 @@ class SimulationAgent(BaseAgent):
         kind = str(request.options.get("kind", "")).strip().lower()
 
         if kind == "distribution":
-            result = self.analysis.summarize_distribution(self._require_sequence_option(request, "values"))
+            result = self.analysis.summarize_distribution(
+                self._require_sequence_option(request, "values"),
+                **{name: request.options[name] for name in ("confidence_level", "quantiles") if name in request.options},
+            )
             return {"kind": kind, "summary": result.to_dict()}
 
         if kind == "convergence":
-            result = self.analysis.convergence_diagnostics(self._require_sequence_option(request, "values"))
+            result = self.analysis.convergence_diagnostics(
+                self._require_sequence_option(request, "values"),
+                **{name: request.options[name] for name in ("tolerance", "absolute_tolerance", "minimum_samples", "window")
+                   if name in request.options},
+            )
             return {"kind": kind, "convergence": result.to_dict()}
 
         if kind == "trajectory_divergence":
@@ -1083,6 +1090,13 @@ class SimulationAgent(BaseAgent):
         if not isinstance(value, Mapping):
             raise BaseValidationError(f"options.{name} must be a mapping.", component="SimulationAgent")
         return value
+
+    @staticmethod
+    def _require_number_option(request: SimulationAgentRequest, name: str) -> float:
+        value = request.options.get(name)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise BaseValidationError(f"options.{name} must be a number.", component="SimulationAgent")
+        return float(value)
 
     @staticmethod
     def _require_sequence_option(request: SimulationAgentRequest, name: str) -> Sequence[Any]:

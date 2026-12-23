@@ -67,6 +67,7 @@ from .stem import (
 from .stem.utils.stem_errors import *
 from .stem.utils.stem_helpers import json_safe
 from .stem.utils.temp_loader import list_templates, load_template
+from .stem.math.numerical_methods import IntegralEstimate
 from logs.logger import PrettyPrinter, configure_logging, get_logger  # pyright: ignore[reportMissingImports]
 
 logger = get_logger("STEM Agent")
@@ -687,6 +688,8 @@ class STEMAgent(BaseAgent):
                 }
             )
             diagnostics.update(dict(result.diagnostics))
+        elif isinstance(result, IntegralEstimate):
+            diagnostics.update({"converged": result.converged, "absolute_error": result.absolute_error})
         elif isinstance(result, NumericResult):
             diagnostics.update(
                 {

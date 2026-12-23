@@ -73,6 +73,7 @@ scientific = [
     "gymnasium",
     "joblib",
     "rdflib",
+    "z3-solver",
 ]
 
 media = [

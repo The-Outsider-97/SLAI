@@ -113,6 +113,11 @@ class CallableSimulationModel:
         self._snapshot_fn = snapshot_fn
         self.metadata = dict(metadata or {})
 
+    @property
+    def accepts_interventions(self) -> bool:
+        """Whether the transition function has a parameter through which it can see interventions."""
+        return accepts_any_keyword(self._transition_fn, "interventions", "intervention")
+
     def initialize(self, *, initial_state: Any, parameters: Mapping[str, Any], rng: Any) -> Any:
         if self._initialize_fn is None:
             return clone_state(initial_state)

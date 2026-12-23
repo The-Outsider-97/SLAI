@@ -487,12 +487,19 @@ def invoke_with_supported_kwargs(function: Callable[..., Any], /, **kwargs: Any)
     return function(**{name: value for name, value in kwargs.items() if name in accepted_names})
 
 
+def accepts_any_keyword(function: Callable[..., Any], *names: str) -> bool:
+    """Whether ``invoke_with_supported_kwargs`` would hand ``function`` at least one of ``names``."""
+    plan = _cached_plan(function)
+    return plan is None or plan[0] or not plan[1].isdisjoint(names)
+
+
 def enum_value(value: Any) -> Any:
     return value.value if isinstance(value, Enum) else value
 
 
 __all__ = [
     "Stopwatch",
+    "accepts_any_keyword",
     "check_timeout",
     "clone_state",
     "coerce_bool",

@@ -251,7 +251,7 @@ class Statistics:
         return math.exp(-0.5*z*z)/(s*math.sqrt(2*math.pi))
 
     def normal_cdf(self, x: float, mu: float = 0.0, sigma: float = 1.0) -> float:
-        s=ensure_positive(sigma,"sigma",error_cls=STEMStatisticsError); return NormalDist(mu=float(mu), sigma=s).cdf(float(x))
+        s=ensure_positive(sigma,"sigma",error_cls=STEMStatisticsError); return 0.5*math.erfc((float(mu)-float(x))/(s*math.sqrt(2.0)))  # erfc keeps the far tails, 1-erf rounds them to 0
 
     def normal_ppf(self, p: float, mu: float = 0.0, sigma: float = 1.0) -> float:
         pv=float(p); s=ensure_positive(sigma,"sigma",error_cls=STEMStatisticsError)
@@ -277,7 +277,15 @@ class Statistics:
         if not isinstance(k,int) or not isinstance(n,int) or n < 0 or k < 0 or k > n: raise STEMStatisticsError("Invalid binomial k/n")
         pv=float(p)
         if not 0 <= pv <= 1: raise STEMStatisticsError("p must lie in [0,1]")
-        return math.comb(n,k)*(pv**k)*((1-pv)**(n-k))
+        if n <= 1000: return math.comb(n,k)*(pv**k)*((1-pv)**(n-k))
+        if pv in (0.0,1.0): return float(k == n*pv)
+        # Large n: the coefficient does not fit a float.  Loader's form keeps full precision where log-gamma would lose it.
+        def deviance(x: float, m: float) -> float: return x*math.log(x/m)+m-x if x else m
+        def stirling(m: int) -> float: return math.lgamma(m+1)-(m+0.5)*math.log(m)+m-0.5*math.log(2*math.pi) if m < 16 else (1/12-(1/360-1/(1260*m*m))/(m*m))/m
+        if k == 0: return math.exp(n*math.log1p(-pv))
+        if k == n: return math.exp(n*math.log(pv))
+        exponent=stirling(n)-stirling(k)-stirling(n-k)-deviance(k,n*pv)-deviance(n-k,n*(1-pv))
+        return math.exp(exponent)*math.sqrt(n/(2*math.pi*k*(n-k)))
 
     def log_likelihood_normal(self, xs: Sequence[float], mu: float, sigma: float) -> float:
         values=self._values(xs); s=ensure_positive(sigma,"sigma",error_cls=STEMStatisticsError); m=float(mu)

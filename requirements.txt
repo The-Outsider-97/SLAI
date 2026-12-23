@@ -63,3 +63,4 @@ transformers
 watchdog
 websocket-client  # provides websocket
 websockets
+z3-solver  # provides z3, the Verification agent's solver
