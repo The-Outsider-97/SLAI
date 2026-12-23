@@ -31,9 +31,9 @@ def test_a_request_reaches_the_specialist(orchestrator, request_):
 
 @pytest.mark.parametrize("action", ["execute", "perform_task"])
 def test_an_envelope_beside_the_request_is_still_used(orchestrator, action):
-    task = {**ENERGY, FIELD: new_envelope("stem", caller="orchestrator", idempotency_key=f"energy-{action}")}
+    task = {**ENERGY, FIELD: new_envelope("stem", "execute", caller="orchestrator", idempotency_key=f"energy-{action}")}
     assert orchestrator.perform_task({"specialty": "stem", "action": action, "task_data": task})["result"] == 9.0
-    wrong = {**ENERGY, FIELD: new_envelope("qnn", caller="orchestrator")}
+    wrong = {**ENERGY, FIELD: new_envelope("qnn", "execute", caller="orchestrator")}
     assert orchestrator.perform_task({"specialty": "stem", "action": action, "task_data": wrong})["status"] in ("error", "failed")
 
 

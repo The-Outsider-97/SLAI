@@ -241,3 +241,15 @@ def test_changing_only_the_lifetime_keeps_the_number_of_versions(memory):
     memory.configure(default_ttl=100)
     assert memory._max_versions == 3
     memory.configure(default_ttl=ttl)
+
+
+def test_only_the_owner_can_change_or_remove_a_held_lease(memory):
+    memory.acquire_lease("lock", "me", 60)
+    for change in (lambda: memory.set("lock", 1), lambda: memory.delete("lock"), lambda: memory.increment("lock"),
+                   lambda: memory.compare_and_swap("lock", memory.get("lock"), 1), lambda: memory.append_event("lock", 1, limit=3)):
+        with pytest.raises(Exception, match="lease|numeric"):
+            change()
+    assert memory.acquire_lease("lock", "you", 60) is False
+    assert memory.release_lease("lock", "me") is True
+    memory.set("lock", 1)
+    assert memory.get("lock") == 1

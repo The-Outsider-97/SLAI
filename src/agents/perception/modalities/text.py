@@ -72,7 +72,14 @@ class TextPerception(BasePerceptionModality):
             if payload and all(isinstance(item, str) for item in payload):
                 prepared = dict(self.tokenizer(list(payload)))
             else:
-                prepared = {"input_ids": torch.as_tensor(payload, dtype=torch.long)}
+                try:
+                    prepared = {"input_ids": torch.as_tensor(payload, dtype=torch.long)}
+                except (TypeError, ValueError, RuntimeError, OverflowError) as exc:
+                    raise ModalityInputError(
+                        "A text batch must hold only texts, or only token IDs of equal length.",
+                        component="text_perception",
+                        details={"item_types": sorted({type(item).__name__ for item in payload})},
+                    ) from exc
         else:
             raise ModalityInputError(
                 "Text input must be text, token IDs, a batch of texts, or a mapping.",

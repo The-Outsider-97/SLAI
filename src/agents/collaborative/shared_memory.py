@@ -548,6 +548,7 @@ class SharedMemory:
         if measured_size is None:
             value = _isolated(value)
         with self._lock:
+            self._refuse_held_lease_locked(key, "put")
             try:
                 effective_ttl = self._normalize_ttl(ttl, allow_immediate=True)
                 if tags is not None:
@@ -784,6 +785,7 @@ class SharedMemory:
         with self._lock:
             existed = key in self._data
             if existed:
+                self._refuse_held_lease_locked(key, "delete")
                 self._remove_key(key)
                 self._notify_change_locked(key, None, event_type="delete")
             return existed
@@ -1153,6 +1155,7 @@ class SharedMemory:
                 current = versions[-1].value if versions else None
 
             if _same_value(current, expected_value):
+                self._refuse_held_lease_locked(key, "compare_and_swap")
                 known = key in self._data
                 self._store_version_locked(key, _isolated(new_value), current_time=current_time)
                 self._extend_expiration_locked(key, known=known, current_time=current_time)
@@ -1564,6 +1567,13 @@ class SharedMemory:
         else:
             self._expiration[key] = current_time + effective_ttl
             self._next_expiry = min(self._next_expiry, self._expiration[key])
+
+    def _refuse_held_lease_locked(self, key: Hashable, operation: str) -> None:
+        """A held lease changes only through its owner: overwriting or deleting it would let two owners work at once."""
+        if key in self._leases:
+            if key in self._data and not self._is_expired(key, time.time()):
+                self._raise_memory_error(operation, "the key is a held lease; use renew_lease or release_lease", key=key)
+            self._leases.discard(key)
 
     def _extend_expiration_locked(self, key: Hashable, *, known: bool, current_time: float) -> None:
         """After an update in place: the default life, unless the key was already going to live longer."""

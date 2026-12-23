@@ -36,6 +36,7 @@ Design principles
 
 import inspect
 import json
+import math
 import threading
 import time
 
@@ -48,6 +49,7 @@ from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from .base.utils.main_config_loader import get_config_section, load_global_config
 from .base_agent import BaseAgent
+from .base.modules.task_envelope import TaskCancelled, TaskTimedOut
 from .collaborative.collaboration_manager import CollaborationManager
 from .base.failure_taxonomy import DEFAULT_FAILURE_TAXONOMY
 from .collaborative.project_coordination import ProjectCoordinationStore
@@ -486,6 +488,8 @@ def _make_agent_exception(class_name: str, message: str, *, context: Optional[Ma
                 return build()
             except TypeError:
                 continue
+    if cause is not None:
+        message = f"{message} {type(cause).__name__}: {str(cause)[:300]}"
     return make_collaboration_exception(class_name, message, context=context, cause=cause, **kwargs)
 
 
@@ -729,6 +733,8 @@ class CollaborativeAgent(BaseAgent):
         self._inter_agent_hint(auth.project_id, other, "handoff", handoff_id)
         return handoff
 
+    _shared_update_lock = threading.RLock()  # for all collaborative agents: they share one memory
+
     def shared_get(self, key: str, default: Any = None) -> Any:
         return memory_get(self.shared_memory, key, default=default)
 
@@ -741,11 +747,13 @@ class CollaborativeAgent(BaseAgent):
         return ok
 
     def shared_update(self, key: str, updates: Mapping[str, Any], ttl: Optional[float] = None) -> Dict[str, Any]:
-        current = self.shared_get(key, default={})
-        if not isinstance(current, Mapping):
-            current = {"value": current}
-        merged = merge_mappings(current, updates, deep=True, drop_none=False)
-        if not self.shared_set(key, merged, ttl=ttl):
+        with self._shared_update_lock:  # read, merge and write as one step, or parallel updates lose each other's changes
+            current = self.shared_get(key, default={})
+            if not isinstance(current, Mapping):
+                current = {"value": current}
+            merged = merge_mappings(current, updates, deep=True, drop_none=False)
+            stored = self.shared_set(key, merged, ttl=ttl)
+        if not stored:
             raise _make_agent_exception(
                 "SharedMemoryFailureError",
                 f"Failed to update shared memory key '{key}'.",
@@ -825,12 +833,15 @@ class CollaborativeAgent(BaseAgent):
         task_type: str = "general",
         source_agent: str = "unknown",
         context: Optional[Mapping[str, Any]] = None,
+        *,
+        record: bool = True,
     ) -> SafetyAssessment:
+        """``record=False`` only looks: nothing is learned, counted or published."""
         start_ms = monotonic_ms()
+        normalized_risk = self._risk_value(risk_score)
         try:
             normalized_task_type = normalize_task_type(task_type or self.runtime_config.default_task_type, allow_empty=False)
             normalized_agent = normalize_agent_name(source_agent or self.runtime_config.default_source_agent)
-            normalized_risk = clamp_score(risk_score)
             context_map = normalize_metadata(context, drop_none=True)
 
             base_threshold = self.runtime_config.risk_threshold
@@ -881,6 +892,8 @@ class CollaborativeAgent(BaseAgent):
                 },
                 metadata={"context": context_map, "duration_ms": elapsed_ms(start_ms)},
             )
+            if not record:
+                return assessment
             self._risk_model.update_from_assessment(assessment)
             self._record_assessment(assessment)
             self._update_metric("assessments_completed", 1)
@@ -898,11 +911,23 @@ class CollaborativeAgent(BaseAgent):
                 cause=exc,
             ) from exc
 
-    def assess_task(self, task: Mapping[str, Any], *, source_agent: str = "unknown", context: Optional[Mapping[str, Any]] = None) -> SafetyAssessment:
+    @staticmethod
+    def _risk_value(value: Any) -> float:
+        """A risk from 0 to 1.  Something that is no number is refused: read as 0 it would mean "no risk, go ahead"."""
+        try:
+            number = math.nan if isinstance(value, bool) or value is None else float(value)
+        except (TypeError, ValueError):
+            number = math.nan
+        if math.isnan(number) or number < 0.0:
+            raise ValueError(f"risk score must be a number from 0 to 1, not {value!r:.40}")
+        return min(1.0, number)
+
+    def assess_task(self, task: Mapping[str, Any], *, source_agent: str = "unknown", context: Optional[Mapping[str, Any]] = None,
+                    record: bool = True) -> SafetyAssessment:
         payload = normalize_task_payload(task, allow_none=False)
         task_type = str(payload.get("type", payload.get("task_type", self.runtime_config.default_task_type)))
         risk = payload.get("estimated_risk", payload.get("risk_score", self._estimate_payload_risk(payload)))
-        return self.assess_risk(risk, task_type=task_type, source_agent=source_agent, context=merge_mappings(context, {"task": payload}, deep=True))
+        return self.assess_risk(risk, task_type=task_type, source_agent=source_agent, context=merge_mappings(context, {"task": payload}, deep=True), record=record)
 
     def _contextual_threshold(self, base_threshold: float, context: Mapping[str, Any]) -> float:
         adjustment = 0.0
@@ -1052,8 +1077,24 @@ class CollaborativeAgent(BaseAgent):
                 contract=contract_validation_to_dict(contract_result),
             )
 
+        # The risk is judged before anything runs: delegation carries the task out at once.
+        try:
+            risk = self.assess_task(task, context=constraints, record=False)
+        except ValueError as exc:
+            return CoordinationAssignment(task_id=task_id, task_type=task_type, status="rejected_invalid_risk", reason=str(exc))
+        if risk.risk_level == RiskLevel.CRITICAL and self.runtime_config.deny_critical_risk:
+            return CoordinationAssignment(task_id=task_id, task_type=task_type, status="rejected_high_risk", safety=risk.to_dict())
+
         if self.runtime_config.delegate_during_coordination:
-            delegated = self._try_manager_delegation(task_type, task)
+            try:
+                delegated = self._try_manager_delegation(task_type, task)
+            except Exception as exc:
+                if isinstance(exc.__cause__, (TaskCancelled, TaskTimedOut)):
+                    raise  # the surrounding task has ended, so the rest must not run either
+                return CoordinationAssignment(
+                    task_id=task_id, task_type=task_type, status="delegation_failed",
+                    reason=f"{type(exc.__cause__ or exc).__name__}: {str(exc.__cause__ or exc)[:300]}",
+                )
             if delegated is not None:
                 return CoordinationAssignment(
                     task_id=task_id,
@@ -1066,7 +1107,10 @@ class CollaborativeAgent(BaseAgent):
         selected_agent, selected_score = self._select_best_agent(task, available_agents, agent_loads, max_tasks_per_agent=max_tasks_per_agent)
         if selected_agent is None:
             self._update_metric("unassigned_tasks", 1)
-            return CoordinationAssignment(task_id=task_id, task_type=task_type, status="unassigned", reason="no_capable_agent")
+            required = set(normalize_capabilities(task.get("requirements") or task.get("required_capabilities") or task.get("capabilities")))
+            busy = any(required.issubset(extract_agent_capabilities(meta)) for meta in available_agents.values())
+            return CoordinationAssignment(task_id=task_id, task_type=task_type, status="unassigned",
+                                          reason="capable_agents_are_full" if busy else "no_capable_agent")
 
         agent_meta = available_agents.get(selected_agent, {})
         policy_evaluation = self._evaluate_policy(task, agent_meta, constraints)
@@ -1120,6 +1164,8 @@ class CollaborativeAgent(BaseAgent):
         try:
             result = self.collaboration_manager.run_task(task_type, dict(task), retries=self.runtime_config.default_retries)
         except Exception as exc:
+            if type(exc).__name__ == "NoCapableAgentError":
+                return None  # no registered agent does this kind of work and nothing was started: assign it from the given agents
             try:
                 record = DelegationRecord(delegation_id=delegation_id, task_type=task_type,
                     status="error", started_at=started_at, finished_at=epoch_seconds(),
@@ -1267,6 +1313,7 @@ class CollaborativeAgent(BaseAgent):
             metadata=normalize_metadata(metadata, drop_none=True),
             error=_error_payload(error) if error else None,
         ).to_dict()
+        result.setdefault("assignments", {})
         self._coordination_history.append(result)
         if self.runtime_config.shared_memory_enabled:
             self.shared_set(self.runtime_config.coordination_key, result)
@@ -1332,6 +1379,9 @@ class CollaborativeAgent(BaseAgent):
                 updated = self.shared_update(str(payload["key"]), ensure_mapping(payload.get("updates"), field_name="updates", allow_none=True), ttl=payload.get("ttl"))
                 return success_result(action="shared_update", message="Shared value updated", data={"key": payload["key"], "value": updated})
 
+            if mode not in {CollaborativeAgentMode.COORDINATE.value, "coordinate_tasks", "coordination"}:
+                known = ", ".join(sorted(item.value for item in CollaborativeAgentMode))
+                raise ValueError(f"unknown mode {mode!r:.60}; use one of: {known}")
             return self.coordinate_tasks(
                 tasks=ensure_sequence(payload.get("tasks", []), field_name="tasks", allow_none=True),
                 available_agents=ensure_mapping(payload.get("available_agents"), field_name="available_agents", allow_none=True),
@@ -1616,7 +1666,7 @@ if __name__ == "__main__":
         {"id": "t2", "type": "analysis", "requirements": ["analysis"], "priority": 1, "estimated_risk": 0.95},
     ]
     result = agent.coordinate_tasks(tasks, available_agents)
-    assert result["status"] == "success"
+    assert result["status"] == "partial"  # t2 is refused: its risk is critical
     assert "t1" in result["assignments"] and "t2" in result["assignments"]
     assert result["assignments"]["t1"]["agent"] == "AgentA"
 
@@ -1624,7 +1674,7 @@ if __name__ == "__main__":
     assert invalid_result["assignments"]["task-1"]["status"] == "rejected_invalid_contract"
 
     denied_result = agent.coordinate_tasks([{"id": "t3", "type": "general", "risk_score": 0.99}], available_agents)
-    assert denied_result["assignments"]["t3"]["status"] == "rejected_policy"
+    assert denied_result["assignments"]["t3"]["status"] == "rejected_high_risk"
 
     task_result = agent.perform_task({
         "mode": "assess",

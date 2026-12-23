@@ -51,6 +51,7 @@ from .base.utils.main_config_loader import get_config_section
 from .base_agent import BaseAgent
 from .perception.modalities import *
 from .perception.perception_contracts import *
+from .perception.input_quality import check_timing, input_quality
 from .perception.perception_fusion import PerceptionFusion
 from .perception.perception_objectives import PerceptionObjectives
 from .perception.perception_trainer import PerceptionTrainer
@@ -430,6 +431,9 @@ class PerceptionAgent(BaseAgent, nn.Module):
 
     def _acquire_training_lock(self) -> bool:
         key = self.sm_keys["training_state"]
+        acquire = getattr(self.shared_memory, "acquire_lease", None)
+        if callable(acquire):  # a lease is never pushed out of a full memory and only its owner can end it
+            return bool(acquire(key, self.agent_id, float(self.shared_memory_config.get("training_lock_ttl_seconds") or 3600.0)))
         acquired = bool(self.shared_memory.compare_and_swap(key, None, self.agent_id))
         if acquired:
             ttl_seconds = self.shared_memory_config.get("training_lock_ttl_seconds")
@@ -452,6 +456,10 @@ class PerceptionAgent(BaseAgent, nn.Module):
     def _release_training_lock(self) -> None:
         # CAS makes release ownership-aware. Storing None is intentional: a
         # subsequent owner can atomically acquire from the unlocked state.
+        release = getattr(self.shared_memory, "release_lease", None)
+        if callable(release):
+            release(self.sm_keys["training_state"], self.agent_id)
+            return
         self.shared_memory.compare_and_swap(
             self.sm_keys["training_state"],
             self.agent_id,
@@ -979,6 +987,33 @@ class PerceptionAgent(BaseAgent, nn.Module):
     # Inference / generation
     # ------------------------------------------------------------------
     def _inference_step(self, task_data: Mapping[str, Any]) -> dict[str, Any]:
+        """Encode, and say what the answer is worth: which weights made it and whether the input held anything."""
+        checks = self._input_checks(task_data)
+        result = self._encode_and_answer(task_data)
+        result.setdefault("weights_source", self._weights_source())
+        result.setdefault("model_validation", "not_established_by_inference")
+        return {**result, **checks}
+
+    def _weights_source(self) -> str:
+        if self._trained_model_artifacts:
+            return "training_artifact"
+        return "trained_by_this_agent" if self.trainer.global_step > 0 else "untrained_initialization"
+
+    @staticmethod
+    def _input_checks(task_data: Mapping[str, Any]) -> dict[str, Any]:
+        name, data = str(task_data.get("modality", "")).strip().lower(), task_data.get("input_data")
+        if name != "multimodal":
+            present = {name: data} if name in {"text", "vision", "audio"} else {}
+        else:
+            present = {key: data[key] for key in ("text", "vision", "audio") if data.get(key) is not None} if isinstance(data, Mapping) else {}
+        checks: dict[str, Any] = {"input_quality": [note for key, value in present.items() for note in input_quality(key, value)]}
+        if name == "multimodal" and present and data.get("timestamps") is not None:
+            checks["timing"] = check_timing(data["timestamps"], tuple(present), task_data.get("max_skew_seconds"))
+        elif task_data.get("max_skew_seconds") is not None:
+            raise ModalityInputError("max_skew_seconds needs input_data with timestamps.", component="perception_agent")
+        return checks
+
+    def _encode_and_answer(self, task_data: Mapping[str, Any]) -> dict[str, Any]:
         self.eval()
         modality_name = str(
             self._require_field(task_data, "modality", context="inference")
