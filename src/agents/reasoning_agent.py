@@ -49,6 +49,7 @@ from typing import (
 )
 
 from .base_agent import BaseAgent
+from .runtime_contracts import RuntimeLifecycle
 from .base.utils.config_contract import assert_valid_config_contract
 from .base.utils.main_config_loader import get_config_section, load_global_config
 from .reasoning.reasoning_types import ReasoningTypes
@@ -2091,6 +2092,26 @@ class ReasoningAgent(BaseAgent):
             )
         )
         return {"healthy": healthy, "diagnostics": diagnostics}
+
+    def shutdown(self) -> None:
+        """Release what this agent holds when the factory lets it go.
+
+        Reasoning keeps caches and model state in memory and takes a shared-memory lock while
+        chaining; without this the factory moved the instance to STOPPING and released nothing.
+        """
+        if not self._begin_shutdown():
+            return
+        logger.info("Reasoning Agent shutting down...")
+        for component in (self.probabilistic_models, self.hybrid_models):
+            clear = getattr(component, "clear_caches", None)
+            if callable(clear):
+                try:
+                    clear()
+                except Exception as exc:  # noqa: BLE001 - shutdown reports, it does not fail
+                    logger.warning("Reasoning cache could not be cleared: %s", exc)
+        self.transition_runtime_lifecycle(RuntimeLifecycle.STOPPED)
+        self.operational_state = "stopped"
+        logger.info("Reasoning Agent shutdown complete")
 
     def __repr__(self) -> str:
         return (

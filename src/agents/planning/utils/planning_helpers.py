@@ -59,11 +59,16 @@ def require_type(value: Any, expected: Union[type, Tuple[type, ...]], name: str 
         If the type check fails.
     """
     if not isinstance(value, expected):
-        # Build a readable expected type description
-        if isinstance(expected, type):
-            expected_name = expected.__name__
-        else:
-            expected_name = " | ".join(t.__name__ for t in expected)
+        # Build a readable expected type description. ``expected`` may be a typing alias
+        # such as ``typing.Mapping``, which has no ``__name__`` and cannot be iterated.
+        candidates = expected if isinstance(expected, tuple) else (expected,)
+        parts = []
+        for candidate in candidates:
+            candidate_name = getattr(candidate, "__name__", None)
+            if not isinstance(candidate_name, str):
+                candidate_name = str(candidate).replace("typing.", "")
+            parts.append(candidate_name)
+        expected_name = " | ".join(parts)
         raise PlanningConfigError(
             f"'{name}' must be of type {expected_name}, "
             f"got {type(value).__name__}: {value!r}",

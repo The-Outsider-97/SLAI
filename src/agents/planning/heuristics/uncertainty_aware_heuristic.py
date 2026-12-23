@@ -28,7 +28,6 @@ from sklearn.gaussian_process.kernels import RBF, WhiteKernel # type: ignore
 from sklearn.preprocessing import StandardScaler # type: ignore
 from typing import List, Any, Dict, Tuple, Optional, cast
 
-import numpy as np # type: ignore
 def sigmoid(x):
     return 1 / (1 + np.exp(-x))
 

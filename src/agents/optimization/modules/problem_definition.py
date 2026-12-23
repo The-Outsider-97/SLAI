@@ -165,13 +165,37 @@ def _build_domain(spec: Any) -> VariableDomain:
     return VariableDomain(DomainKind.CUSTOM, lower=lower, upper=upper)
 
 
+#: Keys a variable specification may carry. A bound under any other name would be dropped in
+#: silence, and an optimizer that silently loses a bound answers a different problem.
+_VARIABLE_KEYS = frozenset({
+    "name", "domain", "type", "kind", "lower", "upper", "lb", "ub", "strict_lower", "strict_upper",
+    "values", "choices", "cardinality", "initial", "warm_start", "metadata", "shape",
+})
+#: Keys that describe the domain in the variable mapping itself.
+_INLINE_DOMAIN_KEYS = frozenset({
+    "type", "kind", "lower", "upper", "lb", "ub", "strict_lower", "strict_upper", "values", "choices", "cardinality",
+})
+
+
 def _build_variable(name: str, spec: Any) -> Variable:
     if isinstance(spec, Variable):
         if spec.name != name:
             raise OptimizationValidationError("variable mapping key/name mismatch", context={"key": name, "variable": spec.name})
         return spec
     if isinstance(spec, Mapping):
-        domain = _build_domain(spec)
+        unknown = sorted(str(key) for key in spec if str(key) not in _VARIABLE_KEYS)
+        if unknown:
+            raise OptimizationValidationError(
+                "unknown variable specification fields",
+                context={"variable": name, "unknown": unknown, "known": sorted(_VARIABLE_KEYS)},
+            )
+        # ``{"x": {"domain": {...}}}`` states the domain in its own mapping; the inline form
+        # ``{"x": {"kind": "real", "lower": 0}}`` states it beside the other variable fields.
+        nested = spec.get("domain")
+        if nested is not None and not any(str(key) in _INLINE_DOMAIN_KEYS for key in spec):
+            domain = _build_domain(nested)
+        else:
+            domain = _build_domain(spec)
         initial = spec.get("initial", spec.get("warm_start"))
         metadata = dict(spec.get("metadata", {})) if isinstance(spec.get("metadata", {}), Mapping) else {}
         shape_raw = spec.get("shape", ())

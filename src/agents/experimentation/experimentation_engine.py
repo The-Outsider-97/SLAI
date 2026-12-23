@@ -645,10 +645,6 @@ class ExperimentationEngine:
                 text(src["name"], "source.name", 128)
                 kit.evidence.artifact_refs([{"name": src["name"], "sha256": src["sha256"], "kind": "import_source"}])
                 run.assignment_record["import_source"] = {"name": src["name"], "sha256": src["sha256"]}
-            if run.status is RunStatus.READY:
-                self._begin(exp, run, now, {"units": float(len(run.units)), "runs": 1.0, "seconds": 0.0, "cost": 0.0, "compute_seconds": 0.0})
-            elif run.status is not RunStatus.RUNNING or run.dispatching:
-                raise ExperimentationStateError("Run does not accept observations", context={"status": run.status.value})
             names = set(p.endpoints)
             binary = {n for n, e in p.endpoints.items() if e.type.value == "binary"}
             rows = []
@@ -665,6 +661,10 @@ class ExperimentationEngine:
                     if n in binary and clean[n] not in (0.0, 1.0):
                         raise ExperimentationValidationError("Binary endpoint values must be 0 or 1", context={"field": n})
                 rows.append({"unit_id": identifier(o["unit_id"], "unit_id"), "arm": None if o.get("arm") is None else text(o["arm"], "arm", 96), "index": integer(o.get("index", len(run.rows) + k), 0, 10 ** 9, "index"), "values": clean})
+            if run.status is RunStatus.READY:
+                self._begin(exp, run, now, {"units": float(len(run.units)), "runs": 1.0, "seconds": 0.0, "cost": 0.0, "compute_seconds": 0.0})
+            elif run.status is not RunStatus.RUNNING or run.dispatching:
+                raise ExperimentationStateError("Run does not accept observations", context={"status": run.status.value})
             exp.add_rows(run, rows)
             out: dict[str, Any] = {"accepted_rows": len(rows), "run": run.view()}
             if d.get("final", True) is not False:

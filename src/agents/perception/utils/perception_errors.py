@@ -19,7 +19,7 @@ from __future__ import annotations
 from datetime import date, datetime, time
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, Iterable, Mapping, Optional, Sequence, Tuple, Type, TypeVar, Union
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Type, TypeVar, Union
 
 
 T = TypeVar("T")
@@ -328,6 +328,19 @@ def ensure_not_none(
     return value
 
 
+def _expected_type_names(expected: Any) -> List[str]:
+    """Readable names for a type, a tuple of types, or a typing alias such as
+    ``typing.Mapping`` (which has no ``__name__`` and is not iterable)."""
+    candidates = expected if isinstance(expected, tuple) else (expected,)
+    names: List[str] = []
+    for candidate in candidates:
+        name = getattr(candidate, "__name__", None)
+        if not isinstance(name, str):
+            name = str(candidate).replace("typing.", "")
+        names.append(name)
+    return names
+
+
 def ensure_instance(
     value: Any,
     expected_types: Union[Type[Any], Tuple[Type[Any], ...]],
@@ -337,11 +350,8 @@ def ensure_instance(
     exc_type: Type[PerceptionError] = InvalidPerceptionTypeError,
 ) -> Any:
     if not isinstance(value, expected_types):
-        expected = (
-            expected_types.__name__
-            if isinstance(expected_types, type)
-            else [item.__name__ for item in expected_types]
-        )
+        names = _expected_type_names(expected_types)
+        expected = names[0] if len(names) == 1 else names
         raise exc_type(
             f"'{name}' must be an instance of {expected}, got {type(value).__name__}.",
             component=component,

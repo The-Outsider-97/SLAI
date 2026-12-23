@@ -265,6 +265,11 @@ class PlanningAgent(BaseAgent):
             "default_start_offset_seconds": 1.0,
             "default_deadline_seconds": 3600.0,
             "max_policy_steps": 100,
+            # A failing task may be recovered, but recovery must end: without these a recovery
+            # that keeps failing called execute_plan again and again until the stack ran out.
+            "max_recovery_depth": 3,
+            "max_recoveries_per_task": 2,
+            "max_execution_seconds": 300.0,
             "replan_debounce_seconds": 1.0,
             "high_load_replan_threshold": 85.0,
             "low_score_replan_threshold": 0.60,
@@ -293,6 +298,9 @@ class PlanningAgent(BaseAgent):
             config["fallback_task_duration"] = _coerce_float(config.get("fallback_task_duration"), 30.0, minimum=1.0)
             config["fallback_task_deadline_seconds"] = _coerce_float(config.get("fallback_task_deadline_seconds"), 3600.0, minimum=1.0)
             config["heuristic_time_budget"] = _coerce_float(config.get("heuristic_time_budget"), 0.5, minimum=0.001)
+            config["max_recovery_depth"] = _coerce_int(config.get("max_recovery_depth"), 3, minimum=0)
+            config["max_recoveries_per_task"] = _coerce_int(config.get("max_recoveries_per_task"), 2, minimum=0)
+            config["max_execution_seconds"] = _coerce_float(config.get("max_execution_seconds"), 300.0, minimum=1.0)
             validate_probability(_coerce_float(config.get("low_score_replan_threshold"), 0.60, minimum=0.0, maximum=1.0), "planning_agent.low_score_replan_threshold")
             if not isinstance(config.get("fallback_agent_capabilities"), list):
                 raise PlanningConfigError(
@@ -1236,7 +1244,15 @@ class PlanningAgent(BaseAgent):
     # ------------------------------------------------------------------
     # Execution
     # ------------------------------------------------------------------
-    def execute_plan(self, plan: Iterable[Any], goal: Any = None) -> Dict[str, TypingAny]:
+    def execute_plan(self, plan: Iterable[Any], goal: Any = None, *, _recovery_depth: int = 0,
+                     _deadline: Optional[float] = None) -> Dict[str, TypingAny]:
+        """Execute a plan, recovering from a failed task within the configured bounds.
+
+        ``_recovery_depth`` and ``_deadline`` are set by the recovery path itself; a caller
+        leaves them alone. Recovery stops at ``max_recovery_depth`` nested attempts, at
+        ``max_recoveries_per_task`` attempts for one task and at ``max_execution_seconds``
+        overall, and the result says which limit ended it.
+        """
         # Convert plan to list of Task (assuming each element is a Task)
         effective_plan: List[Task] = []
         for item in plan:
@@ -1264,6 +1280,13 @@ class PlanningAgent(BaseAgent):
 
         self.execution_interrupted = False
         plan_meta = None
+        max_recovery_depth = _coerce_int(self.agent_config.get("max_recovery_depth"), 3, minimum=0)
+        max_recoveries_per_task = _coerce_int(self.agent_config.get("max_recoveries_per_task"), 2, minimum=0)
+        if _deadline is None:
+            _deadline = time.time() + _coerce_float(self.agent_config.get("max_execution_seconds"), 300.0, minimum=1.0)
+        recovery_attempts: Dict[str, int] = {}
+        recovery_limits: List[str] = []
+        execution_started_at = time.time()
 
         try:
             self._assert_plan_acyclic(effective_plan)
@@ -1333,6 +1356,22 @@ class PlanningAgent(BaseAgent):
                     logger.warning("Execution failure for %s: %s", task.name, _safe_error_message(exc))
 
                     recovery_plan = None
+                    task_key = str(getattr(task, "id", task.name))
+                    recovery_attempts[task_key] = recovery_attempts.get(task_key, 0) + 1
+                    limit = None
+                    if _recovery_depth >= max_recovery_depth:
+                        limit = f"max_recovery_depth:{max_recovery_depth}"
+                    elif recovery_attempts[task_key] > max_recoveries_per_task:
+                        limit = f"max_recoveries_per_task:{max_recoveries_per_task}"
+                    elif time.time() >= _deadline:
+                        limit = "max_execution_seconds"
+                    if limit is not None:
+                        # Asking for another recovery here is what turned one failing task into
+                        # an endless chain of recovery plans.
+                        if limit not in recovery_limits:
+                            recovery_limits.append(limit)
+                        logger.warning("Recovery for %s stopped by %s", task.name, limit)
+                        continue
                     try:
                         recovery_plan = self.safety_planner.dynamic_replanning_pipeline(task)
                     except Exception as recovery_exc:
@@ -1348,7 +1387,9 @@ class PlanningAgent(BaseAgent):
                     if recovery_plan:
                         psp_replans += 1
                         recovery = recovery_plan if isinstance(recovery_plan, list) else [recovery_plan]
-                        recovery_result = self.execute_plan(recovery, goal_task)
+                        recovery_result = self.execute_plan(
+                            recovery, goal_task, _recovery_depth=_recovery_depth + 1, _deadline=_deadline,
+                        )
                         if recovery_result.get("status") == TaskStatus.SUCCESS.name:
                             execution_metrics["success_count"] += 1
                         else:
@@ -1374,10 +1415,16 @@ class PlanningAgent(BaseAgent):
 
             try:
                 if hasattr(self.metrics, "record_execution_metrics"):
+                    attempted = execution_metrics["success_count"] + execution_metrics["failure_count"]
                     self.metrics.record_execution_metrics(
                         success_count=execution_metrics["success_count"],
                         failure_count=execution_metrics["failure_count"],
                         resource_usage=execution_metrics["resource_usage"],
+                        execution_result={
+                            "total_time": max(0.0, time.time() - execution_started_at),
+                            "success_rate": (execution_metrics["success_count"] / attempted) if attempted else 0.0,
+                            "resource_efficiency": execution_metrics["resource_usage"],
+                        },
                     ) # type: ignore
             except Exception as exc:
                 self._record_error(PlanningError(f"Execution metric recording failed: {exc}"), stage="metrics_execution")
@@ -1388,6 +1435,8 @@ class PlanningAgent(BaseAgent):
                 "metrics": execution_metrics,
                 "last_error": self.last_error,
             }
+            if recovery_limits:
+                summary["recovery_limits_reached"] = list(recovery_limits)
             self._log_performance(summary)
             self._observe_plan_outcome(prediction, final_status.name, replans=psp_replans,
                                        deadline_misses=psp_deadline_misses, causes=psp_causes)

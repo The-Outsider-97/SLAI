@@ -91,6 +91,7 @@ applications/*/dist/
 /evaluation_logs/
 /data/governance/
 /data/planning/
+/data/training/
 /data/prediction/
 /data/runtime/
 /logs/runtime/

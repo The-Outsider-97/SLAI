@@ -264,6 +264,7 @@ class AdaptiveAgent(BaseAgent):
                     details={"random_seed": self.random_seed},
                 )
             self._set_seed(int(self.random_seed))
+        self._environment_seeded = False
 
         if self.report_detail_level not in {"compact", "standard", "full"}:
             raise InvalidConfigurationValueError(
@@ -280,6 +281,21 @@ class AdaptiveAgent(BaseAgent):
                 details={"task_embedding_strategy": self.task_embedding_strategy},
                 remediation="Use hash_bow or random_projection.",
             )
+
+    def _reset_environment(self) -> Any:
+        """Reset the environment for a new episode.
+
+        The configured seed is applied to the first reset only. Re-seeding every episode made
+        each one start from an identical state, so the agent replayed one trajectory forever
+        and its episode rewards were bit-identical; the run stays reproducible because the
+        environment's own stream continues from that single seeding.
+        """
+        seed = None
+        if self.random_seed is not None and not self._environment_seeded:
+            seed = int(self.random_seed)
+        state, info = self.env.reset(seed=seed)
+        self._environment_seeded = True
+        return state, info
 
     @staticmethod
     def _set_seed(seed: int) -> None:
@@ -679,7 +695,7 @@ class AdaptiveAgent(BaseAgent):
 
         self._prepare_task_context(task_payload)
 
-        state, info = self.env.reset(seed=self.random_seed if self.random_seed is not None else None)
+        state, info = self._reset_environment()
         state = self._validate_state(state)
         self.current_state = state
 
@@ -1739,7 +1755,7 @@ class AdaptiveAgent(BaseAgent):
         fallback_skill_id = int(route.get("selected_skill_id", next(iter(self.skills.keys()))))
         fallback_skill = self.skills[fallback_skill_id]
 
-        state, _ = self.env.reset(seed=self.random_seed if self.random_seed is not None else None)
+        state, _ = self._reset_environment()
         state = self._validate_state(state)
         action, _, _ = self._select_primitive_action(fallback_skill, state)
         next_state, reward, terminated, truncated, info = self.env.step(action)
