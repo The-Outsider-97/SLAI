@@ -23,6 +23,7 @@ from __future__ import annotations
 
 __version__ = "2.4.0"
 
+import math
 from collections import Counter
 from collections.abc import Mapping
 from copy import deepcopy
@@ -300,9 +301,10 @@ class AnimationAgent(BaseAgent):
             raise
         finally:
             with self._stats_lock:
-                self._counts[op] += 1
+                counted = op if op in _OPERATIONS else "unknown"
+                self._counts[counted] += 1
                 if not succeeded:
-                    self._failures[op] += 1
+                    self._failures[counted] += 1
                 self._last_request_id = request.request_id
                 self._last_latency_ms = (perf_counter() - started) * 1000.0
 
@@ -400,7 +402,10 @@ class AnimationAgent(BaseAgent):
             start, end, step = payload["start"], payload["end"], payload["step"]
             if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in (start, end, step)) or step <= 0 or end < start:
                 raise AnimationValidationError("analyze_motion needs numeric start <= end and a positive step")
-            count = int(round((end - start) / step)) + 1
+            span = (end - start) / step
+            if not math.isfinite(span):
+                raise AnimationValidationError("analyze_motion needs finite start, end and step")
+            count = math.floor(span + 1e-9) + 1  # never a sample after the end
             batch = evaluate_animation_many(scene, (start + i * step for i in range(count)),
                                             expected_revision=request.expected_revision, lock_scene=lock_scene)
         else:
@@ -660,7 +665,7 @@ class AnimationAgent(BaseAgent):
         with lock:
             if expected_revision is not None and scene.revision != expected_revision:
                 raise AnimationRevisionConflictError("scene revision mismatch")
-            spec = scene.metadata.get(ANIMATION_KEY)
+            spec = scene.metadata.get(ANIMATION_V2_KEY, scene.metadata.get(ANIMATION_KEY))
             if not isinstance(spec, Mapping):
                 raise AnimationStateError("scene has no animation document for playback")
             duration = ensure_finite_non_negative(spec.get("duration"), "duration")
@@ -681,7 +686,7 @@ class AnimationAgent(BaseAgent):
         if not is_animation_scene_provider(scene):
             return
         with self._scene_lock:
-            if scene_id in self._playbacks and ANIMATION_KEY not in scene.metadata:
+            if scene_id in self._playbacks and ANIMATION_KEY not in scene.metadata and ANIMATION_V2_KEY not in scene.metadata:
                 del self._playbacks[scene_id]
 
     def _playback_operation(self, request: AnimationRequest, scene: Any) -> dict[str, Any]:

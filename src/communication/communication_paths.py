@@ -34,6 +34,7 @@ INVENTORY: tuple[Path, ...] = (
          'Project messages and hand-offs are recorded before the project store delivers them.'),
     Path('src/agents/collaborative/shared_memory.py', 'publish', 'message', 'designated', 'capture_publication',
          'SharedMemory.publish records channels the host designates, once, before subscribers run.'),
+    Path('src/agents/collaborative/shared_memory.py', 'notify', 'local', 'exempt', why='Threading condition variable.'),
     Path('src/agents/collaborative/utils/collaborative_helpers.py', 'publish', 'message', 'designated',
          'capture_publication', 'Goes through SharedMemory.publish.'),
     Path('src/agents/orchestrator_agent.py', 'publish', 'telemetry', 'exempt', why=_TELEMETRY),

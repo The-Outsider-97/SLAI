@@ -388,7 +388,13 @@ class HandlerAgent(BaseAgent):
         selection = self._select_strategy(failure=failure, context=context_map, telemetry_history=telemetry_history, insight=insight_payload)
         strategy_key = normalize_identifier(selection.get("selected_strategy"), default=self.fallback_strategy)
         strategy_distribution = summarize_strategy_distribution(selection.get("distribution"))
-        strategy_handler = self.recovery_strategies.get(strategy_key) or self.recovery_strategies.get(self.fallback_strategy) or handle_runtime_error
+        # Next choices for when the selected strategy turns out not to fit this failure, most probable first.
+        ranked = sorted(coerce_mapping(selection.get("distribution")).items(), key=lambda item: -coerce_float(item[1], 0.0))
+        remaining_strategies = [
+            name for name in dict.fromkeys([strategy_key, *(str(name) for name, _ in ranked), self.fallback_strategy])
+            if name in self.recovery_strategies
+        ]
+        strategy_key = remaining_strategies[0] if remaining_strategies else strategy_key
 
         retry_decision = self.adaptive_retry_policy.decide(
             normalized_failure=failure,
@@ -450,15 +456,25 @@ class HandlerAgent(BaseAgent):
             if not coerce_bool(policy_payload.get("allowed"), default=False):
                 break
 
-            raw_result = self._execute_strategy(
-                strategy_key=strategy_key,
-                strategy_handler=strategy_handler,
-                target_agent=target_agent,
-                task_data=task_data,
-                error_info=error_info,
-                deadline=time.monotonic() + max(0.0, coerce_float(sla.get("remaining_seconds"), 0.0) - elapsed_seconds(recovery_started)),
-                allow_input_changes=context_map.get("allow_recovery_input_changes") is True,
-            )
+            # A strategy that never calls the agent (it does not fit this failure) is no attempt: go to the next one at once.
+            while remaining_strategies:
+                strategy_key = remaining_strategies[0]
+                raw_result = self._execute_strategy(
+                    strategy_key=strategy_key,
+                    strategy_handler=self.recovery_strategies[strategy_key],
+                    target_agent=target_agent,
+                    task_data=task_data,
+                    error_info=error_info,
+                    deadline=time.monotonic() + max(0.0, coerce_float(sla.get("remaining_seconds"), 0.0) - elapsed_seconds(recovery_started)),
+                    allow_input_changes=context_map.get("allow_recovery_input_changes") is True,
+                )
+                if raw_result.get("invocations") or raw_result.get("exception"):
+                    break
+                remaining_strategies.pop(0)
+            if not remaining_strategies:
+                self.policy.release_probe(target_agent_name)
+                last_result = {"status": "failed", "reason": "no_applicable_strategy"}
+                break
             attempts += 1
             executed_strategies.append(strategy_key)
             last_result = raw_result
@@ -485,6 +501,11 @@ class HandlerAgent(BaseAgent):
             if raw_result.get("exception"):
                 strategy_exceptions += 1
 
+            if raw_result.get("refused"):
+                # Not allowed is an answer, not a fault of the agent: no retry, no breaker failure.
+                self.policy.release_probe(target_agent_name)
+                break
+
             self.policy.record_failure(
                 target_agent_name,
                 normalized_failure=failure,
@@ -494,11 +515,8 @@ class HandlerAgent(BaseAgent):
             if strategy_exceptions >= self.max_strategy_exceptions:
                 break
 
-            if raw_result.get("not_applicable") and strategy_key != self.fallback_strategy and self.fallback_strategy in self.recovery_strategies:
-                strategy_key = self.fallback_strategy
-                strategy_handler = self.recovery_strategies[strategy_key]
-
-        fallback_result = self._attempt_lightweight_fallback(
+        refused = last_result.get("refused")
+        fallback_result = None if refused else self._attempt_lightweight_fallback(
             target_agent=target_agent,
             task_data=task_data,
             target_agent_name=target_agent_name,
@@ -530,7 +548,7 @@ class HandlerAgent(BaseAgent):
             normalized_failure=failure,
             context=context_map,
             strategy=strategy_key,
-            recommendation="escalate_to_planning_or_evaluation",
+            recommendation="refused_not_retried" if refused else "escalate_to_planning_or_evaluation",
             attempts=attempts,
             max_retries=max_retries,
             sla=sla,
@@ -784,11 +802,12 @@ class HandlerAgent(BaseAgent):
         deadline: Optional[float] = None,
         allow_input_changes: bool = False,
     ) -> Dict[str, Any]:
+        scope: Dict[str, Any] = {}
         try:
             with self.issue_handler.recovery_scope(
                 target_agent, task_data, max_invocations=1, deadline=deadline,
                 allow_input_changes=allow_input_changes,
-            ):
+            ) as scope:
                 raw_result = strategy_handler(target_agent, task_data, error_info, self.issue_handler)
             payload = self._payload(raw_result)
             recovered = self._is_recovered(payload)
@@ -806,6 +825,8 @@ class HandlerAgent(BaseAgent):
                     "handler_name": payload.get("handler_name"),
                     "issue_key": payload.get("issue_key"),
                     "not_applicable": not_applicable,
+                    "invocations": scope.get("invocations", 0),
+                    "refused": scope.get("refused"),
                 },
                 drop_none=True,
                 drop_empty=True,
@@ -824,6 +845,7 @@ class HandlerAgent(BaseAgent):
                 "reason": "strategy_exception",
                 "exception": err.to_telemetry_dict(),
                 "recovered": False,
+                "refused": scope.get("refused") or (type(exc).__name__ if isinstance(exc, PermissionError) else None),
             }
 
     def _attempt_lightweight_fallback(

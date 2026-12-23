@@ -70,6 +70,7 @@ import os
 import tempfile
 import time
 import importlib
+import itertools
 import re
 import hashlib
 import json
@@ -81,7 +82,7 @@ from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Tuple
 
 from .base_agent import BaseAgent
-from .base.modules.task_envelope import once, split_envelope, task_scope
+from .base.modules.task_envelope import FIELD as ENVELOPE_FIELD, once, split_envelope, task_scope
 from .governance.delegation_guard import check_delegable
 from .governance.agent_gate import governed_execution, gate_after
 from .base.utils.main_config_loader import get_config_section
@@ -218,6 +219,11 @@ class OrchestratorAgent(BaseAgent):
 
     #: Filesystem directory (relative to this module) for subagent modules.
     SUBAGENT_DIR_NAME: str = "subagents"
+
+    #: Fields of a delegation request that say where it goes, not what the specialist should do.
+    _ROUTING_KEYS: frozenset = frozenset({
+        "specialty", "action", "task_type", "module_path", "class_name", "specialist_spec",
+    })
 
     #: Task types that are executed inline without delegating.
     MICRO_TASK_TYPES: Tuple[str, ...] = (
@@ -458,6 +464,8 @@ class OrchestratorAgent(BaseAgent):
                 return self._execute_micro_task(task_type, task_data)
             return self._handle_delegation(task_data)
 
+        if isinstance(task_data, str) and task_data.strip() and self.default_specialty == self.DEFAULT_SPECIALTY:
+            task_data = {"task_type": "reason", "problem": task_data.strip()}  # the Reasoning agent's form of a plain question
         return self._handle_delegation(
             {
                 "specialty": self.default_specialty,
@@ -501,7 +509,8 @@ class OrchestratorAgent(BaseAgent):
             if task_type == "validate_schema":
                 return self._micro_validate_schema(task_data.get("schema"), task_data.get("data"))
         except Exception as exc:
-            self._mark_runtime_degraded("execution", f"micro_task.{task_type}", exc)
+            if not isinstance(exc, (TypeError, ValueError)):  # a wrong request says nothing about this agent's health
+                self._mark_runtime_degraded("execution", f"micro_task.{task_type}", exc)
             logger.warning("Micro-task '%s' failed: %s", task_type, exc)
             return {
                 "status": "failed",
@@ -582,10 +591,35 @@ class OrchestratorAgent(BaseAgent):
 
         The schema is interpreted as a sequence of required keys. This
         is deliberately weaker than a full JSON-schema validator: it is
-        intended as a fast pre-flight gate, not as a normative
-        contract checker.
+        intended as a fast pre-flight gate. A mapping is taken as a JSON
+        Schema and checked as one; anything else cannot be checked and
+        is refused, never reported as valid.
         """
-        required_keys = (list(schema) if isinstance(schema, (list, tuple, set)) else [])
+        if isinstance(schema, Mapping):
+            from jsonschema.exceptions import SchemaError
+            from jsonschema.validators import validator_for
+
+            validator = validator_for(schema)
+            try:
+                validator.check_schema(schema)
+            except SchemaError as exc:
+                raise ValueError(f"schema is not a valid JSON Schema: {exc.message}") from None
+            problems = [
+                f"{'/'.join(str(part) for part in item.absolute_path) or '(root)'}: {item.message[:300]}"
+                for item in itertools.islice(validator(schema).iter_errors(data), 50)
+            ]
+            required = schema.get("required", ())
+            present = data if isinstance(data, Mapping) else {}
+            return {
+                "status": "failed" if problems else "success",
+                "valid": not problems,
+                "missing_keys": [key for key in required if key not in present],
+                "checked_keys": list(required),
+                "problems": problems,
+            }
+        if not isinstance(schema, (list, tuple, set, frozenset)):
+            raise TypeError("schema must be a sequence of required keys or a JSON Schema mapping")
+        required_keys = list(schema)
         payload = dict(data) if isinstance(data, Mapping) else {}
         missing = [k for k in required_keys if k not in payload]
         return {
@@ -606,9 +640,20 @@ class OrchestratorAgent(BaseAgent):
         modes converge on a structured result so callers never see a
         raised exception from the delegation boundary.
         """
-        specialty = validate_agent_name(task_data.get("specialty", self.default_specialty))
         action = str(task_data.get("action", "execute")).strip() or "execute"
+        try:
+            specialty = validate_agent_name(task_data.get("specialty", self.default_specialty))
+        except FactoryError as exc:
+            exc.log()
+            return exc.to_result(agent=self.name, action=action)
         params = task_data.get("task_data", task_data.get("params", task_data))
+        if params is task_data:
+            params = {key: value for key, value in task_data.items() if key not in self._ROUTING_KEYS}
+        # The two entry points take the request as one argument; a request given as it is needs no extra wrapping.
+        argument = {"execute": "input_data", "perform_task": "task_data"}.get(action)
+        if argument is not None and isinstance(params, Mapping) and argument not in params:
+            envelope = {ENVELOPE_FIELD: params[ENVELOPE_FIELD]} if action == "perform_task" and ENVELOPE_FIELD in params else {}
+            params = {argument: {key: value for key, value in params.items() if key not in envelope}, **envelope}
         module_path = task_data.get("module_path")
         class_name = task_data.get("class_name")
 

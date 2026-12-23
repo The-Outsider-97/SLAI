@@ -55,7 +55,7 @@ scipy
 seaborn
 selenium
 sentence-transformers  # provides sentence_transformers
-statsmodels
+statsmodels>=0.15  # older releases fail with pandas 3
 tenacity
 torch
 torchvision

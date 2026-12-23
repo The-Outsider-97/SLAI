@@ -64,7 +64,7 @@ scientific = [
     "scipy",
     "scikit-learn",
     "scikit-optimize",
-    "statsmodels",
+    "statsmodels>=0.15",
     "networkx",
     "matplotlib",
     "seaborn",

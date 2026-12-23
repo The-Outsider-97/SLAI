@@ -327,11 +327,12 @@ class IssueHandler:
         name = self._safe_agent_name(agent)
         check_delegable(agent, target_name=name, action="perform_task", caller="HandlerAgent")
         scope = {"agent": agent, "remaining": max_invocations, "deadline": deadline,
-                 "input_digest": stable_fingerprint(task_data), "allow_input_changes": allow_input_changes}
+                 "input_digest": stable_fingerprint(task_data), "allow_input_changes": allow_input_changes,
+                 "invocations": 0, "refused": None}
         with governed_execution(name, task_data):
             token = _active_recovery.set(scope)
             try:
-                yield
+                yield scope
             finally:
                 _active_recovery.reset(token)
 
@@ -354,7 +355,14 @@ class IssueHandler:
         perform_task = check_delegable(agent, target_name=name, action="perform_task",
                                        caller="HandlerAgent" if scope is not None else name)
         with governed_execution(name, task_data) as decision:
-            result = perform_task(task_data)
+            if scope is not None:
+                scope["invocations"] += 1
+            try:
+                result = perform_task(task_data)
+            except PermissionError as exc:  # refused or cancelled: asking again is not recovery
+                if scope is not None:
+                    scope["refused"] = type(exc).__name__
+                raise
             return gate_after(name, task_data, result, decision) if is_verified_recovery(result) else result
 
     def _success_outcome(

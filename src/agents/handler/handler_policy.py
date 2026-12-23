@@ -546,6 +546,13 @@ class HandlerPolicy:
                 extra={"reason": open_reason or reason or "failure_recorded", "weight": failure_weight},
             )
 
+    def release_probe(self, agent_name: str) -> None:
+        """Give back a half-open probe that was reserved for an attempt which never reached the agent."""
+        agent = self._normalize_agent_name(agent_name)
+        with self._lock:
+            if self._half_open_probes[agent] > 0:
+                self._half_open_probes[agent] -= 1
+
     def record_success(
         self,
         agent_name: str,

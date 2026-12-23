@@ -228,6 +228,7 @@ class HandlerErrorPolicy:
             r"(?i)(bearer\s+)[a-z0-9._\-~+/]+=*",
             r"(?i)((?:password|passwd|pwd|secret|token|api[_-]?key|authorization)\s*[:=]\s*)[^\s,;]+",
             r"(?i)(://[^:/\s]+:)[^@\s]+(@)",
+            r"\b(?:sk|pk|rk)-[A-Za-z0-9_\-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bhf_[A-Za-z0-9]{20,}|\bxox[abprs]-[A-Za-z0-9\-]{10,}|\bAKIA[0-9A-Z]{16}\b",
             r"(?i)\b(?:[a-z0-9_.+\-]+)@(?:(?:[a-z0-9\-]+\.)+[a-z]{2,})\b",
         )
     )
