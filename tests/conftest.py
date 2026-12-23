@@ -52,3 +52,18 @@ def _shared_memory_starts_empty():
     if memory is not None and not memory._closed:
         memory.clear_all()
     yield
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _provenance_of_tests_stays_out_of_the_repository(tmp_path_factory):
+    """The Provenance Agent keeps its lineage in ``data/provenance``; what tests record there would become part of the user's."""
+    from src.agents.provenance.provenance_memory import ProvenanceMemory
+    from src.agents.provenance.provenance_store import ProvenanceStore
+
+    root = tmp_path_factory.mktemp("provenance")
+    patch = pytest.MonkeyPatch()
+    for owner in (ProvenanceStore, ProvenanceMemory):
+        if "_repository_root" in vars(owner):
+            patch.setattr(owner, "_repository_root", staticmethod(lambda: root))
+    yield
+    patch.undo()
