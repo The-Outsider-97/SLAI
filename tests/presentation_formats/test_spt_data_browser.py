@@ -145,9 +145,8 @@ def test_a_diagram_follows_its_text_and_connectors_follow_their_objects(browser)
         assert things(doc, "connector")[0]["payload"]["route"] == "curved"
 
 
-def test_the_offline_web_copy_and_a_show_draw_every_data_object_with_a_moving_connector(tmp_path):
+def test_the_offline_web_copy_and_a_show_draw_every_data_object_with_a_moving_connector(browser, tmp_path):
     """Offline: the copy has no server, so every picture must travel inside the page, and a connector must follow a moving object."""
-    from playwright.sync_api import sync_playwright
     from applications.spt import share
     sys.path.insert(0, str(Path(__file__).parent))
     from test_spt_data import _put_everything, put, shapes_pair, deck
@@ -166,15 +165,13 @@ def test_the_offline_web_copy_and_a_show_draw_every_data_object_with_a_moving_co
     page_html, _, _ = share.build(doc, "web", options={}, pictures=[b"x"], client_dir=Path("applications/spt/dist"))
     out = tmp_path / "copy.html"
     out.write_bytes(page_html)
-    with sync_playwright() as p:
-        b = p.chromium.launch()
-        page = b.new_page(viewport={"width": 1280, "height": 800})
-        errors = []
-        page.on("pageerror", lambda e: errors.append(str(e)))
-        page.goto(out.as_uri())
-        page.wait_for_timeout(1200)
-        text = page.content()
-        assert not errors, errors
-        assert page.locator("div.slide-placeholder").count() == 0
-        assert page.locator("table.spt-table").count() >= 1 and page.locator('[role="img"] path').count() > 5
-        b.close()
+    page = browser.new_page(viewport={"width": 1280, "height": 800})
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(out.as_uri())
+    page.wait_for_timeout(1200)
+    text = page.content()
+    assert not errors, errors
+    assert page.locator("div.slide-placeholder").count() == 0
+    assert page.locator("table.spt-table").count() >= 1 and page.locator('[role="img"] path').count() > 5
+    page.close()

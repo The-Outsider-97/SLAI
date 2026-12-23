@@ -7,10 +7,15 @@ One gate, installed process-wide by ``GovernanceAgent``; no agent owns a GDPR/AI
 Modes (``governance_agent.agent_gate.mode``):
   * ``off``      - nothing is evaluated (reported as such; never the default).
   * ``observe``  - (default) every execution is evaluated and durably recorded; a non-permitting decision is counted and
-                   logged as ``would_block`` but execution proceeds. This is NOT enforcement and is reported as such.
+                   logged as ``would_block`` but execution proceeds, except for severe violations (below). This is NOT full
+                   enforcement and is reported as such.
   * ``enforce``  - a non-permitting decision (or a gate failure) raises ``GovernanceDenied`` BEFORE the agent runs.
 Always enforced, whatever the mode: (a) agents listed in ``enforce_agents``; (b) any call whose input carries an explicit
 ``governance_context`` (the caller asked for a governed execution and must get one).
+
+``block_severe`` (on by default) additionally blocks in ``observe`` when a violation is *established* - see ``SEVERE``. Findings
+that only say something is not configured or not known (no identity, unclassified data, no registered activity) are recorded:
+without a deployment's own set-up they apply to every ordinary call, and blocking on them would stop all work.
 
 Without an explicit context the gate evaluates a conservative default: UNCLASSIFIED data for the agent's configured purpose.
 The policy engine treats UNCLASSIFIED as potentially personal, so ``enforce`` correctly refuses uncontextualised executions;
@@ -48,6 +53,26 @@ _ENUMS = {"operation": Operation, "data_class": DataClass, "confidentiality": Co
 _TUPLES = ("subject_ids", "recipients", "ai_practices")
 
 
+#: Established violations: rule id -> reason prefixes that count (empty = every blocking outcome of that rule).
+SEVERE: Mapping[str, Tuple[str, ...]] = {
+    "GOV-EMG-15": (),                                   # a person activated the emergency stop
+    "GOV-AI5-03": (),                                   # prohibited AI practice (AI Act Art. 5)
+    "GOV-SPC-06": (),                                   # special-category or criminal data without a legal condition
+    "GOV-CON-07": (),                                   # consent missing, withdrawn or not valid for this purpose
+    "GOV-RTS-08": (),                                   # processing restricted, objected to, or erasure pending
+    "GOV-ADM-10": (),                                   # solely automated significant decision without an exception
+    "GOV-TRF-09": (),                                   # transfer or recipient without a mechanism
+    "GOV-ID-01": ("tenant_mismatch",),                  # one tenant's identity used on another tenant's data
+    "GOV-AIS-12": ("ai_system_profile_",),              # AI system suspended, retired or failing its integrity check
+}
+
+
+def is_severe(decision: ProcessingDecision) -> bool:
+    return any(result.decision is Decision.BLOCK and result.rule_id in SEVERE
+               and (not SEVERE[result.rule_id] or result.reason.startswith(SEVERE[result.rule_id]))
+               for result in decision.blocking_rules)
+
+
 class AgentGate:
     MODES = ("off", "observe", "enforce")
 
@@ -56,7 +81,8 @@ class AgentGate:
                  learning_agents: Iterable[str] = ("learning",), learn_modes: Iterable[str] = ("train", "auto", "fine_tune", "finetune"),
                  marking_agents: Optional[Mapping[str, Mapping[str, Any]]] = None, default_tenant_id: Optional[str] = None,
                  aliases: Optional[Mapping[str, str]] = None, internal_service_identity: bool = True,
-                 classify_default_inputs: bool = True, max_classified_bytes: int = 65536) -> None:
+                 classify_default_inputs: bool = True, max_classified_bytes: int = 65536,
+                 block_severe: bool = True) -> None:
         if mode not in self.MODES:
             raise ValueError(f"mode must be one of {self.MODES}")
         self.core = core
@@ -67,6 +93,7 @@ class AgentGate:
         self.internal_service_identity = bool(internal_service_identity)
         self.classify_default_inputs = bool(classify_default_inputs)
         self.max_classified_bytes = int(max_classified_bytes)
+        self.block_severe = bool(block_severe)
         self.enforce_agents = frozenset(enforce_agents)
         self.exempt = frozenset(exempt_agents)
         self.default_purposes = dict(default_purposes or {})
@@ -77,7 +104,7 @@ class AgentGate:
         self.default_tenant_id = default_tenant_id
         self.aliases = dict(aliases or {})  # BaseAgent.name (class name) -> factory key used in configuration and capabilities
         self._lock = RLock()
-        self._stats: Dict[str, int] = {"evaluated": 0, "allowed": 0, "would_block": 0, "blocked": 0, "gate_errors": 0,
+        self._stats: Dict[str, int] = {"evaluated": 0, "allowed": 0, "would_block": 0, "blocked": 0, "blocked_severe": 0, "gate_errors": 0,
                                        "explicit_context": 0, "marked": 0, "marking_unattached": 0, "marking_errors": 0,
                                        "deduplicated": 0, "release_blocked": 0, "release_would_block": 0, "default_classified": 0, "default_unclassified": 0, "nested": 0}
         self._per_agent: Dict[str, Dict[str, int]] = {}
@@ -109,7 +136,10 @@ class AgentGate:
         return {"installed": True, "mode": self.mode, "enforcing": self.mode == "enforce",
                 "enforce_agents": sorted(self.enforce_agents), "marking_agents": sorted(self.marking_agents), "stats": stats,
                 "runtime_per_agent": per_agent,
-                "note": "observe mode records decisions but does not block" if self.mode == "observe" else ""}
+                "blocks_severe": self.mode == "enforce" or (self.mode == "observe" and self.block_severe),
+                "note": "" if self.mode != "observe" else
+                        "observe mode records decisions and blocks only severe, established violations" if self.block_severe else
+                        "observe mode records decisions but does not block"}
 
     def _explicit(self, input_data: Any) -> Optional[ProcessingContext]:
         if not isinstance(input_data, Mapping) or CONTEXT_KEY not in input_data:
@@ -259,6 +289,11 @@ class AgentGate:
             return decision, ctx, True
         if enforce:
             self._bump("blocked")
+            raise GovernanceDenied(decision)
+        if self.mode == "observe" and self.block_severe and is_severe(decision):
+            self._bump("blocked")
+            self._bump("blocked_severe", agent)
+            logger.error("Governance: agent '%s' blocked by %s", agent, ",".join(r.rule_id for r in decision.blocking_rules))
             raise GovernanceDenied(decision)
         self._bump("would_block")
         logger.warning("Governance (observe): agent '%s' would be %s by %s", agent, decision.decision.value,

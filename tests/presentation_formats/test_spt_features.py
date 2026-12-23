@@ -5,6 +5,7 @@ from contextlib import contextmanager
 
 import pytest
 
+pytest.importorskip("applications.spt", reason="SPT is a separate repository: clone The-Outsider-97/SPT into applications/spt")
 from applications.spt import design_review
 from applications.spt.server import make_server
 from src.utils.presentation_formats.spt_effects import EFFECTS, TYPING, catalog

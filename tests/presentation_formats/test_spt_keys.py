@@ -268,6 +268,7 @@ def test_a_morph_track_is_left_alone_by_key_edits_and_cannot_be_edited_as_keys()
 def test_edited_keys_give_the_same_frames_in_preview_live_show_and_offline_copy():
     """§3.3: after multi-key edits (move, stretch, reverse, a hold segment) every surface takes the same timestamps from one
     compiler. The offline copy holds a frame between its samples, so its bound is one sample step at the fastest speed."""
+    pytest.importorskip("applications.spt", reason="SPT is a separate repository: clone The-Outsider-97/SPT into applications/spt")
     from applications.spt import share
     from src.utils.presentation_formats.spt_playback import SlideShow
 

@@ -45,7 +45,7 @@ items:
     - tests/release/test_start_without_keys_or_state.py
     - tests/compliance/test_agent_gate.py
     finding: Heartbeat can no longer stop an agent; lifecycle actions are not delegable.
-    next: Governance runs in observe mode by default; enforcing is a deployment decision.
+    next: Governance records by default and blocks severe cases; full enforcement is a deployment decision.
   '01.05':
     title: Intelligent method selection
     priority: P1
@@ -450,9 +450,10 @@ items:
     - tests/release/test_start_without_keys_or_state.py
     - tests/compliance/test_agent_gate.py
     - tests/compliance/test_reassessment_and_effects.py
+    - tests/release/test_severe_blocking.py
     finding: Without a key Governance crashed and every agent ran without a gate; the gate now always starts and health names the missing
-      key.
-    next: Provision SLAI_GOVERNANCE_MASTER_KEY and decide on enforce mode.
+      key. An emergency stop and other severe violations now block in recording mode.
+    next: Provision SLAI_GOVERNANCE_MASTER_KEY and register processing activities before full enforcement.
   '07.03':
     title: Communication cryptography
     priority: P0
@@ -495,8 +496,9 @@ items:
     status: IN PROGRESS
     evidence:
     - tests/release/test_agent_runtime_contract.py
-    finding: Safety no longer clears an empty request.
-    next: With missing safety models a request can still be allowed (review_on_required_component_degraded is false).
+    - tests/release/test_severe_blocking.py
+    finding: Safety no longer clears an empty request, and answers review when a required model is missing.
+    next: The trained cyber-safety models are not in the repository.
   '07.09':
     title: Observability and audit integrity
     priority: P1

@@ -157,6 +157,7 @@ def test_offline_web_page_carries_every_client_module_it_imports():
     import re
     from pathlib import Path
 
+    pytest.importorskip("applications.spt", reason="SPT is a separate repository: clone The-Outsider-97/SPT into applications/spt")
     from applications.spt import share
 
     client = Path(share.__file__).parent / "dist"

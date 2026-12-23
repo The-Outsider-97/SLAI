@@ -8,6 +8,7 @@ pytest.importorskip("applications.spt.app", reason="applications/spt/app is not 
 
 from test_spt_studio import browser, open_editor  # noqa: F401  (shared fixtures)
 from test_spt_templates_browser import local_app
+pytest.importorskip("applications.spt", reason="SPT is a separate repository: clone The-Outsider-97/SPT into applications/spt")
 from applications.spt import share
 from applications.spt.app.settings import ROOT
 from src.utils.spt import SPTDocument

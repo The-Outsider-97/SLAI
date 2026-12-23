@@ -40,8 +40,9 @@ revisions. `SPTService` requires host authorization for read/edit/present/export
 
 ## Interactive editing and playback
 
-Launch the local editor and three-slide example with `python -m applications.spt --demo`.
-The guide covers visual editing, speaker notes, branching and the feature comparison with Microsoft PowerPoint. [Editor guide](../../../applications/spt/README.md)
+The editor is a separate application: clone [The-Outsider-97/SPT](https://github.com/The-Outsider-97/SPT) into `applications/spt` and launch its three-slide
+example with `python -m applications.spt --demo`.
+The guide covers visual editing, speaker notes, branching and the feature comparison with Microsoft PowerPoint. [Editor guide](https://github.com/The-Outsider-97/SPT#readme)
 
 ```python
 detail = deck.add_slide("Entrance detail")
@@ -79,7 +80,7 @@ against the authored content.
 ## Authoring extensions and interoperability
 
 The public entry point remains `src.utils.spt.SPTDocument`. The presentation
-editor runs from `applications/spt`. Shared format readers, validation, history and the
+editor runs from its own repository, cloned into `applications/spt`. Shared format readers, validation, history and the
 animation compiler live here. Install Pillow for raster import and conversion.
 
 ### Custom guides and clipboard transfers

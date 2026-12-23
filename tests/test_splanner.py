@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("applications.splanner.app", reason="the applications/splanner submodule is not checked out")
+pytest.importorskip("applications.splanner.app", reason="SPlanner is a separate repository: clone The-Outsider-97/splanner into applications/splanner")
 
 from applications.splanner.app import build_server, load_settings
 from applications.splanner.store import PlannerStore

@@ -66,5 +66,7 @@ INVENTORY: tuple[Path, ...] = (
     Path('src/functions/email.py', 'send_message', 'effect', 'governed', 'EffectBoundary', 'Mail (SMTP).'),
     Path('applications/slai_writer/mailer.py', 'send_message', 'effect', 'governed', 'EffectBoundary',
          'SLAI Writer account e-mail (SMTP); guarded as network_outbound before connecting.'),
+    Path('applications/spt/api/smart.py', 'publish', 'local', 'exempt',
+         why='SPT keeps an assistant proposal in its own process for the user to review; nothing is sent.'),
     Path('src/functions/transport.py', 'notify', 'local', 'exempt', why='Threading condition variable.'),
 )

@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+pytest.importorskip("applications.spt", reason="SPT is a separate repository: clone The-Outsider-97/SPT into applications/spt")
 from applications.spt import server
 from applications.spt.review import Scope, slide_checks
 from applications.spt.templates import Library

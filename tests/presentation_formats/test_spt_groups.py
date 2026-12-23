@@ -4,6 +4,7 @@ import io
 
 import pytest
 
+pytest.importorskip("applications.spt", reason="SPT is a separate repository: clone The-Outsider-97/SPT into applications/spt")
 from applications.spt import share
 from src.utils.spt import SPTDocument
 from test_spt_studio import local_app

@@ -79,9 +79,12 @@ venv/
 
 # Front-end dependencies and build output
 node_modules/
-applications/spt/dist/
-applications/aether/dist/
-applications/chronos/dist/
+applications/*/dist/
+
+# Every application lives in its own repository. Only what they share is tracked here (applications/tools, applications/assets).
+/applications/*/
+!/applications/assets/
+!/applications/tools/
 
 # Runtime state written while agents run
 /actions.db

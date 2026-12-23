@@ -209,6 +209,7 @@ class GovernanceAgent(BaseAgent):
             default_tenant_id=gc.get("default_tenant_id"), learning_agents=gc.get("learning_agents", ("learning",)),
             learn_modes=gc.get("learn_modes", ("train", "auto", "fine_tune", "finetune")), marking_agents=gc.get("marking_agents") or {},
             aliases=aliases, # type: ignore
+            block_severe=gc.get("block_severe", True) is not False,
         )
         install_gate(gate)
         logger.info("Governance: agent gate installed | mode=%s", gate.mode)

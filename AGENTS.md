@@ -11,6 +11,11 @@
 - Reproduce confirmed defects when practical. Keep existing safety assertions,
   public contracts, and the central Governance authority enforceable. Never
   replace real shared modules with process-wide test stubs to hide imports.
+- Never add application code to this repository, and never copy, sync, restore
+  or vendor it or register it as a submodule. Every application has its own
+  repository (for example The-Outsider-97/SPT) and is cloned into
+  `applications/<name>`, which is ignored here. Only the shared
+  `applications/tools` and `applications/assets` belong to SLAI.
 - Run targeted and relevant integration tests, and attempt the full suite.
   Report exact commands, failures, collection errors, skips and environmental
   limits. Continuing after collection errors is diagnostic, not a passing run.

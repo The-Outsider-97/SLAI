@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+pytest.importorskip("applications.spt", reason="SPT is a separate repository: clone The-Outsider-97/SPT into applications/spt")
 from applications.spt.assistant import Assistant, writer_present, deck_texts, make_hub
 from applications.spt.outline import slides_from_text
 from applications.spt.server import make_server

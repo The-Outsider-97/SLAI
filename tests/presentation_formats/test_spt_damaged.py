@@ -7,6 +7,7 @@ import zipfile
 
 import pytest
 
+pytest.importorskip("applications.spt", reason="SPT is a separate repository: clone The-Outsider-97/SPT into applications/spt")
 from applications.spt import design_review
 from src.utils.spt import SPTDocument, SPTError, validate
 

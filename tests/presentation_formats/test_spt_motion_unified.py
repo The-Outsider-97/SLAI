@@ -199,6 +199,7 @@ def test_repeat_trigger_and_sound_survive_the_conversion_both_ways():
 def test_preview_live_show_and_offline_copy_agree_at_the_same_timestamps():
     """The editor preview, the live show (which the audience view mirrors) and the offline web copy all take their frames from
     compile_slide, so one fixture gives the same positions. The offline copy holds a frame between its samples; the bound is checked."""
+    pytest.importorskip("applications.spt", reason="SPT is a separate repository: clone The-Outsider-97/SPT into applications/spt")
     from applications.spt import share
     from src.utils.presentation_formats.spt_playback import SlideShow
 

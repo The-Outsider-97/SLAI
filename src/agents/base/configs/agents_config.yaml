@@ -1516,7 +1516,8 @@ safety_agent:
 
   orchestration:
     fail_startup_on_required_component_error: true
-    review_on_required_component_degraded: false
+    # A required safety model that is missing or failing turns "allow" into "review".
+    review_on_required_component_degraded: true
     required_error_risk: 1.00
     optional_error_risk: 0.55
 
@@ -2060,11 +2061,14 @@ governance_agent:
   enforce_capability_registry: audit
   sanitize_logs: true   # central PII/secret sanitising filter on all root log handlers (audit 4.9)
   # Central gate every BaseAgent.execute() passes through (see governance/agent_gate.py).
-  #   observe = evaluate + durably record, never block (default; NOT enforcement)
+  #   observe = evaluate + durably record; blocks only severe cases while block_severe is true (default; NOT full enforcement)
   #   enforce = non-permitting decision raises GovernanceDenied before the agent runs
   # Calls carrying an explicit 'governance_context' and agents in enforce_agents are always enforced.
   agent_gate:
     mode: observe
+    # Severe = established violations: emergency stop, prohibited AI practice, consent or data-subject restrictions, special-category
+    # data without a legal condition, unlawful transfer, tenant mix-up, suspended AI system. List: SEVERE in governance/agent_gate.py.
+    block_severe: true
     enforce_agents: []
     default_purpose: agent_execution
     default_purposes: {}

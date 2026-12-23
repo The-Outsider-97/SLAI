@@ -239,7 +239,7 @@ LANTRA conversational feedback can be retained and used as retrieval context or 
 
 ## Further documentation
 
-- [SPT visual editor, presenter and PowerPoint comparison](applications/spt/README.md)
+- [SPT visual editor, presenter and PowerPoint comparison](https://github.com/The-Outsider-97/SPT) (separate repository)
 - [Agent architecture and runtime contracts](src/agents/README.md)
 - [Factory construction and lifecycle](src/agents/factory/README.md)
 - [BaseAgent infrastructure](src/agents/base/README.md)

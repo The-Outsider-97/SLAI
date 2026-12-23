@@ -84,9 +84,11 @@ jobs:
           uv run python -m compileall -q src deployment
           uv run python -m py_compile slailm.py
 
-      - name: Build the SPT client its tests serve
-        working-directory: applications/spt
-        run: npm install --no-audit --no-fund && npm run build
+      # Applications live in their own repositories. SPT is cloned only so the tests of SLAI's engine against its editor run.
+      - name: Check out and build the SPT editor
+        run: |
+          git clone --depth 1 https://github.com/The-Outsider-97/SPT.git applications/spt
+          cd applications/spt && npm install --no-audit --no-fund && npm run build
 
       - name: Verify the runtime contract of every registered agent
         env:

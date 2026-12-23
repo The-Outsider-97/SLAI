@@ -8,6 +8,7 @@ import threading
 from contextlib import contextmanager
 
 from test_spt_studio import browser, open_editor  # noqa: F401  (shared fixtures)
+pytest.importorskip("applications.spt", reason="SPT is a separate repository: clone The-Outsider-97/SPT into applications/spt")
 from applications.spt.server import make_server
 from src.utils.spt import SPTDocument
 

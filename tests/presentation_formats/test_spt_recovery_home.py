@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+pytest.importorskip("applications.spt", reason="SPT is a separate repository: clone The-Outsider-97/SPT into applications/spt")
 from applications.spt import server
 from applications.spt.workspace import DRAFT_PER_SESSION, RECENTS_KEPT, Workspace
 from applications.tools.errors import BadRequest, Conflict, NotFound

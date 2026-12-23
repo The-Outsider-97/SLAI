@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+pytest.importorskip("applications.spt", reason="SPT is a separate repository: clone The-Outsider-97/SPT into applications/spt")
 from applications.spt import design_review
 from src.utils.presentation_formats.spt_timeline import evaluate_timeline
 from src.utils.spt import ConflictError, SPTDocument, SPTError, ValidationError

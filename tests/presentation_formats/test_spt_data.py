@@ -317,6 +317,7 @@ def test_the_import_and_preview_routes_explain_bad_input_and_change_nothing():
 def test_the_stage_two_demo_deck_opens_and_exports_every_kind_of_object():
     import io, zipfile
     from pathlib import Path
+    pytest.importorskip("applications.spt", reason="SPT is a separate repository: clone The-Outsider-97/SPT into applications/spt")
     from applications.spt import server
     deck = SPTDocument.open(Path(server.__file__).parent / "examples" / "stage2-demo.spt")
     slides = deck.query_slides()
