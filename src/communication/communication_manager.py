@@ -275,12 +275,14 @@ class AgentEndpoint:
     def send(self, recipient: str, kind: str, payload: dict[str, Any], **fields: Any) -> str:
         if not self._runtime.is_registered(recipient):
             raise PermissionError('Unknown communication recipient')
+        self._runtime.refuse_revoked(recipient)
         return self._client.send(recipient, kind, payload, **fields)
 
     def record(self, recipient: str, kind: str, payload: dict[str, Any], **fields: Any) -> Record:
         """Persist an exchange made by another route (see AgentCommunication.record)."""
         if not self._runtime.is_registered(recipient):
             raise PermissionError('Unknown communication recipient')
+        self._runtime.refuse_revoked(recipient)
         return self._client.record(recipient, kind, payload, **fields)
 
     def respond(self, request: Record, payload: dict[str, Any], *, kind: str = 'response', **fields: Any) -> str:
@@ -314,7 +316,8 @@ class CommunicationRuntime:
                  authorization_scope: Callable[[Record], ContextManager] | None = None,
                  max_attempts: int = 3, retry_delay: float = 0.05, inbox_limit: int = 1000,
                  execution_records: str = 'required', lease_seconds: int = 60, max_total_attempts: int = 5,
-                 registration_policy: Callable[[str], bool] | None = None, captured_channels: tuple[str, ...] = ()):
+                 registration_policy: Callable[[str], bool] | None = None, captured_channels: tuple[str, ...] = (),
+                 revoked: Callable[[str], bool] = lambda agent: False):
         if not callable(authorize) or not callable(sanitize):
             raise TypeError('A trusted policy and sanitizer are required')
         if (not 1 <= max_attempts <= 10 or not 0 <= retry_delay <= 5 or inbox_limit < 1
@@ -335,11 +338,17 @@ class CommunicationRuntime:
             raise ValueError('Invalid captured channel pattern')
         self.captured_channels = tuple(captured_channels)   # Shared Memory channels that carry agent messages
         self._registration_policy = registration_policy   # who may hold an address at all (composition root)
+        self._revoked = revoked                       # who must be handed nothing more, even with a live address
         self._lease_seconds = lease_seconds           # must outlast one handler run, retries included
         self._max_total_attempts = max_total_attempts  # across restarts, enforced by the journal's claims
         self._agents: dict[str, _Registration] = {}
         self._endpoints: dict[str, AgentEndpoint] = {}
         self._lock = threading.RLock()
+
+    def refuse_revoked(self, agent_id: str) -> None:
+        """Raise before anything is recorded for, or handed to, an agent the operator has revoked."""
+        if self._revoked(agent_id):
+            raise PermissionError('Communication recipient has been revoked')
 
     # -- registration -------------------------------------------------------------------------------
     def register(self, agent_id: str, handler: Callable[[Record], Any] | None = None, *,

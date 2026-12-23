@@ -54,6 +54,17 @@ Span = Tuple[int, int]
 KeyboardLayout = Dict[str, Set[str]]
 
 
+def _copied_metadata(meta: Mapping[str, Any]) -> Dict[str, Any]:
+    """``json_safe(meta)`` for the shape nearly every wordlist entry has (short lists of short strings), without walking each value."""
+    copied: Dict[str, Any] = {}
+    for key, value in meta.items():
+        if type(key) is not str or len(key) > 64 or type(value) is not list or len(value) > 32 \
+                or not all(type(item) is str and len(item) <= 64 for item in value):
+            return json_safe(meta)
+        copied[key] = value[:]
+    return copied
+
+
 @dataclass(frozen=True)
 class WordEntry:
     """Normalized lexical entry loaded from the structured wordlist."""
@@ -549,7 +560,7 @@ class SpellChecker:
             related_terms=related,
             frequency=frequency,
             source=source,
-            metadata=json_safe(meta),
+            metadata=_copied_metadata(meta),
         )
         self.entries[cleaned] = entry
         self.words.add(cleaned)

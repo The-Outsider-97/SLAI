@@ -167,6 +167,29 @@ class WorkflowTests(HostCase):
         self.assertEqual(receiver.receive(), [])             # the queued message is checked again on consumption
         host.reinstate('orchestrator')
 
+    def test_a_revoked_agent_is_handed_nothing_more_even_with_a_live_address(self):
+        from src.communication.communication_integration import observe_execution, protect_message
+        host = self.host()
+        runtime = host.start()
+        with observe_execution('planning', {}, caller='application'):
+            pass                                              # the address now exists
+        host.revoke('planning')
+        before = len(self.stored())
+        ran = []
+        with self.assertRaises(PermissionError):
+            with observe_execution('planning', {}, caller='application'):
+                ran.append(True)
+        self.assertEqual(ran, [])                             # refused before the agent ran, not only its answer withheld
+        with self.assertRaises(PermissionError):
+            protect_message('application', 'planning', 'request', {'text': 'private'}, session_id='run-r')
+        with self.assertRaises(PermissionError):
+            runtime.register('orchestrator').send('planning', 'event', {'a': 1}, session_id='run-r')
+        self.assertEqual(len(self.stored()), before)          # nothing was recorded for it either
+        host.reinstate('planning')
+        with observe_execution('planning', {}, caller='application'):
+            ran.append(True)
+        self.assertEqual(ran, [True])
+
     def test_restart_recovers_undelivered_messages_without_duplicates(self):
         host = self.host()
         runtime = host.start()

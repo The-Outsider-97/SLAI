@@ -5,6 +5,7 @@ and the encoded image bytes (``image_data``: image id -> PNG/JPEG bytes). The by
 :meth:`Scene.as_dict`; the container stores them as ``textures/`` members."""
 from __future__ import annotations
 from copy import deepcopy
+import pickle
 from itertools import product
 from threading import RLock
 from ..common.errors import ReferenceError
@@ -23,6 +24,14 @@ MAX_ANIMATION_UNDO = 16
 MAX_ANIMATION_HISTORY_BYTES = 32 * 1024 * 1024
 
 _LEGACY_PARAMETER_FIELDS={"type","default","min","max","expression","read_only","description"}
+
+
+def _copy_records(records):
+    """A deep copy of plain scene records; pickling is several times faster than ``deepcopy`` on large vertex lists."""
+    try:
+        return pickle.loads(pickle.dumps(records, protocol=pickle.HIGHEST_PROTOCOL))
+    except Exception:
+        return deepcopy(records)
 
 
 class Scene:
@@ -82,7 +91,7 @@ class Scene:
         clone.unit=self.unit
         clone.document_id=self.document_id
         clone.revision=self.revision
-        clone.objects=json_copy(self.objects)
+        clone.objects=_copy_records(self.objects)
         clone.metadata=json_copy(self.metadata)
         clone.document_kind=self.document_kind
         clone.families=json_copy(self.families)

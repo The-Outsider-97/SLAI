@@ -4,6 +4,10 @@ surfaces, and boundary representations (B-rep).
 ``nurbs_curve`` / ``nurbs_surface`` carry the fields of :mod:`.nurbs`; ``brep`` is the topology model of
 :mod:`.brep`. A mesh may carry ``uvs`` (one ``[u, v]`` per vertex; origin bottom-left, v up)."""
 from __future__ import annotations
+import pickle
+from collections import OrderedDict
+from hashlib import sha256
+from threading import Lock
 from math import sqrt
 from ..common import finite, vector, ValidationError
 from ..common.errors import GeometryValidationError
@@ -17,7 +21,40 @@ MAX_UV_ABS = 1e6
 MAX_VERTICES = 1_000_000
 MAX_TRIANGLES = 2_000_000
 
+# A scene is re-validated on every edit. Checking a large mesh triangle by triangle each time made every edit cost as much as the
+# whole model, so meshes that already passed are remembered by the digest of their exact serialized content. Any change to a
+# mesh changes the digest and it is checked again; a mesh that fails is never remembered.
+_PASSED_MESHES: "OrderedDict[bytes, None]" = OrderedDict()
+_PASSED_LIMIT = 4096
+_PASSED_LOCK = Lock()
+
+
+def _mesh_digest(geometry):
+    try:
+        return sha256(pickle.dumps(geometry, protocol=pickle.HIGHEST_PROTOCOL)).digest()
+    except Exception:                       # unpicklable content is simply checked in full
+        return None
+
+
 def validate_geometry(geometry: dict) -> dict:
+    if not (isinstance(geometry, dict) and geometry.get("kind") == "mesh"):
+        return _validate_geometry(geometry)
+    key = _mesh_digest(geometry)
+    if key is not None:
+        with _PASSED_LOCK:
+            if key in _PASSED_MESHES:
+                _PASSED_MESHES.move_to_end(key)
+                return geometry
+    result = _validate_geometry(geometry)
+    if key is not None:
+        with _PASSED_LOCK:
+            _PASSED_MESHES[key] = None
+            while len(_PASSED_MESHES) > _PASSED_LIMIT:
+                _PASSED_MESHES.popitem(last=False)
+    return result
+
+
+def _validate_geometry(geometry: dict) -> dict:
     if not isinstance(geometry, dict) or not isinstance(geometry.get("kind"), str) or geometry["kind"] not in GEOMETRIES:
         raise GeometryValidationError("invalid or unsupported SGEO geometry kind")
     kind = geometry["kind"]

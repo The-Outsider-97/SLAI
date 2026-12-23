@@ -231,7 +231,8 @@ class CommunicationHost:
             journal, authorize=policy.authorize, sanitize=self._sanitizer or PrivacySanitizer(),
             authorization_scope=policy.scope, lease_seconds=settings.lease_seconds,
             execution_records='required' if settings.mode == 'required' else 'best_effort',
-            registration_policy=self._may_register, captured_channels=settings.captured_channels)
+            registration_policy=self._may_register, captured_channels=settings.captured_channels,
+            revoked=self._is_revoked)
         return _Parts(journal, runtime, core, policy)
 
     def _approved(self, agent: str) -> bool:
@@ -240,6 +241,10 @@ class CommunicationHost:
         if agent in (SHARED_MEMORY_PRINCIPAL, SHARED_MEMORY_BUS):
             return bool(self.settings.captured_channels)       # approved exactly when channels are designated
         return agent in self.settings.agents or agent in self._agent_names()
+
+    def _is_revoked(self, agent: str) -> bool:
+        with self._lock:
+            return agent in self._revoked
 
     def _may_register(self, agent: str) -> bool:
         with self._lock:

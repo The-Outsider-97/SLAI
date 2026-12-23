@@ -736,8 +736,10 @@ def normalize_text(
     remove_control_chars: bool = True,
 ) -> str:
     text = ensure_text(value)
-    if remove_control_chars:
-        text = strip_control_chars(text)
+    # Plain printable ASCII without doubled or outer spaces is left as it is by every step below except the case change. Word lists
+    # are normalised one word at a time (hundreds of thousands of calls), so skip the steps that cannot change anything.
+    if text.isascii() and text.isprintable() and "  " not in text and not text.startswith(" ") and not text.endswith(" "):
+        return text.casefold() if casefold else text.lower() if lowercase else text
     if unicode_form:
         text = normalize_unicode(text, form=unicode_form)
     if normalize_quote_chars:
@@ -2015,4 +2017,4 @@ __all__ = [
     "write_text_file",
     "load_json_file",
     "save_json_file",
-]
+]

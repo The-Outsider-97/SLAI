@@ -241,6 +241,7 @@ def observe_execution(agent: str, input_data: Any, *, caller: str | None = None)
         yield outcome
         return
     agent = safe_identifier(agent)
+    runtime.refuse_revoked(agent)       # before the call, in every mode: withholding only the answer still discloses the input
     parent = _executing.get()
     caller = safe_identifier(caller or (parent[0] if parent else RUNTIME_PRINCIPAL))
     session = _context_value(input_data, 'session_id') or (parent[1] if parent else uuid4().hex)
