@@ -1,0 +1,596 @@
+# Release evidence register for v2.6. Rules and commands: deployment/release_gate.py
+#
+# Nothing here is PASS yet, on purpose: PASS needs a reviewer other than the author, for the exact commit being released.
+# "IN PROGRESS" means work was done and tested; "finding" says what, "next" says what is still missing.
+checklist: SLAI v2.6 Pre-release development checklist, baseline 01, 13 December 2026
+baseline_commit: 83c7225f968d8cab8034f7576c29ac098dea97ed
+scope:
+  agents: the 35 agents in AgentFactory.DEFAULT_AGENT_SPECS
+  deferred:
+    Specification, Legal and Pedagogy agents: Not implemented. The checklist asks to implement or explicitly defer them; they are deferred
+      out of the v2.6 scope.
+items:
+  '01.01':
+    title: Capability and responsibility inventory
+    priority: P0
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_agent_runtime_contract.py
+    - src/agents/README.md
+    finding: AgentFactory.capability_matrix() lists all 35 agents with actions, requirements and availability; one owner per implementation
+      is tested.
+    next: A test or an explicit unavailable status per advertised action.
+  '01.02':
+    title: Input and output contracts
+    priority: P0
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_agent_runtime_contract.py
+    finding: Unknown operations and malformed requests are refused by every agent; Adaptive, Learning, Evaluation, Knowledge, Language,
+      Planning, Reasoning and BaseAgent dispatch were fixed.
+    next: Versioned schemas and fuzzing for the older agents.
+  '01.03':
+    title: Domain correctness
+    priority: P0
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_learning_really_learns.py
+    finding: Neural-network gradients checked against numerical differentiation.
+    next: Reference cases per agent; not reviewed in this round.
+  '01.04':
+    title: Goal and authority discipline
+    priority: P0
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_start_without_keys_or_state.py
+    - tests/compliance/test_agent_gate.py
+    finding: Heartbeat can no longer stop an agent; lifecycle actions are not delegable.
+    next: Governance runs in observe mode by default; enforcing is a deployment decision.
+  '01.05':
+    title: Intelligent method selection
+    priority: P1
+    status: OPEN
+  '01.06':
+    title: Reasoning and explanation quality
+    priority: P1
+    status: OPEN
+  '01.07':
+    title: Degraded and unavailable modes
+    priority: P0
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_agent_runtime_contract.py
+    - tests/release/test_factory_and_memory.py
+    - tests/release/test_start_without_keys_or_state.py
+    finding: All 35 agents start or name what is missing; Governance, Quality, Execution and Language start without key, database, shared
+      memory or checkpoint.
+    next: Fault injection for timeouts and corrupted input per agent.
+  '01.08':
+    title: Agent memory fitness
+    priority: P1
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_factory_and_memory.py
+    finding: Spatial agents shared one process-wide world, so one project saw another's entities; each agent now owns its world. Falsy
+      empty memories passed by a caller are no longer replaced.
+    next: Scope, expiry and restore tests for the other local memories.
+  '01.09':
+    title: Domain-specific metrics
+    priority: P1
+    status: OPEN
+  '01.10':
+    title: Robustness and generalization
+    priority: P1
+    status: OPEN
+  '01.11':
+    title: Human-facing usefulness
+    priority: P1
+    status: OPEN
+  '01.12':
+    title: Capability lifecycle and cleanup
+    priority: P0
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_agent_runtime_contract.py
+    - tests/release/test_factory_and_memory.py
+    finding: Factory release now runs the cleanup of ten agents that skipped it; Planning and Knowledge stop their threads.
+    next: Cancellation of running work.
+  '02.01':
+    title: Model registry and lineage
+    priority: P0
+    status: OPEN
+  '02.02':
+    title: Deterministic verification
+    priority: P0
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_learning_really_learns.py
+    - tests/agents/test_optimization_numerical_contracts.py
+    - tests/agents/test_control_numerics.py
+    finding: Dueling networks had no backward pass for their heads; fixed and verified.
+  '02.03':
+    title: Probability semantics
+    priority: P0
+    status: OPEN
+  '02.04':
+    title: Baseline hierarchy
+    priority: P1
+    status: OPEN
+  '02.05':
+    title: Dataset integrity and leakage
+    priority: P0
+    status: OPEN
+  '02.06':
+    title: Hyperparameter tuning discipline
+    priority: P1
+    status: OPEN
+  '02.07':
+    title: Hybrid model orchestration
+    priority: P1
+    status: OPEN
+  '02.08':
+    title: Solver and inference failure semantics
+    priority: P0
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_learning_really_learns.py
+    - tests/agents/test_optimization_numerical_contracts.py
+    finding: DQN, MAML, RSI and RL failed or never updated through LearningAgent; all four now update without errors.
+  '02.09':
+    title: Statistical uncertainty of evaluation
+    priority: P1
+    status: OPEN
+    evidence:
+    - tests/release/test_learning_really_learns.py
+    finding: DQN beats random play on a held-out task for three seeds; that is a mechanics check, not a statistical comparison.
+    next: Pre-registered comparison with intervals.
+  '02.10':
+    title: Reproducibility and portability
+    priority: P1
+    status: IN PROGRESS
+    evidence:
+    - uv.lock
+    finding: Dependencies resolve to a lock file for the first time (LSTP needs Python 3.11, the project allowed 3.10).
+    next: Clean-machine replay.
+  '02.11':
+    title: Model cards and retirement
+    priority: P1
+    status: OPEN
+  '02.12':
+    title: Complexity and dependency rationalization
+    priority: P1
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_factory_and_memory.py
+    finding: Factory start no longer imports torch.
+    next: Language, Planning, Reasoning and Safety still import torch at start.
+  '03.01':
+    title: Canonical task envelope
+    priority: P0
+    status: OPEN
+  '03.02':
+    title: Capability-aware routing
+    priority: P0
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_factory_and_memory.py
+    finding: route_agent(required_action=...) selects by offered action and availability and records every rejection.
+    next: Use it from Orchestrator and Collaborative.
+  '03.03':
+    title: Centralized communication
+    priority: P0
+    status: OPEN
+    evidence:
+    - docs/audits/2026-12-11-communication-centralization.md
+    finding: Known unrecorded direct calls are listed in the audit.
+  '03.04':
+    title: SLDC standardization
+    priority: P0
+    status: OPEN
+    evidence:
+    - tests/test_sldc.py
+    - tests/test_communication_native.py
+    finding: Existing suites; not reviewed in this round.
+  '03.05':
+    title: Identity and scoped permissions
+    priority: P0
+    status: IN PROGRESS
+    evidence:
+    - tests/test_communication_host.py
+    - tests/test_communication_security.py
+    finding: Revoked recipients are refused before a message is recorded or handed over.
+  '03.06':
+    title: Lifecycle and failure propagation
+    priority: P0
+    status: IN PROGRESS
+    evidence:
+    - tests/agents/test_coordination_factory_audit.py
+    - tests/agents/test_workflow_runtime.py
+    finding: Existing suites; not reviewed in this round.
+  '03.07':
+    title: Idempotency and concurrency
+    priority: P0
+    status: OPEN
+    evidence:
+    - tests/test_command_gateway.py
+    - tests/compliance/test_concurrency_adversarial.py
+    finding: Existing suites; not reviewed in this round.
+  '03.08':
+    title: Coordination and conflict resolution
+    priority: P1
+    status: OPEN
+  '03.09':
+    title: Decision and approval binding
+    priority: P0
+    status: OPEN
+    evidence:
+    - tests/compliance/test_approval_binding.py
+    finding: Existing suite; not reviewed in this round.
+  '03.10':
+    title: Information and provenance exchange
+    priority: P1
+    status: OPEN
+  '03.11':
+    title: Collaboration efficiency
+    priority: P1
+    status: OPEN
+  '03.12':
+    title: Representative workflow integration
+    priority: P0
+    status: OPEN
+  '04.01':
+    title: Feedback and reward contracts
+    priority: P0
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_agent_runtime_contract.py
+    - tests/learning/test_learning_agent_train_path.py
+    finding: A misrouted request can no longer start training or a 500-step episode.
+    next: Duplicate and out-of-order feedback.
+  '04.02':
+    title: Policy identity and credit assignment
+    priority: P0
+    status: OPEN
+  '04.03':
+    title: Learning data authorization
+    priority: P0
+    status: OPEN
+  '04.04':
+    title: Strategy selection and adaptation
+    priority: P1
+    status: OPEN
+    evidence:
+    - tests/release/test_learning_really_learns.py
+    finding: All strategies now learn, so they can be compared for the first time.
+    next: Fixed-policy comparison on held-out tasks.
+  '04.05':
+    title: Safe exploration
+    priority: P0
+    status: OPEN
+  '04.06':
+    title: Drift and novelty detection
+    priority: P1
+    status: OPEN
+  '04.07':
+    title: Continual learning and forgetting
+    priority: P1
+    status: OPEN
+  '04.08':
+    title: Checkpoint and restore correctness
+    priority: P0
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_learning_really_learns.py
+    - tests/agents/test_alignment_checkpoint_readiness.py
+    finding: Dueling heads are part of weights and checkpoints; weights without them are refused unchanged.
+    next: Dueling checkpoints saved earlier never contained trained heads and must be retrained.
+  '04.09':
+    title: Controlled model promotion
+    priority: P0
+    status: OPEN
+  '04.10':
+    title: Learning efficiency
+    priority: P1
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_learning_really_learns.py
+    finding: A MAML step no longer starts a 50-epoch run; training has a time budget and reports when it ends.
+    next: Learning curves under equal budgets.
+  '04.11':
+    title: Human feedback and correction
+    priority: P1
+    status: OPEN
+  '04.12':
+    title: Closed-loop stability
+    priority: P0
+    status: OPEN
+  '05.01':
+    title: Prediction inventory
+    priority: P0
+    status: OPEN
+    evidence:
+    - src/agents/prediction/README.md
+  '05.02':
+    title: Forecast contract
+    priority: P0
+    status: OPEN
+    evidence:
+    - tests/agents/test_prediction_engine.py
+    finding: Existing suite; not reviewed in this round.
+  '05.03':
+    title: Temporal evaluation and baseline
+    priority: P0
+    status: OPEN
+    evidence:
+    - tests/agents/test_prediction_engine.py
+    - benchmarks/prediction
+    finding: Existing suite; not reviewed in this round.
+  '05.04':
+    title: Point forecast skill
+    priority: P1
+    status: OPEN
+  '05.05':
+    title: Probabilistic forecast skill
+    priority: P1
+    status: OPEN
+  '05.06':
+    title: Calibration and sharpness
+    priority: P1
+    status: OPEN
+  '05.07':
+    title: Uncertainty and abstention
+    priority: P0
+    status: OPEN
+  '05.08':
+    title: Distribution-shift robustness
+    priority: P1
+    status: OPEN
+  '05.09':
+    title: Ensemble and model selection
+    priority: P1
+    status: OPEN
+  '05.10':
+    title: Outcome reconciliation
+    priority: P0
+    status: OPEN
+    evidence:
+    - tests/agents/test_prediction_integration.py
+    finding: Existing suite; not reviewed in this round.
+  '05.11':
+    title: Decision utility
+    priority: P1
+    status: OPEN
+  '05.12':
+    title: Predictive authority limits
+    priority: P0
+    status: OPEN
+    evidence:
+    - tests/agents/test_prediction_architecture.py
+    finding: Existing suite; not reviewed in this round.
+  '06.01':
+    title: Performance baseline and budgets
+    priority: P0
+    status: IN PROGRESS
+    evidence:
+    - docs/audits/2026-12-23-v2.6-checklist.md
+    finding: Start time, memory and per-call latency measured before and after on one cloud machine.
+    next: Reference hardware, budgets and p95/p99 on the user's PC.
+  '06.02':
+    title: Profiling and bottleneck attribution
+    priority: P1
+    status: IN PROGRESS
+    evidence:
+    - docs/audits/2026-12-23-v2.6-checklist.md
+    finding: Factory start, shared-memory writes, metric recording and training profiled.
+  '06.03':
+    title: Algorithmic complexity
+    priority: P1
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_factory_and_memory.py
+    finding: Per-write re-measurement of all versions and per-metric history copies removed.
+  '06.04':
+    title: Dependency minimization
+    priority: P1
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_agent_runtime_contract.py
+    - tests/release/test_factory_and_memory.py
+    finding: Requirements are declared per agent and reported by package name; torch-free claims are tested without torch.
+  '06.05':
+    title: Cache correctness
+    priority: P0
+    status: OPEN
+  '06.06':
+    title: Memory and storage efficiency
+    priority: P1
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_factory_and_memory.py
+    finding: Metric history and the observability report index are bounded.
+    next: 24-hour soak.
+  '06.07':
+    title: Concurrency and backpressure
+    priority: P1
+    status: OPEN
+  '06.08':
+    title: Model inference optimization
+    priority: P1
+    status: OPEN
+  '06.09':
+    title: Communication overhead
+    priority: P1
+    status: OPEN
+  '06.10':
+    title: Resource exhaustion protection
+    priority: P0
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_learning_really_learns.py
+    - tests/test_reader_isolation.py
+    finding: Training has a wall-clock limit.
+    next: Limits for the other agents.
+  '06.11':
+    title: Performance regression CI
+    priority: P1
+    status: OPEN
+  '06.12':
+    title: Cost-quality trade-off
+    priority: P1
+    status: OPEN
+  '07.01':
+    title: Threat model and trust boundaries
+    priority: P0
+    status: OPEN
+  '07.02':
+    title: Governance runtime enforcement
+    priority: P0
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_start_without_keys_or_state.py
+    - tests/compliance/test_agent_gate.py
+    - tests/compliance/test_reassessment_and_effects.py
+    finding: Without a key Governance crashed and every agent ran without a gate; the gate now always starts and health names the missing
+      key.
+    next: Provision SLAI_GOVERNANCE_MASTER_KEY and decide on enforce mode.
+  '07.03':
+    title: Communication cryptography
+    priority: P0
+    status: OPEN
+    evidence:
+    - tests/test_communication_security.py
+    finding: Existing suite; not reviewed in this round.
+  '07.04':
+    title: Privacy and retention
+    priority: P0
+    status: OPEN
+    evidence:
+    - tests/compliance/test_retention.py
+    - tests/compliance/test_deletion.py
+    finding: The running conversation file was tracked in Git; it is now ignored.
+    next: GDPR applicability needs a qualified review.
+  '07.05':
+    title: Secure parsing and external input
+    priority: P0
+    status: OPEN
+    evidence:
+    - tests/test_reader_hardening.py
+    finding: Existing suite; not reviewed in this round.
+  '07.06':
+    title: Dependency and release security
+    priority: P0
+    status: IN PROGRESS
+    evidence:
+    - uv.lock
+    finding: 'Locked dependencies audited on 2026-12-23: one known issue, Pillow 13.0.0 CVE-2026-137940, no fixed version listed. No
+      secrets found in tracked files; .env is no longer tracked.'
+    next: Watch Pillow; licence review; signed artifacts.
+  '07.07':
+    title: Failure isolation and recovery
+    priority: P0
+    status: OPEN
+  '07.08':
+    title: Safety invariants
+    priority: P0
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_agent_runtime_contract.py
+    finding: Safety no longer clears an empty request.
+    next: With missing safety models a request can still be allowed (review_on_required_component_degraded is false).
+  '07.09':
+    title: Observability and audit integrity
+    priority: P1
+    status: OPEN
+  '07.10':
+    title: Regulatory applicability
+    priority: P0
+    status: BLOCKED
+    reason: Needs a dated assessment by a qualified person.
+  '07.11':
+    title: Adversarial and fairness evaluation
+    priority: P1
+    status: OPEN
+  '07.12':
+    title: Incident readiness
+    priority: P0
+    status: BLOCKED
+    reason: Needs named people, contacts and a drill.
+  '08.01':
+    title: Supported deployment profiles
+    priority: P0
+    status: IN PROGRESS
+    evidence:
+    - tests/release/test_agent_runtime_contract.py
+    finding: A core install without torch and SciPy was tried with every agent on Linux, Python 3.12.
+    next: Windows, Python 3.10 and 3.11, and named profiles.
+  '08.02':
+    title: Configuration and migration
+    priority: P0
+    status: OPEN
+    next: v2.5 upgrade and rollback on real data.
+  '08.03':
+    title: Test strategy and CI
+    priority: P0
+    status: IN PROGRESS
+    evidence:
+    - .github/workflows/ci.yml
+    - tests/conftest.py
+    finding: CI called files that no longer exist; repaired. Hooks installed by one test module no longer leak into the next.
+    next: 'GitHub Actions has not run: the account''s billing lock was last seen on 9 December 2026.'
+  '08.04':
+    title: Full system benchmark
+    priority: P0
+    status: OPEN
+    evidence:
+    - src/full_system_benchmark.py
+    finding: Not run in this round.
+  '08.05':
+    title: Compatibility and native formats
+    priority: P0
+    status: OPEN
+    evidence:
+    - tests/spatial_formats
+    - tests/presentation_formats
+    finding: Existing suites; not reviewed in this round.
+  '08.06':
+    title: Documentation and developer usability
+    priority: P1
+    status: IN PROGRESS
+    evidence:
+    - README.md
+    - src/agents/README.md
+    finding: Agent count and requirements corrected.
+  '08.07':
+    title: Operational SLOs and alerting
+    priority: P0
+    status: BLOCKED
+    reason: Needs service targets and an operator.
+  '08.08':
+    title: Release artifact and provenance
+    priority: P0
+    status: IN PROGRESS
+    evidence:
+    - uv.lock
+    - deployment/release_gate.py
+    finding: Lock file present; an SBOM can be exported with uv export --format cyclonedx1.5.
+    next: Build, hashes and changelog for a real candidate.
+  '08.09':
+    title: Upgrade, rollback and data recovery
+    priority: P0
+    status: OPEN
+  '08.10':
+    title: Pilot and acceptance review
+    priority: P1
+    status: BLOCKED
+    reason: Needs a pilot with people.
+  '08.11':
+    title: Release decision and exceptions
+    priority: P0
+    status: BLOCKED
+    evidence:
+    - deployment/release_gate.py
+    reason: Needs an independent reviewer; the gate refuses a release without one.
+  '08.12':
+    title: Post-release monitoring
+    priority: P0
+    status: OPEN

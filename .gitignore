@@ -100,3 +100,6 @@ applications/chronos/dist/
 /src/agents/planning/checkpoints/
 /src/agents/quality/storage/
 /src/agents/evaluators/configs/src/
+/agents/
+/src/agents/execution/cookies/
+/src/agents/knowledge/data/

@@ -9,6 +9,10 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
+
+pytest.importorskip("applications.splanner.app", reason="the applications/splanner submodule is not checked out")
+
 from applications.splanner.app import build_server, load_settings
 from applications.splanner.store import PlannerStore
 from applications.tools.errors import BadRequest, Conflict

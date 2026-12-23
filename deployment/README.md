@@ -25,6 +25,7 @@ deployment/
 ├── audit_logger.py
 ├── ci_trigger.py              # Authoritative CI trigger path + provider connectors + retry/auth validation
 ├── deployment_manager.py      # High-level orchestrator: deploy/rollback across environments
+├── release_gate.py            # Release evidence register and go/no-go decision (release/v2.6.yaml)
 ├── release_invariants.py      # Lockfile + environment invariant generation and verification
 ├── rollback/
 │   ├── __init__.py
@@ -35,9 +36,8 @@ deployment/
 │   ├── branch_ops.py
 │   ├── commit_ops.py
 │   └── version_ops.py
-└── tests/
-    ├── test_ci_trigger_contract.py
-    └── test_release_invariants.py
+└── release/
+    └── v2.6.yaml              # One evidence record per item of the v2.6 pre-release checklist
 ```
 
 ---
@@ -63,7 +63,7 @@ For GitHub this includes:
 
 `deployment/release_invariants.py` provides reproducibility artifacts integrated into release/deploy checks:
 
-- `requirements.lock`: deterministic lock metadata generated from normalized `requirements.txt`.
+- `uv.lock`: exact dependency versions and hashes, resolved by `uv lock` from `pyproject.toml`.
 - `deployment/environment_invariants.json`: runtime invariants (python version, platform, machine, deploy environment).
 
 `DeploymentManager._pre_deployment_check()` now calls:
@@ -76,12 +76,11 @@ So release flow fails fast when lockfile/environment contracts are violated.
 
 ---
 
-## Contract Tests
+## Release Gate
 
-`deployment/tests/` now includes contract tests for:
-- mock CI API success dispatch,
-- auth-token failure path,
-- retry behavior on transient HTTP/network failures,
-- fallback/failure branch after retry exhaustion,
-- branch input validation,
-- release invariant generation and verification integration.
+```bash
+python -m deployment.release_gate check   # is the register valid? (CI runs this)
+python -m deployment.release_gate gate    # may HEAD be released? exit code 0 = GO, 1 = NO-GO
+```
+
+An item counts as passed only with evidence files, a reviewer, a date and the exact commit that was reviewed. P0 items cannot be waived. The tests are in `tests/release/test_release_gate.py`.

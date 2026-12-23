@@ -118,3 +118,46 @@ def test_release_through_the_factory_runs_the_cleanup_once(factory, monkeypatch)
     agent.shutdown()
     assert closed == [True]
     assert agent.runtime_status()["lifecycle"] == "stopped"
+
+
+def test_metric_history_is_bounded_and_its_cost_does_not_grow():
+    from src.agents.base.light_metric_store import LightMetricStore
+
+    store = LightMetricStore()
+    store.max_records_per_metric = 20
+    searches = []
+    original = store._memory.search
+    store._memory.search = lambda **kwargs: searches.append(1) or original(**kwargs)
+    for i in range(100):
+        store.record_value("latency", float(i), category="release")
+    assert len(searches) <= 1
+    kept = original(namespace="lm_metrics", key_prefix="values/release/latency/", limit=1000)
+    assert len(kept) == 20
+    assert sorted(entry.value for entry in kept) == [float(i) for i in range(80, 100)]
+
+
+def test_observability_calls_do_not_slow_down_as_reports_accumulate(factory):
+    import statistics
+    import time
+
+    agent = factory.create("observability", shared_memory=SharedMemory())
+    took = []
+    for _ in range(120):
+        start = time.perf_counter()
+        agent.execute({"task_name": "release"})
+        took.append(time.perf_counter() - start)
+    # Reports themselves grow to their configured window, so some increase is expected; the defect was a factor of about 30.
+    assert statistics.median(took[-20:]) < 8 * statistics.median(took[5:25])
+
+
+def test_two_spatial_agents_do_not_share_a_world(factory):
+    def sphere(entity_id):
+        return {"operation": "upsert_entity", "entity": {
+            "entity_id": entity_id, "position": [0, 0, 0], "geometry": {"type": "sphere", "center": [0, 0, 0], "radius": 1.0}}}
+
+    first = factory.create("spatial", config={"project": "one"})
+    second = factory.create("spatial", config={"project": "two"})
+    assert first is not second
+    first.perform_task(sphere("a"))
+    second.perform_task(sphere("b"))
+    assert second.perform_task({"operation": "collision_pairs"})["result"]["objects"] == 1

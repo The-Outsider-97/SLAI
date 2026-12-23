@@ -41,6 +41,15 @@ def _scan(path, found):
             found[(relative, node.func.attr)] += 1
 
 
+def checked_out(entry):
+    """False for an application kept in its own repository (a submodule) that this checkout does not contain."""
+    top, name = Path(entry.file).parts[:2]
+    return top != 'applications' or any((ROOT / top / name).glob('*.py'))
+
+
+HERE = [entry for entry in INVENTORY if checked_out(entry)]
+
+
 class PathInventoryTests(unittest.TestCase):
     def test_every_call_site_of_a_primitive_is_classified(self):
         classified = {(entry.file, entry.primitive) for entry in INVENTORY}
@@ -49,7 +58,7 @@ class PathInventoryTests(unittest.TestCase):
                                            '(a message must use the protected contract)')
 
     def test_the_inventory_names_no_path_that_no_longer_exists(self):
-        stale = sorted((entry.file, entry.primitive) for entry in INVENTORY if (entry.file, entry.primitive) not in call_sites())
+        stale = sorted((entry.file, entry.primitive) for entry in HERE if (entry.file, entry.primitive) not in call_sites())
         self.assertEqual(stale, [])
 
     def test_a_message_path_is_never_exempt(self):
@@ -71,7 +80,7 @@ class PathInventoryTests(unittest.TestCase):
         sites = call_sites()
         by_status = Counter(entry.status for entry in INVENTORY)
         self.assertEqual(sum(by_status.values()), len(INVENTORY))
-        self.assertEqual(len(sites), len(INVENTORY))
+        self.assertEqual(len(sites), len(HERE))
         print(f"\ncommunication paths: {len(INVENTORY)} classified of {len(sites)} call-site groups "
               f"({sum(sites.values())} calls); {dict(by_status)}")
 

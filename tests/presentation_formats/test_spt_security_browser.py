@@ -2,6 +2,10 @@
 
 from pathlib import Path
 
+import pytest
+
+pytest.importorskip("applications.spt.app", reason="applications/spt/app is not in this checkout")
+
 from test_spt_studio import browser, open_editor  # noqa: F401  (shared fixtures)
 from test_spt_templates_browser import local_app
 from applications.spt import share

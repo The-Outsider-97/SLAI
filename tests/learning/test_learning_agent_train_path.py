@@ -89,7 +89,7 @@ class TrainPath(unittest.TestCase):
     def test_train_cycles_summarises_real_updates_and_warns_when_there_were_none(self):
         for warmup, expect_trained in ((0, True), (999, False)):
             a, lr = make_agent(), _Learner(warmup=warmup)
-            a.max_episode_steps = 50; a.recovery_trigger_threshold = 99; a.retraining_interval = None
+            a.max_episode_steps = 50; a.max_train_seconds = 60.0; a.recovery_trigger_threshold = 99; a.retraining_interval = None
             a._select_strategy = lambda s, m: ("dqn", lr, {}); a._record_shared_memory = lambda *args: None
             a._performance_trend = lambda: 0.0; a.recovery_system = mock.MagicMock()
             from datetime import timedelta

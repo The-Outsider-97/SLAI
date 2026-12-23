@@ -307,7 +307,13 @@ class ObservabilityAgent(BaseAgent):
 
         recent_reports = self._sm_get(self.sm_keys["recent_reports"], default=[]) or []
         recent_reports = [dict(item) for item in recent_reports if isinstance(item, Mapping)]
-        recent_reports.append(dict(report))
+        # Full reports stay under latest_report (with its versions); this list is an index, not a second copy of each of them.
+        incident = self._mapping(report.get("incident"))
+        recent_reports.append({
+            **{key: report.get(key) for key in ("trace_id", "timestamp_ms", "started_at_ms", "status", "incident_level")},
+            "incident_id": report.get("incident_id") or incident.get("incident_id"),
+            "pipeline_error_count": len(self._sequence(report.get("pipeline_errors"))),
+        })
         if len(recent_reports) > self.max_recent_reports:
             recent_reports = recent_reports[-self.max_recent_reports :]
         self.shared_memory.set(self.sm_keys["recent_reports"], recent_reports)

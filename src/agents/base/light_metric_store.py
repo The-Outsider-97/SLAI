@@ -186,6 +186,7 @@ class LightMetricStore:
         self._active_sessions: Dict[Tuple[str, str], ActiveMetricSession] = {}
         self._history: Deque[Dict[str, Any]] = deque(maxlen=self.max_history_size)
         self._metric_units: Dict[Tuple[str, str, str], Optional[str]] = {}
+        self._metric_keys: Dict[str, Deque[str]] = {}       # record keys per metric, oldest first
         self._writes = 0
         self._reads = 0
         self._starts = 0
@@ -292,16 +293,25 @@ class LightMetricStore:
         )
     
         # Enforce max_records_per_metric by pruning oldest entries for this metric
-        self._prune_oldest_records(bucket_name, normalized_category, normalized_metric)
+        self._prune_oldest_records(bucket_name, normalized_category, normalized_metric, newest=key)
     
         self._writes += 1
         self._history_append("record_metric", metric_type=metric_type, metric_name=normalized_metric,
                              category=normalized_category, value=record.value, unit=record.unit)
         return record
 
-    def _prune_oldest_records(self, metric_type: str, category: str, metric_name: str) -> None:
-        """Delete oldest records when the count exceeds max_records_per_metric."""
+    def _prune_oldest_records(self, metric_type: str, category: str, metric_name: str, *, newest: str) -> None:
+        """Delete oldest records when the count exceeds max_records_per_metric.
+
+        The keys of each metric are remembered in order, so a write does not copy the metric's whole history to count it.
+        """
         prefix = f"{metric_type}/{category}/{metric_name}/"
+        known = self._metric_keys.get(prefix)
+        if known is not None:
+            known.append(newest)
+            while len(known) > self.max_records_per_metric:
+                self._memory.delete(known.popleft(), namespace="lm_metrics")
+            return
         # Retrieve all entries (or just keys) for this metric
         entries = self._memory.search(
             namespace="lm_metrics",
@@ -310,15 +320,11 @@ class LightMetricStore:
             # include_expired=False because we only prune active records
             limit=self.max_records_per_metric + 10  # get a few extra to decide what to delete
         )
-        if len(entries) <= self.max_records_per_metric:
-            return
-
         # Entries are already sorted by key (timestamp) if we rely on BaseMemory's natural order?
         # BaseMemory.search does not guarantee order, so we sort by key which contains timestamp.
-        entries.sort(key=lambda e: e.key)
-        to_delete = entries[:-self.max_records_per_metric]
-        for entry in to_delete:
-            self._memory.delete(entry.key, namespace="lm_metrics")
+        known = self._metric_keys[prefix] = deque(sorted(entry.key for entry in entries))
+        while len(known) > self.max_records_per_metric:
+            self._memory.delete(known.popleft(), namespace="lm_metrics")
     
     def _current_rss_bytes(self) -> int:
         return int(self._process.memory_info().rss)
@@ -791,7 +797,8 @@ class LightMetricStore:
         normalized_category = self._normalize_category(category)
         removed = 0
         with self._lock:
-            types_to_clear = [self._bucket_name_for_metric_type(metric_type)] if metric_type else list(self._SUPPORTED_METRIC_TYPES)
+            self._metric_keys.clear()
+            types_to_clear = [self._bucket_name_for_metric_type(kind) for kind in ([metric_type] if metric_type else self._SUPPORTED_METRIC_TYPES)]
             for mt in types_to_clear:
                 prefix = f"{mt}/{normalized_category}/{normalized_metric}/"
                 entries = self._memory.search(namespace="lm_metrics", key_prefix=prefix,
@@ -809,6 +816,7 @@ class LightMetricStore:
     
     def clear(self, *, category: Optional[str] = None) -> Dict[str, int]:
         with self._lock:
+            self._metric_keys.clear()
             removed = {"records": 0, "active_sessions": 0}
             if category is None:
                 # Delete entire namespace in BaseMemory

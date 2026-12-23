@@ -35,6 +35,7 @@ from .spatial import (
     GeometryKind,
     RelationKind,
     SpatialBounds,
+    SpatialMemory,
     SpatialCompute,
     SpatialEntity,
     SpatialIndex,
@@ -105,13 +106,15 @@ class SpatialAgent(BaseAgent):
 
         self._load_agent_config()
 
-        # Shared subsystem composition. SpatialQueries creates a coherent query,
-        # index and relation view; SpatialCompute uses the subsystem-owned
-        # default state and its own public transform/collision façades.
-        self.queries = SpatialQueries()
+        # Subsystem composition. SpatialQueries creates a coherent query, index and
+        # relation view; SpatialCompute works on the same world.
+        # The world belongs to this agent: with the process-wide default memory, two agents (two projects, two factory scopes)
+        # saw and collided with each other's entities.
+        world = SpatialMemory()
+        self.queries = SpatialQueries(memory=world)
         self.index: SpatialIndex = self.queries.index
         self.relations: SpatialRelations = self.queries.relations
-        self.compute = SpatialCompute()
+        self.compute = SpatialCompute(memory=world)
         self.mapping = SpatialMapping()
 
         self._relation_handlers: dict[str, Callable[..., bool]] = {

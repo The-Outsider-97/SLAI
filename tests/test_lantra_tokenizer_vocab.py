@@ -18,6 +18,8 @@ EXTENDED_ADDED = 10_000_000
 
 
 def _trainer():
+    if not (ROOT / "train_lantra.py").is_file():
+        raise unittest.SkipTest("train_lantra.py is kept on the training machine and is not in this checkout")
     import train_lantra
     return train_lantra
 

@@ -64,16 +64,20 @@ The [runtime lifecycle](src/agents/runtime_contracts.py) distinguishes initializ
 
 ## Agents and capabilities
 
-The [default factory specifications](src/agents/agent_factory.py) register **27 agent types**. The following table describes their primary responsibilities; it does not assert that every optional dependency or trained checkpoint is present at runtime.
+The [default factory specifications](src/agents/agent_factory.py) register **35 agent types**. The following table describes their primary responsibilities; it does not assert that every optional dependency or trained checkpoint is present at runtime.
 
 | Agent | Primary responsibility |
 | --- | --- |
 | [Adaptive](src/agents/adaptive_agent.py) | Adaptation strategies, parameter tuning, and recovery-policy selection. |
 | [Alignment](src/agents/alignment_agent.py) | Alignment assessments, fairness analysis, and value-related constraints. |
+| [Animation](src/agents/animation_agent.py) | Timeline and keyframe evaluation, interpolation, kinematics, and motion generation. |
 | [Browser](src/agents/browser_agent.py) | Browser operations, content acquisition, and controlled web workflows. |
 | [Collaborative](src/agents/collaborative_agent.py) | Task contracts, policy-aware coordination, delegation, and shared-memory operations. |
 | [Evaluation](src/agents/evaluation_agent.py) | Evaluation workflows, performance assessment, and structured result reporting. |
 | [Execution](src/agents/execution_agent.py) | Validated task and action dispatch, scheduling integration, and recovery. |
+| [Experimentation](src/agents/experimentation_agent.py) | Preregistered experiment design, randomization, analysis, and validity checks. |
+| [Financial](src/agents/financial_agent.py) | Decimal-exact financial analysis; no payment or trade execution. |
+| [Governance](src/agents/governance_agent.py) | Processing authorization, approvals, evidence, and the gate every agent call passes through. |
 | [Handler](src/agents/handler_agent.py) | Failure normalization, retry/escalation handling, and recovery coordination. |
 | [Knowledge](src/agents/knowledge_agent.py) | Retrieval, relevance assessment, ontologies, and knowledge synchronization. |
 | [Language](src/agents/language_agent.py) | Linguistic analysis, semantic interpretation, generation, and dialogue context. |
@@ -95,6 +99,7 @@ The [default factory specifications](src/agents/agent_factory.py) register **27 
 | [Reasoning](src/agents/reasoning_agent.py) | Rule-based and probabilistic inference with inspectable reasoning results. |
 | [Safety](src/agents/safety_agent.py) | Action-risk checks, security assessments, and compliance-related decisions. |
 | [Simulation](src/agents/simulation_agent.py) | Scenario execution, supplied-model rollouts, and sensitivity analysis. |
+| [Software](src/agents/software_agent.py) | Program analysis and unapplied patch or refactoring proposals. |
 | [Spatial](src/agents/spatial_agent.py) | Spatial entities, coordinate frames, geometry, and map-related queries. |
 | [STEM](src/agents/stem_agent.py) | Mathematical, scientific, and engineering computations. |
 | [Verification](src/agents/verification_agent.py) | Formal contracts, constrained checks, and model-verification workflows. |
@@ -186,6 +191,15 @@ finally:
 ```
 
 Constructing and executing a specialist may require further packages, configurations, or model assets. Use its [subsystem documentation](src/agents/README.md) for the request contract rather than assuming that every agent accepts arbitrary text.
+
+### What an agent needs, and whether it can start
+
+```python
+for name, row in factory.capability_matrix().items():
+    print(name, row["availability"], row["requires"])
+```
+
+This reads declarations only; it starts nothing. An agent with a missing Python package is refused with the name of the package. Without `SLAI_GOVERNANCE_MASTER_KEY` (at least 32 characters) the Governance gate runs in degraded mode: it is installed and records, but cannot sign identities, approvals or evidence.
 
 ### Model sources and configuration
 

@@ -1,9 +1,9 @@
-"""Process-wide hooks installed by one test module must not decide what the next module sees.
+"""Process-wide hooks installed by one test must not decide what the next one sees.
 
 Starting the Governance Agent (which ``AgentFactory`` does on its own) installs the agent gate, the effect boundary and the
 delegation authoriser for the whole process, and a communication host installs its runtime the same way. That is correct in
-production. In one pytest process it made results depend on which modules ran earlier, so every module starts and ends with the
-hooks that were installed before it.
+production. In one pytest process it made results depend on which tests ran earlier, so every test class (and every test
+function outside a class) starts and ends with the hooks that were installed before it.
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import pytest
 os.environ.setdefault("MPLBACKEND", "Agg")
 
 
-@pytest.fixture(scope="module", autouse=True)
+@pytest.fixture(scope="class", autouse=True)
 def _process_wide_hooks_do_not_leak():
     from src.agents.governance import agent_gate, delegation_guard, effect_boundary
     from src.communication import communication_manager
@@ -25,3 +25,14 @@ def _process_wide_hooks_do_not_leak():
     yield
     for (module, name), value in zip(hooks, before):
         setattr(module, name, value)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _shared_memory_starts_empty():
+    """``SharedMemory`` is one store per process, so agents of an earlier module would hand their entities to this one."""
+    from src.agents.collaborative.shared_memory import SharedMemory
+
+    memory = SharedMemory._instance
+    if memory is not None and not memory._closed:
+        memory.clear_all()
+    yield

@@ -87,6 +87,8 @@ class DecoderSmoke(TransformerFixture):
 
 class BatchedTrainerSmoke(TransformerFixture):
     def setUp(self):
+        if not (ROOT / "train_lantra.py").is_file():
+            self.skipTest("train_lantra.py is kept on the training machine and is not in this checkout")
         super().setUp()
         import train_lantra as t
 
