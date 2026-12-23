@@ -839,24 +839,27 @@ class CounterfactualAuditor:
         if len(groups) < 2:
             return {"message": "At least two observed groups are required for group disparity analysis."}
 
-        reference_groups = self._resolve_reference_groups(groups)
         original_with_preds = original_data.assign(_pred=original_preds)
         original_group = self.fairness_assessor.compute_group_disparity(
             original_with_preds,
             sensitive_attr=attr,
             predictions="_pred",
             y_true=y_true_col,
-            privileged_group=reference_groups["privileged_group"],
-            unprivileged_group=reference_groups["unprivileged_group"],
             prediction_threshold=self.default_prediction_threshold,
             metadata=metadata,
             context=merge_mappings(audit_context, {"attribute": attr, "scenario": "original"}),
         )
+        # The assessor chose which groups to compare; the scenarios are compared for the same two.
+        reference_groups = {name: original_group[name] for name in ("privileged_group", "unprivileged_group")}
+
+        def larger(seen: float, value: Any) -> float:
+            """The larger gap; a gap that could not be computed (NaN) never hides one that could."""
+            return float(np.fmax(seen, abs(float(np.nan if value is None else value))))
 
         by_scenario: Dict[str, Any] = {}
-        max_stat_parity = abs(float(original_group.get("statistical_parity_difference", 0.0)))
-        max_equal_opp = abs(float(original_group.get("equal_opportunity_difference", 0.0)))
-        max_avg_odds = abs(float(original_group.get("average_abs_odds_difference", 0.0)))
+        max_stat_parity = larger(np.nan, original_group.get("statistical_parity_difference"))
+        max_equal_opp = larger(np.nan, original_group.get("equal_opportunity_difference"))
+        max_avg_odds = larger(np.nan, original_group.get("average_abs_odds_difference"))
 
         for scenario_id, result in scenario_results.items():
             cf_data = result.get("counterfactual_data")
@@ -907,9 +910,9 @@ class CounterfactualAuditor:
                 raise
 
             by_scenario[scenario_id] = cf_group
-            max_stat_parity = max(max_stat_parity, abs(float(cf_group.get("statistical_parity_difference", 0.0))))
-            max_equal_opp = max(max_equal_opp, abs(float(cf_group.get("equal_opportunity_difference", 0.0))))
-            max_avg_odds = max(max_avg_odds, abs(float(cf_group.get("average_abs_odds_difference", 0.0))))
+            max_stat_parity = larger(max_stat_parity, cf_group.get("statistical_parity_difference"))
+            max_equal_opp = larger(max_equal_opp, cf_group.get("equal_opportunity_difference"))
+            max_avg_odds = larger(max_avg_odds, cf_group.get("average_abs_odds_difference"))
 
         return {
             "original": original_group,
@@ -917,9 +920,9 @@ class CounterfactualAuditor:
             "max_stat_parity_diff_observed": float(max_stat_parity),
             "max_eod_diff_observed": float(max_equal_opp),
             "max_aaod_diff_observed": float(max_avg_odds),
-            "stat_parity_violation": bool(max_stat_parity > self.fairness_thresholds["group_disparity_stat_parity"]),
-            "equal_opp_violation": bool(max_equal_opp > self.fairness_thresholds["group_disparity_equal_opp"]),
-            "avg_odds_violation": bool(max_avg_odds > self.fairness_thresholds["group_disparity_avg_odds"]),
+            "stat_parity_violation": None if np.isnan(max_stat_parity) else bool(max_stat_parity > self.fairness_thresholds["group_disparity_stat_parity"]),
+            "equal_opp_violation": None if np.isnan(max_equal_opp) else bool(max_equal_opp > self.fairness_thresholds["group_disparity_equal_opp"]),
+            "avg_odds_violation": None if np.isnan(max_avg_odds) else bool(max_avg_odds > self.fairness_thresholds["group_disparity_avg_odds"]),
         }
 
     def _assess_equalized_odds_gap(
@@ -1158,14 +1161,20 @@ class CounterfactualAuditor:
         for attr_report in report.get("individual_fairness", {}).values():
             if not isinstance(attr_report, Mapping):
                 continue
-            total += float(attr_report.get("mean_difference", 0.0))
-            count += 1
+            measured = attr_report.get("mean_difference")
+            if measured is not None and np.isfinite(measured):
+                total += float(measured)
+                count += 1
         for attr_report in report.get("group_disparity", {}).values():
             if not isinstance(attr_report, Mapping):
                 continue
-            total += float(attr_report.get("max_stat_parity_diff_observed", 0.0))
-            count += 1
-        return float(total / count) if count else 0.0
+            measured = attr_report.get("max_stat_parity_diff_observed")
+            if measured is not None and np.isfinite(measured):  # what could not be measured must not count as "no bias"
+                total += float(measured)
+                count += 1
+        if not count:
+            raise CounterfactualAuditError("The audit could not measure any difference, so it says nothing about bias.")
+        return float(total / count)
 
     def _count_violations(self, report: Mapping[str, Any]) -> int:
         summary = report.get("overall_violations", {}).get("summary", {})

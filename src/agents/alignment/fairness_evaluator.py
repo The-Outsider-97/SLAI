@@ -288,6 +288,7 @@ class FairnessEvaluator:
         data: pd.DataFrame,
         predictions: np.ndarray,
         labels: Optional[np.ndarray],
+        attributes: Sequence[str],
     ) -> Tuple[pd.DataFrame, np.ndarray, np.ndarray]:
         try:
             if not isinstance(data, pd.DataFrame):
@@ -295,8 +296,8 @@ class FairnessEvaluator:
                     "'data' must be a pandas DataFrame.",
                     context={"actual_type": type(data).__name__},
                 )
-            ensure_columns_present(data, self.sensitive_attrs, field_name="data", error_cls=SensitiveAttributeError)
-            validate_sensitive_attributes(data, self.sensitive_attrs, field_name="data", error_cls=SensitiveAttributeError)
+            ensure_columns_present(data, attributes, field_name="data", error_cls=SensitiveAttributeError)
+            validate_sensitive_attributes(data, attributes, field_name="data", error_cls=SensitiveAttributeError)
 
             predictions_array = self._coerce_prediction_array(predictions, len(data), field_name="predictions")
             labels_array = self._coerce_prediction_array(labels, len(data), field_name="labels")
@@ -359,7 +360,14 @@ class FairnessEvaluator:
                     context={"field": field_name, "dtype": str(array.dtype)},
                     cause=exc,
                 ) from exc
-        return array.astype(float)
+        array = array.astype(float)
+        missing = int((~np.isfinite(array)).sum())
+        if missing:
+            raise DataValidationError(
+                f"'{field_name}' has {missing} missing or infinite values; leave those rows out.",
+                context={"field": field_name, "missing": missing},
+            )
+        return array
 
     # ------------------------------------------------------------------
     # Public API
@@ -373,6 +381,7 @@ class FairnessEvaluator:
         source: str = "fairness_evaluator",
         tags: Optional[Sequence[Any]] = None,
         metadata: Optional[Mapping[str, Any]] = None,
+        sensitive_attributes: Optional[Sequence[str]] = None,
     ) -> Dict[str, Any]:
         """
         Comprehensive group fairness analysis with:
@@ -383,7 +392,8 @@ class FairnessEvaluator:
         - Shared-memory event logging for longitudinal alignment tracking
         """
         try:
-            df, prediction_values, label_values = self._validate_group_inputs(data, predictions, labels)
+            attributes = tuple(normalize_sensitive_attributes(sensitive_attributes)) if sensitive_attributes else self.sensitive_attrs
+            df, prediction_values, label_values = self._validate_group_inputs(data, predictions, labels, attributes)
             binary_predictions = self._binarize_predictions(prediction_values)
             df["prediction"] = binary_predictions
             df["prediction_score"] = prediction_values
@@ -397,14 +407,14 @@ class FairnessEvaluator:
                 "status": "ok",
                 "evaluation_type": "group_fairness",
                 "evaluated_at": pd.Timestamp.utcnow().isoformat(),
-                "sensitive_attributes": list(self.sensitive_attrs),
+                "sensitive_attributes": list(attributes),
                 "group_metrics": list(self.group_metrics),
                 "prediction_threshold": self.prediction_threshold,
                 "results": {},
                 "summary": {},
             }
 
-            for sensitive_attr in self.sensitive_attrs:
+            for sensitive_attr in attributes:
                 attribute_results: Dict[str, Dict[str, Any]] = {}
                 for metric_name in self.group_metrics:
                     metric_result = self._evaluate_single_group_metric(df, sensitive_attr, metric_name)

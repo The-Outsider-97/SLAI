@@ -240,7 +240,7 @@ fairness_metrics:
   log_distributions: false
   distribution_sample_cap: 256
   missing_group_policy: skip        # skip, error
-  privileged_group_policy: infer_sorted
+  privileged_group_policy: highest_selection_rate   # highest_selection_rate, infer_sorted (alphabetical), first_seen
   sensitive_attributes_override: []
 
 

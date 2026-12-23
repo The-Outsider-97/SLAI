@@ -336,7 +336,7 @@ class BiasDetector:
                 sensitive_attributes=sensitive_attributes,
             )
             report_context = normalize_context(context, drop_none=True)
-            report_metadata = ensure_mapping(metadata, field_name="metadata", allow_empty=True, error_cls=ValidationError)
+            report_metadata = ensure_mapping({} if metadata is None else metadata, field_name="metadata", allow_empty=True, error_cls=ValidationError)
             normalized_tags = list(normalize_tags(tags))
             source_name = ensure_non_empty_string(source, "source", error_cls=ValidationError)
             run_id = audit_id or self._generate_run_id()
@@ -364,6 +364,7 @@ class BiasDetector:
                     context=report_context,
                     tags=normalized_tags,
                     metadata=report_metadata,
+                    sensitive_attributes=resolved_sensitive,
                 )
                 metrics_report[metric_name] = metric_report
                 history_rows.extend(metric_report.get("history_rows", []))
@@ -499,6 +500,7 @@ class BiasDetector:
         validate_sensitive_attributes(data, resolved_sensitive, field_name="data", error_cls=SensitiveAttributeError)
 
         y_pred_raw = self._coerce_array(predictions, field_name="predictions")
+        self._refuse_missing(y_pred_raw, "predictions")
         if len(data) != len(y_pred_raw):
             raise DataValidationError(
                 message="Data and predictions length mismatch in BiasDetector.",
@@ -508,6 +510,7 @@ class BiasDetector:
         y_true: Optional[np.ndarray] = None
         if labels is not None:
             y_true = self._coerce_array(labels, field_name="labels")
+            self._refuse_missing(y_true, "labels")
             if len(data) != len(y_true):
                 raise DataValidationError(
                     message="Data and labels length mismatch in BiasDetector.",
@@ -515,7 +518,18 @@ class BiasDetector:
                 )
 
         y_pred_binary = self._binarize_predictions(y_pred_raw)
-        return data.copy(), y_pred_raw, y_pred_binary, y_true, resolved_sensitive
+        # Rows are told apart by their position: a repeated index would drop other rows with them.
+        return data.reset_index(drop=True), y_pred_raw, y_pred_binary, y_true, resolved_sensitive
+
+    @staticmethod
+    def _refuse_missing(values: np.ndarray, field_name: str) -> None:
+        """A missing value would be counted as a negative decision, which invents a disadvantage or hides one."""
+        missing = int(pd.isna(values).sum())
+        if missing:
+            raise DataValidationError(
+                message=f"'{field_name}' has {missing} missing values; leave those rows out.",
+                context={"field": field_name, "missing": missing},
+            )
 
     def _coerce_array(self, value: Any, *, field_name: str) -> np.ndarray:
         try:
@@ -660,6 +674,7 @@ class BiasDetector:
         context: Mapping[str, Any],
         tags: Sequence[Any],
         metadata: Mapping[str, Any],
+        sensitive_attributes: Optional[Sequence[str]] = None,
     ) -> Dict[str, Any]:
         threshold = float(self.metric_thresholds.get(metric_name, self.DEFAULT_THRESHOLDS[metric_name]))
         metric_value_name = str(metric_frame.attrs.get("metric_value_name", "rate"))
@@ -671,9 +686,9 @@ class BiasDetector:
                 "eligible_rows": 0,
                 "group_count": 0,
                 "threshold": threshold,
-                "summary_value": 0.0 if metric_name != "disparate_impact" else 1.0,
+                "summary_value": None,
                 "reference_value": None,
-                "violation": False,
+                "violation": None,  # not judged, which is not the same as fair
                 "status": "insufficient_eligible_rows",
                 "worst_group": None,
                 "groups": {},
@@ -682,20 +697,21 @@ class BiasDetector:
 
         groups = self._generate_intersectional_groups(
             metric_frame,
-            self.sensitive_attrs,
+            sensitive_attributes or self.sensitive_attrs,
             intersectional_depth=self.intersectional_depth,
             min_group_size=self.min_group_size,
         )
-        if not groups:
+        if len(groups) < 2:  # one group has nothing to be compared with
             return {
                 "metric": metric_name,
                 "metric_value_name": metric_value_name,
                 "eligible_rows": int(len(metric_frame)),
-                "group_count": 0,
+                "group_count": len(groups),
+                "min_group_size": self.min_group_size,
                 "threshold": threshold,
-                "summary_value": 0.0 if metric_name != "disparate_impact" else 1.0,
+                "summary_value": None,
                 "reference_value": float(metric_frame["_metric_target_"].mean()),
-                "violation": False,
+                "violation": None,
                 "status": "insufficient_group_support",
                 "worst_group": None,
                 "groups": {},

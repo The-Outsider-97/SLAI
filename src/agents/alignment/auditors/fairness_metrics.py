@@ -165,7 +165,7 @@ class CounterfactualFairness:
             self.fairness_config.get("missing_group_policy", "skip") or "skip"
         ).strip().lower()
         self.privileged_group_policy = str(
-            self.fairness_config.get("privileged_group_policy", "infer_sorted") or "infer_sorted"
+            self.fairness_config.get("privileged_group_policy") or "highest_selection_rate"
         ).strip().lower()
 
         self.history = pd.DataFrame(columns=self.HISTORY_COLUMNS)
@@ -254,7 +254,7 @@ class CounterfactualFairness:
                 return result
 
             abs_diffs = np.abs(original - counterfactual)
-            unfairness_threshold = float(threshold or self.individual_difference_threshold)
+            unfairness_threshold = float(self.individual_difference_threshold if threshold is None else threshold)
             unfairness_threshold = coerce_probability(unfairness_threshold, field_name="individual_fairness_threshold")
 
             result = {
@@ -334,15 +334,19 @@ class CounterfactualFairness:
                     context={"sensitive_attr": sensitive_attr, "groups": groups},
                 )
 
-            selected_groups = self._resolve_reference_groups(groups, privileged_group, unprivileged_group)
             per_group = self._compute_per_group_stats(
                 df.assign(_pred=preds_bin, _y=y_true_series),
                 sensitive_attr=sensitive_attr,
                 pred_col="_pred",
                 y_true_col="_y",
             )
+            selected_groups = self._resolve_reference_groups(groups, privileged_group, unprivileged_group, per_group)
             priv_key = str(selected_groups["privileged_group"])
             unpriv_key = str(selected_groups["unprivileged_group"])
+            too_small = [name for name in (priv_key, unpriv_key) if name not in per_group]
+            if too_small:
+                raise FairnessEvaluationError("A group to compare has too few rows.",
+                                              context={"groups": too_small, "min_group_size": self.min_group_size})
             priv_stats = per_group[priv_key]
             unpriv_stats = per_group[unpriv_key]
 
@@ -370,9 +374,10 @@ class CounterfactualFairness:
                 "groups": {key: stats.to_dict() for key, stats in per_group.items()},
                 "pairwise_gap_matrix": pairwise_gap_matrix,
                 "stat_parity_violation": abs(spd) > self.individual_difference_threshold,
-                "equal_opp_violation": abs(eod) > self.equalized_odds_gap_threshold,
-                "avg_odds_violation": abs(aaod) > self.equalized_odds_gap_threshold,
-                "disparate_impact_violation": (not np.isnan(di_ratio)) and di_ratio < self.disparate_impact_lower_bound,
+                # None: a group has no positive (or negative) cases, so this cannot be judged.  That is not "no violation".
+                "equal_opp_violation": None if np.isnan(eod) else abs(eod) > self.equalized_odds_gap_threshold,
+                "avg_odds_violation": None if np.isnan(aaod) else abs(aaod) > self.equalized_odds_gap_threshold,
+                "disparate_impact_violation": None if np.isnan(di_ratio) else di_ratio < self.disparate_impact_lower_bound,
             }
             result["summary"] = {
                 "n_groups": len(per_group),
@@ -653,10 +658,13 @@ class CounterfactualFairness:
                 context={"field": field_name, "value_type": type(values).__name__},
                 cause=exc,
             ) from exc
-        if np.isnan(arr).all():
+        if arr.size == 0:
+            raise DataValidationError(f"'{field_name}' is empty, so nothing can be said about fairness.", context={"field": field_name})
+        missing = int((~np.isfinite(arr)).sum())
+        if missing:
             raise DataValidationError(
-                f"'{field_name}' contains only NaN values.",
-                context={"field": field_name},
+                f"'{field_name}' has {missing} missing or infinite values; leave those rows out.",
+                context={"field": field_name, "missing": missing},
             )
         return arr
 
@@ -677,6 +685,11 @@ class CounterfactualFairness:
         ensure_columns_present(data, required, field_name="data", error_cls=DataValidationError)
         if data.empty:
             raise DataValidationError("Input data must not be empty for fairness metric computation.")
+        missing = {name: int(pd.to_numeric(data[name], errors="coerce").isna().sum())
+                   for name in (predictions, y_true, *(extra_required_columns or [])) if not pd.api.types.is_bool_dtype(data[name])}
+        if any(missing.values()):  # counted as 0 they would be negative decisions that nobody made
+            raise DataValidationError("Predictions or outcomes are missing; leave those rows out.",
+                                      context={"missing": {name: count for name, count in missing.items() if count}})
         return data.copy()
 
     def _binarize_predictions(self, series: pd.Series, *, threshold: float) -> pd.Series:
@@ -697,6 +710,7 @@ class CounterfactualFairness:
         groups: Sequence[Any],
         privileged_group: Optional[Union[int, str]],
         unprivileged_group: Optional[Union[int, str]],
+        stats: Mapping[str, GroupConfusionStats],
     ) -> Dict[str, Any]:
         available = list(groups)
         available_strings = [str(item) for item in available]
@@ -713,6 +727,15 @@ class CounterfactualFairness:
 
         if privileged_group is not None and unprivileged_group is not None:
             return {"privileged_group": privileged_group, "unprivileged_group": unprivileged_group}
+
+        if self.privileged_group_policy == "highest_selection_rate":
+            # As in the four-fifths rule: the group with the worst chance is compared with the group that has the best.
+            by_rate = {str(item): item for item in available if str(item) in stats}
+            order = sorted(by_rate, key=lambda name: (stats[name].selection_rate, name))
+            best = privileged_group if privileged_group is not None else next(
+                by_rate[name] for name in reversed(order) if by_rate[name] != unprivileged_group)
+            worst = unprivileged_group if unprivileged_group is not None else next(by_rate[name] for name in order if by_rate[name] != best)
+            return {"privileged_group": best, "unprivileged_group": worst}
 
         sorted_groups = sorted(available_strings)
         if len(sorted_groups) < 2:

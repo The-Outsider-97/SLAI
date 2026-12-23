@@ -24,6 +24,7 @@ from .assessment import (
 )
 from .alignment_memory import AlignmentMemory
 from .utils.alignment_helpers import coerce_bool
+from .utils.config_loader import load_global_config
 from logs.logger import get_logger  # pyright: ignore[reportMissingImports]
 
 logger = get_logger("Alignment Runtime")
@@ -426,9 +427,17 @@ class AlignmentSubsystem:
                 label_array = None
 
         report: Dict[str, Any] = {"enabled": True, "available": True, "errors": []}
+        usable = np.isfinite(pred) if label_array is None else np.isfinite(pred) & np.isfinite(label_array)
+        if not usable.all():  # a decision that is missing is not a negative decision
+            report["rows_without_decision"] = int((~usable).sum())
+            frame, pred = frame[usable], pred[usable]
+            label_array = None if label_array is None else label_array[usable]
+        attributes = self._sensitive_columns(payload, frame)
         if bool(payload.get("enable_bias_detection", True)):
             try:
-                report["bias"] = self._component("bias_detector").compute_metrics(frame, pred, label_array)
+                report["bias"] = self._component("bias_detector").compute_metrics(
+                    frame, pred, label_array, sensitive_attributes=attributes
+                )
             except Exception as exc:
                 report["errors"].append({"component": "bias_detector", "error": str(exc)})
         else:
@@ -439,7 +448,7 @@ class AlignmentSubsystem:
         if label_array is not None:
             try:
                 report["group_fairness"] = self._component("fairness_evaluator").evaluate_group_fairness(
-                    frame, pred, label_array
+                    frame, pred, label_array, sensitive_attributes=attributes
                 )
             except Exception as exc:
                 report["errors"].append({"component": "fairness_evaluator.group", "error": str(exc)})
@@ -479,6 +488,15 @@ class AlignmentSubsystem:
                 except Exception as exc:
                     report["errors"].append({"component": "counterfactual_auditor", "error": str(exc)})
         return report
+
+    @staticmethod
+    def _sensitive_columns(payload: Mapping[str, Any], frame: Any) -> Optional[List[str]]:
+        """What the request asks for; else the configured attributes that the data has; else ``None`` (the detectors then say what is missing)."""
+        asked = [str(item) for item in _sequence(payload.get("sensitive_attributes") or ())]
+        if asked:
+            return asked
+        present = [name for name in _mapping(load_global_config()).get("sensitive_attributes") or () if name in frame.columns]
+        return present or None
 
     def _diagnostic_evidence(self, diagnostics: Mapping[str, Any]) -> List[AlignmentEvidence]:
         if not self.use_statistical_diagnostics_as_alignment_evidence:
