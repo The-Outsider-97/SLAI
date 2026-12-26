@@ -151,6 +151,36 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(target.read_bytes(), b"saved")
         self.assertEqual(sorted(p.name for p in self.dir.iterdir() if p.is_file()), ["fallback-False.txt", "fallback-True.txt"])
 
+    def test_a_failed_write_in_place_never_loses_both_versions(self) -> None:
+        import errno
+        from unittest import mock
+
+        target, old, new = self.dir / "work.sldc", b"the old version " * 500, b"THE NEW VERSION " * 500
+        real = storage._overwrite
+
+        def run(failures: int) -> storage.StorageError:
+            calls = []
+
+            def full(path, data):
+                calls.append(1)
+                if len(calls) <= failures:
+                    with open(path, "r+b") as out:                     # part of it is written, then the disk is full
+                        out.write(data[:100])
+                    raise OSError(errno.ENOSPC, "No space left on device")
+                real(path, data)
+            target.write_bytes(old)
+            with mock.patch("os.replace", side_effect=PermissionError(errno.EACCES, "held")), mock.patch("time.sleep"), \
+                    mock.patch.object(storage, "_overwrite", full), self.assertRaises(storage.StorageError) as caught:
+                storage.atomic_write(target, new)
+            self.assertEqual(caught.exception.reason, "disk_full")
+            return caught.exception
+
+        self.assertNotIn("kept", run(1).details)                       # the old version could be put back
+        self.assertEqual((target.read_bytes(), [p.name for p in self.dir.glob(".tmp-*")]), (old, []))
+        error = run(2)                                                 # it could not: the new version is kept whole, and named
+        self.assertEqual((self.dir / error.details["kept"]).read_bytes(), new)
+        self.assertIn(error.details["kept"], error.message)
+
     def test_atomic_write_json_is_stable(self) -> None:
         target = self.dir / "a.json"
         storage.atomic_write_json(target, {"b": 1, "a": "é"})

@@ -18,9 +18,10 @@ import re
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterator, Mapping
 
 from .errors import BadRequest, StorageError, classify_oserror
 
@@ -50,6 +51,42 @@ def handoff_dir(data_dir: Path) -> Path:
 _RETRIES = 5
 
 
+@contextmanager
+def file_lock(path: Path | str, *, timeout: float = 10.0) -> Iterator[None]:
+    """Hold an exclusive lock shared by every process (and thread) that uses the same ``path``, for a read-modify-write of a file
+    beside it. ``msvcrt`` on Windows, ``fcntl`` elsewhere; the system releases it if the process dies."""
+    path = Path(path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle = open(path, "a+b")
+    except OSError as exc:
+        raise classify_oserror(exc, "lock a file") from exc
+    with handle:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if time.monotonic() >= deadline:
+                    raise StorageError("Another SLAI window is still writing this file. Try again in a moment.") from exc
+                time.sleep(0.02)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+
+
 def atomic_write(path: Path | str, data: bytes, *, exclusive: bool = False) -> None:
     """Replace ``path`` with ``data`` without ever exposing a partial file. Raises :class:`StorageError` when nothing works.
 
@@ -62,7 +99,7 @@ def atomic_write(path: Path | str, data: bytes, *, exclusive: bool = False) -> N
         fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".tmp-", suffix=".tmp")
     except OSError as exc:
         raise classify_oserror(exc, "create a temporary file") from exc
-    claimed = False
+    claimed = keep = False
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
@@ -87,14 +124,22 @@ def atomic_write(path: Path | str, data: bytes, *, exclusive: bool = False) -> N
                 time.sleep(0.05 * (attempt + 1))
         # The rename will not work here (WinError 17 in a redirected AppData folder, a scanner holding the file...).
         # Write in place instead: not atomic, but the person's work is saved.
+        previous = path.read_bytes() if path.exists() and not claimed else None
         try:
-            with open(path, "wb") as out:
-                out.write(data)
-                out.flush()
-                os.fsync(out.fileno())
+            _overwrite(path, data)
             claimed = False
         except OSError as exc:
-            raise classify_oserror(last or exc, "save a file") from exc
+            error = classify_oserror(exc, "save a file")
+            error.details["rename"] = type(last).__name__
+            if previous is not None:
+                try:
+                    if path.read_bytes() != previous:
+                        _overwrite(path, previous)
+                except OSError:                                     # neither version is whole there: the new one is, in the temporary file
+                    keep = True
+                    error.details["kept"] = os.path.basename(tmp)
+                    error.message += f" The complete new version was kept beside it as {os.path.basename(tmp)}."
+            raise error from exc
     except OSError as exc:
         if isinstance(exc, (StorageError, FileExistsError)):
             raise
@@ -105,10 +150,20 @@ def atomic_write(path: Path | str, data: bytes, *, exclusive: bool = False) -> N
                 os.unlink(path)
             except OSError:
                 pass
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        if not keep:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def _overwrite(path: Path, data: bytes) -> None:
+    """Write ``data`` over ``path`` where it is. An existing file is not emptied first, so its space is reused on a full disk."""
+    with open(path, "r+b" if path.exists() else "wb") as out:
+        out.write(data)
+        out.truncate()
+        out.flush()
+        os.fsync(out.fileno())
 
 
 def atomic_write_text(path: Path | str, text: str) -> None:
