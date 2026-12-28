@@ -119,6 +119,15 @@ All of these rely on utilities and support modules in this directory.
 
 ---
 
+## The governance context
+
+A caller may add `governance_context` to a request; the central gate then always enforces its decision. The gate uses the context, the
+agent does not: `perform_task` receives the request without it. An agent that passes the context on to governed calls of its own declares
+`RECEIVES_GOVERNANCE_CONTEXT = True` (Control, Prediction, Experimentation and Negotiation do). Signed classification evidence in a
+context must cover exactly the rest of the request.
+
+`call_external` passes the gate for every action, as the Orchestrator does.
+
 ## The task envelope (`modules/task_envelope.py`)
 
 Every call to `BaseAgent.execute` runs as a task. A caller can add an envelope to its request; it is checked and removed before the agent sees the request:

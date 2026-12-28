@@ -11,6 +11,7 @@ from threading import RLock
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 from ..governance.effect_boundary import guard_effect
+from ..governance.regulatory_context import GrantError
 from ..governance.processing_context import GovernanceDenied
 from ..governance.reassessment import AuthorizationRevoked
 from .utils.config_loader import get_config_section, load_global_config
@@ -352,9 +353,28 @@ class OutOfProcessAgentProxy:
             operation=method,
         )
 
+    def _with_authorisation(self, serialised_payload: str, permit: Any) -> str:
+        """Production: give the worker process an authorisation it can redeem once. Its own governance decides from there on, so
+        an effect inside the worker is checked like one here and a revocation reaches it. Each attempt gets its own."""
+        from ..governance.agent_gate import installed_gate
+        from ..governance.enforcement_profile import production_active
+
+        gate = installed_gate()
+        if not production_active() or gate is None or permit is None or not permit.auth_id:
+            return serialised_payload  # observation, or nothing to hand over: a production worker then refuses
+        try:
+            handed = gate.core.hand_over(permit.auth_id, ttl=self.timeout_seconds)
+        except GrantError as exc:
+            raise SubprocessExecutionError(
+                "The authorisation cannot be handed to a worker process",
+                context={"agent": self.agent_type, "reason": exc.code}, component="out_of_process_agent", operation="hand_over",
+                cause=exc, retryable=False) from exc
+        return json.dumps({**json.loads(serialised_payload), "governance": handed}, default=self._json_default)
+
     def _run_once(self, method: str, serialised_payload: str, *, attempt: int) -> Dict[str, Any]:
         # Side-effect boundary: the worker process is spawned only under a still-valid authorisation (re-checked on every retry).
-        guard_effect("subprocess", f"{self.agent_type}.{method}")
+        permit = guard_effect("subprocess", f"{self.agent_type}.{method}")
+        serialised_payload = self._with_authorisation(serialised_payload, permit)
         try:
             completed = subprocess.run(
                 self._command(),
@@ -582,7 +602,7 @@ class OutOfProcessAgentProxy:
     # Backward-compatible proxy methods
     # ------------------------------------------------------------------
     def execute(self, *args: Any, **kwargs: Any) -> Any:
-        # The child process has no governance gate of its own: the parent-side proxy is where governance applies.
+        # Governance applies here, in the parent. Under the production profile the child redeems this authorisation and enforces it too.
         from ..base.modules.task_envelope import once, split_envelope, task_scope
         from ..governance.agent_gate import gate_after, governed_execution
 

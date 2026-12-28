@@ -46,7 +46,7 @@ from .base.light_metric_store import LightMetricStore
 from .base.failure_taxonomy import DEFAULT_FAILURE_TAXONOMY, FailureTaxonomy
 from .base.success_taxonomy import DEFAULT_SUCCESS_TAXONOMY, SuccessTaxonomy
 from .collaborative.shared_memory import SharedMemory
-from .governance.agent_gate import gate_after, governed_execution
+from .governance.agent_gate import gate_after, governed_execution, task_for_agent
 from .governance.delegation_guard import check_delegable
 from .runtime_contracts import *
 from checkpointing.checkpoint_manager import CheckpointManager # pyright: ignore[reportMissingImports]
@@ -1175,7 +1175,7 @@ class BaseAgent(abc.ABC):
             self.operational_state = "idle"
 
     def _execute_once(self, input_data: Any) -> Any:
-        return self.perform_task(input_data)
+        return self.perform_task(task_for_agent(self, input_data))
 
     def _after_successful_execution(self, result: Any, attempts: int, execution_id: str, *, recovered_by: Optional[str] = None) -> None:
         metrics = self.extract_performance_metrics(result)
@@ -1714,7 +1714,15 @@ class BaseAgent(abc.ABC):
             raise BaseStateError("agent_factory must be callable or expose create().", component=self.name)
         # Governed delegation (audit 4.6): only public, class-defined, authorised actions.
         action_method = check_delegable(module_agent, target_name=str(module), action=action, caller=self.name)
-        return action_method(**dict(params))
+        if action == "execute" and isinstance(module_agent, BaseAgent):
+            return action_method(**dict(params))  # execute() passes the gate itself
+        # Any other action would run outside a governed scope: same gate and release conditions as the Orchestrator applies.
+        name = factory.normalize_agent_type(module) if hasattr(factory, "normalize_agent_type") else str(module)
+        arguments = dict(params)
+        governed_input = arguments["task_data"] if len(arguments) == 1 and "task_data" in arguments else arguments
+        with governed_execution(name, governed_input) as decision:
+            call = {"task_data": task_for_agent(module_agent, governed_input)} if governed_input is not arguments else task_for_agent(module_agent, arguments)
+            return gate_after(name, governed_input, action_method(**call), decision)
 
     def process_command(self, command: str, context: MutableMapping[str, Any]) -> Dict[str, Any]:
         parts = command.split(" ", 1)

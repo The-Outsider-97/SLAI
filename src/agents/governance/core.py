@@ -24,13 +24,17 @@ from .human_oversight import OversightManager
 from .incident_registry import IncidentKind, IncidentRegistry
 from .lawful_basis import ConsentProvider, RestrictionProvider
 from .effect_boundary import EffectBoundary
+from .enforcement_profile import Posture, resolve_posture
 from .policy_engine import EEA, PolicyEngine, TransferPolicy
 from .conditions import ConditionManager
 from .reassessment import ChangeBus, Lease, ReassessmentEngine, ReassessmentReport
 from .policy_registry import CapabilityRegistry, PolicyRegistry
 from .processing_context import (
+    Confidentiality,
+    DataClass,
     Decision,
     GovernanceDenied,
+    Operation,
     ProcessingContext,
     ProcessingDecision,
     fingerprint,
@@ -188,13 +192,16 @@ class GovernanceCore:
         self._consent = consent
         self._restrictions = restrictions
         # ---- runtime reassessment and side-effect boundary (one shared change bus; no second source of truth)
-        self.enforcement_mode = str(cfg.get("agent_gate", {}).get("mode", "observe")) if isinstance(cfg.get("agent_gate"), Mapping) else "observe"
+        self.posture: Posture = resolve_posture(cfg)
+        self._enforcement_mode = self.posture.gate_mode
         self.changes = ChangeBus()
         self.reassessment = ReassessmentEngine(
             self.engine.evaluate, path=self.state_dir / "reassessment.db", backs_approval=self.oversight.backs,
-            lease_ttl=float(cfg.get("lease_ttl_seconds", 300.0)), max_leases=int(cfg.get("max_active_leases", 20000)), clock=clock)
+            lease_ttl=float(cfg.get("lease_ttl_seconds", 300.0)), max_leases=int(cfg.get("max_active_leases", 20000)), clock=clock,
+            on_foreign_change=self.changes.bump)
         self.changes.subscribe(self.reassessment.notify)
-        self.effects = EffectBoundary(self.reassessment, mode_provider=lambda: self.enforcement_mode, eea=EEA, conditions=self.conditions)
+        self.effects = EffectBoundary(self.reassessment, mode_provider=lambda: self.enforcement_mode, eea=EEA, conditions=self.conditions,
+                                      endpoints=cfg.get("effect_endpoints"), recorder=self._record)
         for source in (self.ledger, self.oversight, self.grants, self.policies, self.profiles, self.activities, self.classification, self.incidents,
                        self.conditions):
             source.on_change = self.changes.publish
@@ -203,10 +210,44 @@ class GovernanceCore:
             "CREATE TABLE IF NOT EXISTS decisions (seq INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL, "
             "fingerprint TEXT NOT NULL, decision TEXT NOT NULL, rules TEXT NOT NULL, policy_version TEXT NOT NULL, at REAL NOT NULL)"
         )
+        self._migrate_decisions()
         self._lock = RLock()
         self._closed = False
         # A ruleset change since the profiles were last classified is applied now, as a new recorded version (and a change event).
         self.migration_report["profiles_reclassified"] = self.reclassify_profiles() if self.key_configured else []
+
+    # ------------------------------------------------------------------ enforcement posture
+    @property
+    def enforcement_mode(self) -> str:
+        """``off`` | ``observe`` | ``enforce``: one value for the agent gate and the effect boundary."""
+        return self._enforcement_mode
+
+    @enforcement_mode.setter
+    def enforcement_mode(self, value: str) -> None:
+        if self.posture.production and value != "enforce":
+            raise PermissionError("the production profile does not allow enforcement to be weakened at run time")
+        self._enforcement_mode = value
+
+    def adopt_posture(self, posture: Posture) -> None:
+        """A core shared by several agents takes the strictest posture any of them was started with."""
+        if posture.production or not self.posture.production:
+            self.posture = posture
+            self._enforcement_mode = posture.gate_mode
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    def _migrate_decisions(self) -> None:
+        """Schema 2 records why (rule reasons), not only which rules. Checked inside the write transaction: processes share the file."""
+        self._decisions.execute("BEGIN IMMEDIATE")
+        try:
+            if "reasons" not in {row[1] for row in self._decisions.execute("PRAGMA table_info(decisions)")}:
+                self._decisions.execute("ALTER TABLE decisions ADD COLUMN reasons TEXT")
+        except BaseException:
+            self._decisions.execute("ROLLBACK")
+            raise
+        self._decisions.execute("COMMIT")
 
     def _system_admin(self) -> Any:
         """Short-lived internal identity for actions governance itself performs (bootstrap, ruleset re-classification)."""
@@ -307,6 +348,7 @@ class GovernanceCore:
         A caller at a trusted execution boundary may supply a failed precondition
         (rule id, reason). It can only make a decision more restrictive.
         """
+        since = self.reassessment.position()  # before any fact is read: see ReassessmentEngine.confirm
         extra: tuple = ()
         if coordination is not None:
             from .processing_context import RuleResult
@@ -334,13 +376,17 @@ class GovernanceCore:
         if decision.allowed:
             consumed = next((c.split(":", 1)[1] for c in decision.conditions if c.startswith("consume_approval:")), None)
             lease = self.reassessment.track(self.engine.resolve(ctx), decision, consumed_approval=consumed)
+            if not self.reassessment.confirm(lease, since):
+                decision = self._deny(ctx, decision, "GOV-RVK-16", "authorisation_revoked_while_being_decided")
+                self._record(decision)
+                return decision
             decision = dataclasses.replace(decision, authorization_id=lease.auth_id)
             self.conditions.bind(ctx, decision, lease.auth_id, now=self._clock())
         return decision
 
     def notify_change(self, kind: str, key: str, detail: str = "") -> ReassessmentReport:
         """Announce a material change that no component announces by itself (key formats: see ``reassessment.dependency_keys``)."""
-        self.changes.epoch += 1
+        self.changes.bump()
         return self.reassessment.notify(kind, key, detail)
 
     def authorization(self, decision: ProcessingDecision) -> Optional[Lease]:
@@ -371,7 +417,69 @@ class GovernanceCore:
             raise GrantError("environment_changed", "policy set or regulatory profile changed since issuance; re-authorise")
         return grant
 
+    # ------------------------------------------------------------------ work handed to another process
+    _TRANSPORT = ("purpose", "activity_id", "subject_ids", "tenant_id", "resource", "capability", "destination_country", "recipients",
+                  "ai_system_id", "ai_practices", "automated_decision", "significant_effect", "subject_is_child", "approval_id",
+                  "application_id", "agent_id", "controller_id", "processor_id", "provenance_ref", "classification_evidence",
+                  "data_digest", "request_id", "requested_at")
+
+    def hand_over(self, auth_id: str, *, ttl: Optional[float] = None) -> Dict[str, Any]:
+        """The authorisation behind a live lease, in a form one worker process can redeem once (see ``take_over``)."""
+        lease = self.reassessment.check(auth_id)
+        ctx = lease.ctx
+        token = self.issue_grant(ctx, lease.decision, ttl=ttl)
+        request = {name: getattr(ctx, name) for name in self._TRANSPORT}
+        request.update(operation=ctx.operation.value, data_class=ctx.data_class.value, confidentiality=ctx.confidentiality.value,
+                       attributes=dict(ctx.attributes), identity_token=ctx.identity.token if ctx.identity is not None else None)
+        return {"grant": token, "request": request}
+
+    def take_over(self, handed: Any) -> tuple[ProcessingDecision, ProcessingContext]:
+        """Redeem ``hand_over`` output in this process. The signature, the exact request, single use, expiry and revocation are
+        checked, and the request is evaluated again against the shared state: a grant alone is never enough to act."""
+        if not isinstance(handed, Mapping) or not isinstance(handed.get("request"), Mapping):
+            raise GrantError("missing", "no authorisation was handed over")
+        raw = dict(handed["request"])
+        try:
+            token = raw.pop("identity_token", None)
+            identity = self.identity.verify(token, expected_tenant=raw.get("tenant_id")) if token else None
+            fields = {name: raw[name] for name in self._TRANSPORT if name in raw}
+            for name in ("subject_ids", "recipients", "ai_practices"):
+                fields[name] = tuple(fields.get(name) or ())
+            ctx = ProcessingContext(operation=Operation(raw["operation"]), data_class=DataClass(raw["data_class"]),
+                                    confidentiality=Confidentiality(raw["confidentiality"]), identity=identity,
+                                    attributes=dict(raw.get("attributes") or {}), **fields)
+        except PermissionError:
+            raise
+        except (KeyError, TypeError, ValueError) as exc:
+            raise GrantError("malformed", "the handed-over request cannot be read") from exc
+        grant = self.grants.redeem(handed.get("grant"), self.engine.resolve(ctx), now=self._clock())
+        if grant.environment_digest != fingerprint(self._environment_binding(ctx)):
+            raise GrantError("environment_changed", "policy set or regulatory profile changed since issuance; re-authorise")
+        ctx = dataclasses.replace(ctx, grant_id=grant.grant_id)
+        resolved = self.engine.resolve(ctx)
+        granted = ProcessingDecision(ctx.request_id, Decision.ALLOW, (), grant.policy_version, resolved.fingerprint(), self._clock())
+        lease = self.reassessment.track(resolved, granted, consumed_approval=ctx.approval_id)
+        lease.expires_at = min(lease.expires_at, grant.authorization_expiry)
+        if not self.reassessment.revalidate(lease, "taken_over_by_worker"):
+            refused = self._deny(ctx, granted, "GOV-RVK-16", "handed_over_authorisation_no_longer_holds")
+            self._record(refused)
+            raise GovernanceDenied(refused)
+        attached = tuple(f"approved_condition:{c}" for c in self.oversight.approved_conditions(ctx.approval_id)) if ctx.approval_id else ()
+        decision = dataclasses.replace(lease.decision, conditions=tuple(dict.fromkeys(lease.decision.conditions + attached)),
+                                       authorization_id=lease.auth_id)
+        self._record(decision)
+        self.conditions.bind(ctx, decision, lease.auth_id, now=self._clock())
+        return decision, resolved
+
     # ------------------------------------------------------------------ health
+    def missing_authorities(self) -> List[str]:
+        """The parts without which no protected request can be decided. Cheap: no log or chain is read (``health`` does that)."""
+        return [name for name, present in (
+            ("identity_authority", self.identity.available), ("grant_authority", self.grants.available),
+            ("classification_authority", self.classification.available and self.classification.classifier_attached),
+            ("consent_provider", self._consent is not None), ("restriction_provider", self._restrictions is not None),
+            ("mandatory_policies", bool(self.policies.list()))) if not present]
+
     def health(self) -> Dict[str, Any]:
         """Truthful readiness: 'ready' only if every mandatory dependency is operational.
 
@@ -395,6 +503,7 @@ class GovernanceCore:
         problems = [k for k, v in components.items() if v is False]
         return {
             "enforcing": True,  # structurally non-optional
+            "enforcement_profile": self.posture.report(),
             "ready": not problems,
             "status": "ready" if not problems else "degraded_enforcing",
             "problems": problems,
@@ -454,14 +563,20 @@ class GovernanceCore:
                                   classification_evidence_id=decision.classification_evidence_id, resolution=resolution)
 
     def _record(self, d: ProcessingDecision) -> None:
+        from .utils.diagnostics import redact_text
+
+        # Reasons are codes, but a few carry a value the caller chose (a practice tag): redact and bound them.
+        reasons = [f"{r.rule_id}:{redact_text(str(r.reason))[:160]}" for r in d.blocking_rules]
         with self._lock:
             self._decisions.execute(
-                "INSERT INTO decisions(request_id, fingerprint, decision, rules, policy_version, at) VALUES (?,?,?,?,?,?)",
-                (d.request_id, d.context_fingerprint, d.decision.value, json.dumps([r.rule_id for r in d.results]), d.policy_version, d.decided_at),
+                "INSERT INTO decisions(request_id, fingerprint, decision, rules, policy_version, at, reasons) VALUES (?,?,?,?,?,?,?)",
+                (d.request_id, d.context_fingerprint, d.decision.value, json.dumps([r.rule_id for r in d.results]), d.policy_version, d.decided_at,
+                 json.dumps(reasons)),
             )
 
     def decision_log(self, limit: int = 100) -> List[Dict[str, Any]]:
         rows = self._decisions.execute(
-            "SELECT request_id, fingerprint, decision, rules, policy_version, at FROM decisions ORDER BY seq DESC LIMIT ?", (limit,)
+            "SELECT request_id, fingerprint, decision, rules, policy_version, at, reasons FROM decisions ORDER BY seq DESC LIMIT ?", (limit,)
         ).fetchall()
-        return [{"request_id": r[0], "fingerprint": r[1], "decision": r[2], "rules": json.loads(r[3]), "policy_version": r[4], "at": r[5]} for r in rows]
+        return [{"request_id": r[0], "fingerprint": r[1], "decision": r[2], "rules": json.loads(r[3]), "policy_version": r[4], "at": r[5],
+                 "reasons": json.loads(r[6]) if r[6] else []} for r in rows]

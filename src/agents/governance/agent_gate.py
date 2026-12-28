@@ -10,6 +10,8 @@ Modes (``governance_agent.agent_gate.mode``):
                    logged as ``would_block`` but execution proceeds, except for severe violations (below). This is NOT full
                    enforcement and is reported as such.
   * ``enforce``  - a non-permitting decision (or a gate failure) raises ``GovernanceDenied`` BEFORE the agent runs.
+The production profile (``enforcement_profile``) fixes the mode to ``enforce`` for the life of the process, and then an execution in a
+process without a usable gate is refused as well. Under the observation profile it passes, counted in ``ungoverned_executions``.
 Always enforced, whatever the mode: (a) agents listed in ``enforce_agents``; (b) any call whose input carries an explicit
 ``governance_context`` (the caller asked for a governed execution and must get one).
 
@@ -33,6 +35,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import hmac
 import json
 from contextlib import contextmanager
 
@@ -40,8 +43,9 @@ from threading import RLock
 from typing import Any, Dict, Iterable, Iterator, Mapping, Optional, Tuple
 
 from .effect_boundary import current_scope, governed_scope
+from .enforcement_profile import production_active
 from .processing_context import (Confidentiality, DataClass, Decision, GovernanceDenied, Operation, ProcessingContext,
-                                 ProcessingDecision)
+                                 ProcessingDecision, RuleResult, new_id)
 from .risk_classification import AISystemProfile
 from logs.logger import get_logger, PrettyPrinter # pyright: ignore[reportMissingImports]
 
@@ -103,10 +107,13 @@ class AgentGate:
         self.marking_agents = {k: dict(v) for k, v in (marking_agents or {}).items()}
         self.default_tenant_id = default_tenant_id
         self.aliases = dict(aliases or {})  # BaseAgent.name (class name) -> factory key used in configuration and capabilities
+        if hasattr(core, "effects"):
+            core.effects.agent_aliases = self.aliases
         self._lock = RLock()
         self._stats: Dict[str, int] = {"evaluated": 0, "allowed": 0, "would_block": 0, "blocked": 0, "blocked_severe": 0, "gate_errors": 0,
                                        "explicit_context": 0, "marked": 0, "marking_unattached": 0, "marking_errors": 0,
-                                       "deduplicated": 0, "release_blocked": 0, "release_would_block": 0, "default_classified": 0, "default_unclassified": 0, "nested": 0}
+                                       "deduplicated": 0, "release_blocked": 0, "release_would_block": 0, "default_classified": 0, "default_unclassified": 0, "nested": 0, "creations_refused": 0, "creations_would_be_refused": 0,
+                                       "taken_over": 0}
         self._per_agent: Dict[str, Dict[str, int]] = {}
 
     # ------------------------------------------------------------------ helpers
@@ -118,9 +125,9 @@ class AgentGate:
     def mode(self, value: str) -> None:
         if value not in self.MODES:
             raise ValueError(f"mode must be one of {self.MODES}")
-        self._mode = value
         if hasattr(self.core, "enforcement_mode"):
-            self.core.enforcement_mode = value  # one switch for the gate and the effect boundary
+            self.core.enforcement_mode = value  # one switch for the gate and the effect boundary; refuses to weaken production
+        self._mode = value
 
     def _bump(self, key: str, agent: Optional[str] = None) -> None:
         with self._lock:
@@ -135,7 +142,7 @@ class AgentGate:
             per_agent = {a: dict(v) for a, v in self._per_agent.items()}
         return {"installed": True, "mode": self.mode, "enforcing": self.mode == "enforce",
                 "enforce_agents": sorted(self.enforce_agents), "marking_agents": sorted(self.marking_agents), "stats": stats,
-                "runtime_per_agent": per_agent,
+                "runtime_per_agent": per_agent, "ungoverned_executions": ungoverned_executions(),
                 "blocks_severe": self.mode == "enforce" or (self.mode == "observe" and self.block_severe),
                 "note": "" if self.mode != "observe" else
                         "observe mode records decisions and blocks only severe, established violations" if self.block_severe else
@@ -191,6 +198,12 @@ class AgentGate:
         self._bump("default_unclassified", agent)
         return ProcessingContext(**base)
 
+    def _evidence_covers(self, ctx: ProcessingContext, input_data: Mapping[str, Any]) -> bool:
+        """The engine checks evidence against the digest the caller stated. Only here is the data the agent will really receive
+        known: everything in the request except the context itself."""
+        received = {k: v for k, v in input_data.items() if k != CONTEXT_KEY}
+        return hmac.compare_digest(self.core.classification.digest(received), str(ctx.data_digest or ""))
+
     def _lineage_failure(self, ctx: ProcessingContext, input_data: Any) -> Optional[str]:
         if ctx.operation is not Operation.LEARN:
             return None
@@ -223,6 +236,64 @@ class AgentGate:
                     except Exception:  # completing a lease must never mask the execution outcome
                         pass
 
+    # ------------------------------------------------------------------ creation and work taken over from another process
+    def authorize_creation(self, agent: str) -> None:
+        """May ``agent`` be constructed? Refused in enforce mode for an agent without a registered capability (nothing it does could
+        be authorised) and while an emergency stop covers it. Observation records the finding and lets the construction proceed."""
+        agent = self.aliases.get(agent, agent)
+        if agent in self.exempt:
+            return
+        enforce = self.mode == "enforce" or agent in self.enforce_agents
+        ctx = ProcessingContext(Operation.EXECUTE, "agent_creation", agent_id=agent, capability=f"{agent}.execute", tenant_id=self.default_tenant_id)
+        try:
+            halted = self.core.oversight.halted_scope(ctx)
+            if halted:
+                finding = RuleResult("GOV-EMG-15", Decision.BLOCK, f"emergency_termination_active:{halted}", ("AI Act Art. 14(4)(e)",))
+            elif self.core.capabilities.get(ctx.capability) is None:
+                finding = RuleResult("GOV-CAP-13", Decision.BLOCK, "agent_has_no_registered_capability", ("GDPR Art. 25",))
+            else:
+                return
+        except Exception as exc:
+            finding = RuleResult("GOV-GATE-ERR-01", Decision.BLOCK, f"gate failure: {type(exc).__name__}")
+        decision = ProcessingDecision(ctx.request_id, Decision.BLOCK, (finding,), self.core.policies.active_version(), ctx.fingerprint())
+        self._bump("creations_refused" if enforce else "creations_would_be_refused", agent)
+        self._record_quietly(decision)
+        if enforce:
+            raise GovernanceDenied(decision)
+
+    def _record_quietly(self, decision: ProcessingDecision) -> None:
+        try:
+            self.core._record(decision)
+        except Exception as record_error:
+            logger.error("Governance gate denial could not be recorded: %s", type(record_error).__name__)
+
+    @contextmanager
+    def taken_over(self, agent: str, handed: Any) -> Iterator[ProcessingDecision]:
+        """Worker side of ``GovernanceCore.hand_over``: redeem the authorisation and run the body under it. The call the parent
+        process authorised is not decided a second time here (its single-use approval is spent), anything else is."""
+        agent = self.aliases.get(agent, agent)
+        try:
+            decision, ctx = self.core.take_over(handed)
+            if self.aliases.get(ctx.agent_id or "", ctx.agent_id) != agent:
+                raise PermissionError("handed-over authorisation names another agent")
+        except GovernanceDenied:
+            self._bump("blocked", agent)
+            raise
+        except Exception as exc:
+            self._bump("blocked", agent)
+            decision = self._error_decision(None, exc)
+            self._record_quietly(decision)
+            raise GovernanceDenied(decision) from exc
+        self._bump("taken_over", agent)
+        with governed_scope(agent, decision, ctx) as scope:
+            if scope is not None:
+                scope.children[ctx.fingerprint()] = decision
+                scope.taken_over = True
+            try:
+                yield decision
+            finally:
+                self.core.reassessment.complete(decision.authorization_id)
+
     def _before(self, agent: str, input_data: Any) -> Tuple[Optional[ProcessingDecision], Optional[ProcessingContext], bool]:
         """(decision, context, fresh): ``fresh`` is False when a nested execution reused an enclosing scope's decision."""
         agent = self.aliases.get(agent, agent)
@@ -246,6 +317,8 @@ class AgentGate:
                     capability = self.core.capabilities.get(ctx.capability)
                     if capability is not None and capability.owner_agent != agent:
                         failure = ("GOV-CAP-13", "capability_owner_does_not_match_execution_target")
+                if ctx.classification_evidence and not self._evidence_covers(ctx, input_data):
+                    failure = ("GOV-CLS-02", "evidence_does_not_cover_the_execution_input")
                 if agent in self.learning_agents and isinstance(input_data, Mapping) and str(input_data.get("mode", "train")).lower() in self.learn_modes and ctx.operation is not Operation.LEARN:
                     failure = ("GOV-GATE-LRN-01", "training_execution_requires_learn_operation")
             elif not enforce and self.mode == "off":
@@ -260,7 +333,8 @@ class AgentGate:
             # Workflow-level de-duplication: an execution nested inside an authorised scope that was already evaluated for this
             # exact request reuses that decision while its lease is still valid. It is never reused across scopes.
             parent = current_scope()
-            reused = self._reuse(parent, ctx) if (parent is not None and failure is None and not ctx.approval_id) else None
+            spent_here = parent is not None and parent.taken_over and parent.ctx is not None and ctx.approval_id == parent.ctx.approval_id
+            reused = self._reuse(parent, ctx) if (parent is not None and failure is None and (not ctx.approval_id or spent_here)) else None
             if reused is not None:
                 self._bump("deduplicated", agent)
                 return reused, ctx, False
@@ -278,10 +352,7 @@ class AgentGate:
             if enforce:
                 self._bump("blocked")
                 decision = self._error_decision(ctx, exc)
-                try:
-                    self.core._record(decision)
-                except Exception as record_error:
-                    logger.error("Governance gate denial could not be recorded: %s", type(record_error).__name__)
+                self._record_quietly(decision)
                 raise GovernanceDenied(decision) from exc
             return None, ctx, False
         if decision.decision.permits_execution:
@@ -315,8 +386,6 @@ class AgentGate:
         return None
 
     def _error_decision(self, ctx: Optional[ProcessingContext], exc: Exception) -> ProcessingDecision:
-        from .processing_context import RuleResult, new_id
-
         rid = ctx.request_id if ctx is not None else new_id("gov_req")
         return ProcessingDecision(rid, Decision.BLOCK, (RuleResult("GOV-GATE-ERR-01", Decision.BLOCK, f"gate failure: {type(exc).__name__}"),),
                                   self.core.policies.active_version(), ctx.fingerprint() if ctx is not None else "", self.core._clock())
@@ -383,6 +452,15 @@ class AgentGate:
             return result  # observing: counted in marking_errors and visible in status()
 
 
+def task_for_agent(agent: Any, task: Any) -> Any:
+    """The task as the agent itself receives it. The governance context belongs to the gate: agents that check their fields would
+    refuse an authorised call because of it, and none of the others needs a signed identity among its data. An agent that passes
+    the context on to its own governed calls declares ``RECEIVES_GOVERNANCE_CONTEXT = True``."""
+    if not isinstance(task, Mapping) or CONTEXT_KEY not in task or getattr(type(agent), "RECEIVES_GOVERNANCE_CONTEXT", False):
+        return task
+    return {k: v for k, v in task.items() if k != CONTEXT_KEY}
+
+
 # ---------------------------------------------------------------------- process-wide installation
 _lock = RLock()
 _gate: Optional[AgentGate] = None
@@ -399,15 +477,44 @@ def installed_gate() -> Optional[AgentGate]:
         return _gate
 
 
-def gate_before(agent: str, input_data: Any) -> Optional[ProcessingDecision]:
+_ungoverned: Dict[str, int] = {}
+
+
+def ungoverned_executions() -> Dict[str, int]:
+    """Executions in this process that ran while no gate was installed (possible under the observation profile only)."""
+    with _lock:
+        return dict(_ungoverned)
+
+
+def _gate_for(agent: str) -> Optional[AgentGate]:
+    """The gate to use. Under the production profile there must be one, it must enforce and its state must be open."""
     gate = installed_gate()
+    if production_active():
+        problem = ("governance_gate_not_installed" if gate is None else "governance_gate_does_not_enforce" if gate.mode != "enforce"
+                   else "governance_is_shut_down" if getattr(gate.core, "closed", False) else None)
+        if problem:
+            logger.critical("Governance: execution of agent '%s' refused (%s)", agent, problem)
+            raise GovernanceDenied(ProcessingDecision(new_id("gov_req"), Decision.BLOCK, (RuleResult("GOV-GATE-ERR-01", Decision.BLOCK, problem),), "", ""))
+    elif gate is None:
+        with _lock:
+            first = agent not in _ungoverned
+            if first and len(_ungoverned) >= 500:
+                return None
+            _ungoverned[agent] = _ungoverned.get(agent, 0) + 1
+        if first:
+            logger.warning("Governance (observe): agent '%s' runs without a governance gate; nothing it does is recorded", agent)
+    return gate
+
+
+def gate_before(agent: str, input_data: Any) -> Optional[ProcessingDecision]:
+    gate = _gate_for(agent)
     return gate.before(agent, input_data) if gate is not None else None
 
 
 @contextmanager
 def governed_execution(agent: str, input_data: Any) -> Iterator[Optional[ProcessingDecision]]:
-    """The one wrapper ``BaseAgent.execute`` uses: gate + ambient scope. A plain pass-through while no gate is installed."""
-    gate = installed_gate()
+    """The one wrapper ``BaseAgent.execute`` uses: gate + ambient scope. Without a gate: see ``_gate_for``."""
+    gate = _gate_for(agent)
     if gate is None:
         yield None
         return
@@ -417,4 +524,6 @@ def governed_execution(agent: str, input_data: Any) -> Iterator[Optional[Process
 
 def gate_after(agent: str, input_data: Any, result: Any, decision: Optional[ProcessingDecision] = None) -> Any:
     gate = installed_gate()
+    if gate is None and production_active():
+        gate = _gate_for(agent)  # removed while the agent ran: its result is not released unchecked
     return gate.after(agent, input_data, result, decision) if gate is not None else result

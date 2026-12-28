@@ -3,12 +3,14 @@ name: CI
 on:
   pull_request:
     branches:
+      - main
       - SLAI-v.2.3
       - SLAI-v.2.4
       - SLAI-v.2.5
 
   push:
     branches:
+      - main
       - SLAI-v.2.3
       - SLAI-v.2.4
       - SLAI-v.2.5

@@ -4,6 +4,8 @@ One implementation of everything the SLAI applications share, so that every appl
 is fixed in one place. SPlanner is the first application built on it. Reader and SciCal still carry their own copies of some of
 these pieces (see *Migrating Reader and SciCal* below); they have not been changed.
 
+CADCon, Documaster, Reader and SciCal are packaged for Windows and Android by [`packager/`](packager/README.md): one build, with only the parts of SLAI each one uses.
+
 **Rules**
 
 1. Nothing application-specific lives here: no event, document, formula or calculator concept.

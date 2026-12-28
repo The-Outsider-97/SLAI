@@ -26,6 +26,7 @@ import importlib
 import importlib.util
 import inspect
 import sys
+import time
 import uuid
 
 from collections import deque
@@ -378,6 +379,10 @@ class AgentFactory:
 
         self._lock = RLock()
         self._creation_flights = KeyedSingleFlight()
+        self._governance_lock = RLock()
+        self._governance_state = "new"  # new | starting | started | failed | not_started
+        self._governance_tried_at = 0.0
+        self.governance_bootstrap_error: Optional[str] = None
         self._runtime_status = RuntimeStatus()
         self._release_errors: list[Exception] = []
         self.registry = AgentRegistry()
@@ -1253,31 +1258,85 @@ class AgentFactory:
         })
         return record
 
+    def agent_type_of(self, module_path: str, class_name: str) -> str:
+        """The registered type of an agent class. The class decides, not a name that came with a request."""
+        for name, metadata in self.registry.agents.items():
+            if (metadata.module_path, metadata.class_name) == (module_path, class_name):
+                return name
+        raise AgentNotRegisteredError(f"No registered agent uses {module_path}.{class_name}", component="agent_factory", operation="agent_type_of")
+
     def _ensure_governance(self, normalized: str, shared_memory: Any) -> None:
         """Start the Governance Agent (which installs the central gate) before any other agent is created.
 
-        Governance is a mandatory architectural component: if it cannot start, that is logged as CRITICAL and counted; agent creation
-        only fails when ``governance_agent.require_for_agent_creation`` is true. Attempted once per factory (no retry storm).
+        Governance is a mandatory architectural component: if it cannot start, that is logged as CRITICAL and counted. Under the
+        production profile, or with ``governance_agent.require_for_agent_creation``, no agent is created then: not the first one, not a
+        later one, and not one that another thread asks for while governance is still starting. A failed start is tried again at most
+        every ``_GOVERNANCE_RETRY_SECONDS``.
         """
-        if normalized == "governance" or getattr(self, "_governance_attempted", False):
+        if normalized == "governance":
             return
-        self._governance_attempted = True
-        try:
-            from .base.utils.main_config_loader import get_config_section, load_global_config  # local import: avoid cycles
+        from .governance.enforcement_profile import active_posture  # local import: avoid cycles
 
-            cfg = dict(get_config_section("governance_agent", config=load_global_config()) or {})
-        except Exception:
-            cfg = {}
-        if cfg.get("auto_start", True) is False:
+        posture = active_posture()
+        required = posture.require_for_agent_creation
+        with self._governance_lock:  # everybody waits for the one start-up in progress
+            now = time.monotonic()
+            due = self._governance_state == "failed" and required and now - self._governance_tried_at >= self._GOVERNANCE_RETRY_SECONDS
+            if self._governance_state == "new" or due:
+                if not posture.auto_start and not required:
+                    self._governance_state = "not_started"
+                    return
+                self._governance_state, self._governance_tried_at = "starting", now
+                try:
+                    self.create("governance", shared_memory)
+                    self._governance_state, self.governance_bootstrap_error = "started", None
+                except Exception as exc:
+                    self._governance_state, self.governance_bootstrap_error = "failed", type(exc).__name__
+                    self._record_counter("governance.bootstrap_failed")
+                    logger.critical("Governance Agent could not be started (%s): %s", type(exc).__name__,
+                                    "no agent is created" if required else "agents run WITHOUT the central governance gate")
+                    if required:
+                        raise
+            state = self._governance_state
+        if not required:
             return
-        try:
-            self.create("governance", shared_memory)
-        except Exception as exc:
-            self._record_counter("governance.bootstrap_failed")
-            logger.critical("Governance Agent could not be started (%s): agents run WITHOUT the central governance gate", type(exc).__name__)
-            self.governance_bootstrap_error = type(exc).__name__
-            if cfg.get("require_for_agent_creation"):
-                raise
+        problems = [f"governance_{state}:{self.governance_bootstrap_error}"] if state != "started" else self._governance_problems(posture)
+        if problems:
+            self._record_counter("governance.creation_refused")
+            raise GovernanceUnavailableError(
+                f"Agent '{normalized}' is not created: governance is required and unavailable ({', '.join(problems)})",
+                component="agent_factory", operation="create", context={"agent_type": normalized, "problems": problems}, retryable=True)
+
+    _GOVERNANCE_RETRY_SECONDS = 5.0
+
+    @staticmethod
+    def _governance_problems(posture: Any) -> list[str]:
+        """What is missing right now for governance to decide about the agents of this process."""
+        from .governance.agent_gate import installed_gate
+        from .governance.delegation_guard import installed_authorizer
+        from .governance.effect_boundary import installed_effect_boundary
+
+        gate = installed_gate()
+        if gate is None:
+            return ["gate_not_installed"]
+        core = gate.core
+        if core.closed:
+            return ["governance_is_shut_down"]
+        if not posture.production:
+            return []
+        problems = [name for name, missing in (("gate_does_not_enforce", gate.mode != "enforce"),
+                                               ("effect_boundary_not_installed", installed_effect_boundary() is not core.effects),
+                                               ("delegation_authorizer_not_installed", installed_authorizer() is None)) if missing]
+        return problems + [f"not_ready:{name}" for name in core.missing_authorities()]
+
+    @staticmethod
+    def _authorize_creation(normalized: str) -> None:
+        """Ask the gate before an agent class is imported or constructed. A refusal is not an initialisation failure."""
+        from .governance.agent_gate import installed_gate
+
+        gate = installed_gate()
+        if gate is not None and normalized != "governance":
+            gate.authorize_creation(normalized)
 
     @staticmethod
     def _register_communication(instance: Any) -> None:
@@ -1330,6 +1389,7 @@ class AgentFactory:
                 if cached_record is not None:
                     return cached_record.instance
 
+        self._authorize_creation(normalized)
         # Constructors/imports run outside the global ownership lock.
         with self._creation_flights.acquire(cache_key):
             with self._lock:

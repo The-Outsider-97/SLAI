@@ -19,10 +19,11 @@ os.environ.setdefault("SLAI_PREDICTION_JOURNAL", "off")  # forecasts of one test
 
 @contextlib.contextmanager
 def _hooks_restored():
-    from src.agents.governance import agent_gate, delegation_guard, effect_boundary
+    from src.agents.governance import agent_gate, delegation_guard, effect_boundary, enforcement_profile
     from src.communication import communication_manager
 
     hooks = ((agent_gate, "_gate"), (delegation_guard, "_authorizer"), (effect_boundary, "_boundary"),
+             (enforcement_profile, "_active"),
              (communication_manager, "_installed"))
     before = [getattr(module, name) for module, name in hooks]
     yield

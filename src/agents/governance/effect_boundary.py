@@ -11,7 +11,7 @@ Pieces
 ``EffectBoundary``      ``guard(kind, target, ...)`` is called at the real choke points. Inside a scope it verifies the lease
                         (``AuthorizationRevoked`` when facts changed - the TOCTOU defence) and that the effect stays inside the
                         authorised destination/recipients. Outside a scope, low-risk internal kinds pass; governed kinds are
-                        refused in ``enforce`` mode and reported as ``would_block`` in ``observe`` mode.
+                        refused in ``enforce`` mode and recorded as ``would_block`` in ``observe`` mode.
 ``GovernanceCommandAuthority``
                         composes with the existing ``CommandGateway`` authority (identity/permissions stay with it): the
                         gateway's own decision is a precondition, governance adds the regulatory check. No parallel gateway.
@@ -27,19 +27,24 @@ from __future__ import annotations
 import ast
 import contextvars
 import dataclasses
+import ipaddress
+import logging
 
 from contextlib import contextmanager
 from pathlib import Path
 from threading import RLock
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
+from urllib.parse import urlsplit
 
 from .processing_context import Decision, GovernanceDenied, ProcessingContext, ProcessingDecision, RuleResult, new_id
-from .reassessment import AuthorizationRevoked, ReassessmentEngine
+from .reassessment import AuthorizationRevoked, Lease, ReassessmentEngine
 
 __all__ = [
     "EFFECT_KINDS", "EffectBoundary", "EffectPermit", "GovernanceCommandAuthority", "GovernedScope", "current_scope",
     "governed_scope", "guard_effect", "install_effect_boundary", "installed_effect_boundary", "scan_effect_sites",
 ]
+
+logger = logging.getLogger(__name__)
 
 #: kind -> (governed?, description). Ungoverned kinds are internal, reversible and carry no external disclosure.
 EFFECT_KINDS: Dict[str, Tuple[bool, str]] = {
@@ -64,6 +69,7 @@ class GovernedScope:
     parent: Optional["GovernedScope"] = None
     depth: int = 0
     children: Dict[str, ProcessingDecision] = dataclasses.field(default_factory=dict)
+    taken_over: bool = False  # redeemed in a worker process from a grant (AgentGate.taken_over)
 
 
 _scope: "contextvars.ContextVar[Optional[GovernedScope]]" = contextvars.ContextVar("slai_governed_scope", default=None)
@@ -98,16 +104,56 @@ class EffectPermit:
     outcome: str  # scoped | low_risk | would_block | unguarded_mode_off
 
 
+#: Kinds that can take personal data out of the process: these must say where it goes (production and other enforcing modes).
+DISCLOSURE_KINDS = frozenset({"network_outbound", "export"})
+
+
+def _host_of(target: str) -> str:
+    """Host name in an effect target (``https://host:443/x``, ``host:443``, ``smtp:host:25`` or a plain name)."""
+    text = str(target).strip()
+    if text.lower().startswith("smtp:"):
+        text = text[5:]
+    if "://" not in text:
+        text = "//" + text
+    try:
+        return (urlsplit(text).hostname or "").rstrip(".").lower()
+    except ValueError:
+        return ""
+
+
+def _is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 class EffectBoundary:
+    """See the module docstring. What the boundary trusts, in order: the tracked lease (the request as it was authorised), the
+    deployment's ``endpoints`` table, and only then what the call site says. A caller can make a check stricter, never weaker:
+    the context in the ambient scope is replaced by the one in the lease, and ``personal=False`` is ignored when the lease says
+    otherwise.
+
+    ``endpoints``: ``{host: {"country": "NL", "recipient": "processor-a"}}`` - where a host is and whose it is, from configuration.
+    ``recorder``: receives every refusal (and, once per kind and target, every effect that observation mode let through)."""
+
     def __init__(self, reassessment: Optional[ReassessmentEngine], *, mode_provider: Callable[[], str] = lambda: "observe",
-                 eea: Iterable[str] = (), conditions: Any = None):
+                 eea: Iterable[str] = (), conditions: Any = None, endpoints: Optional[Mapping[str, Mapping[str, Any]]] = None,
+                 recorder: Optional[Callable[[ProcessingDecision], None]] = None):
         self._reassessment = reassessment
         self._conditions = conditions  # ConditionManager: RUNTIME conditions are re-verified on every governed effect
         self._mode = mode_provider
         self._eea = frozenset(eea)
+        self._endpoints = {_host_of(host): dict(entry) for host, entry in (endpoints or {}).items()}
+        self._recorder = recorder
+        #: class name -> factory key, set by the agent gate: a request may name its agent either way.
+        self.agent_aliases: Mapping[str, str] = {}
         self._lock = RLock()
         self._cov: Dict[str, Dict[str, int]] = {}
         self._targets: Dict[str, set] = {}
+        self._observed: set = set()
 
     # ------------------------------------------------------------------ guard
     def guard(self, kind: str, target: str, *, destination_country: Optional[str] = None, recipients: Sequence[str] = (),
@@ -118,69 +164,136 @@ class EffectBoundary:
         governed = EFFECT_KINDS[kind][0]
         scope = scope or _scope.get()
         mode = self._mode()
+        enforce = mode == "enforce"
         self._count(kind, target, "observed")
-        if require_tracked and (scope is None or not scope.auth_id or self._reassessment is None or mode != "enforce"):
-            raise GovernanceDenied(self._deny(kind, target, "GOV-FX-01", "tracked_enforcement_required", scope))
+        if require_tracked and (scope is None or not scope.auth_id or self._reassessment is None or not enforce):
+            self._refuse(kind, target, "GOV-FX-01", "tracked_enforcement_required", scope, "denied")
         if scope is None:
             if not governed:
                 self._count(kind, target, "low_risk")
                 return EffectPermit(kind, target, None, mode, "low_risk")
-            if mode == "enforce":
-                self._count(kind, target, "denied")
-                raise GovernanceDenied(self._deny(kind, target, "GOV-FX-01", "effect_outside_any_governed_scope"))
+            if enforce:
+                self._refuse(kind, target, "GOV-FX-01", "effect_outside_any_governed_scope", None, "denied")
             self._count(kind, target, "unscoped_would_block")
+            if mode == "observe":
+                self._record_observed(kind, target)
             return EffectPermit(kind, target, None, mode, "would_block" if mode == "observe" else "unguarded_mode_off")
         # Scoped: inherit the authorisation, but prove it still holds *now* and that this effect stays inside it.
         context = scope.ctx
-        try:
-            if self._reassessment is not None and scope.auth_id:
+        if scope.auth_id and self._reassessment is not None:
+            try:
                 lease = self._reassessment.check(scope.auth_id)
-                if require_tracked:
-                    if (scope.decision.request_id != lease.request_id or
-                            scope.decision.context_fingerprint != lease.fingerprint or
-                            scope.agent != lease.ctx.agent_id or
-                            not set(recipients).issubset(lease.ctx.recipients)):
-                        raise GovernanceDenied(self._deny(kind, target, "GOV-FX-02", "effect_outside_tracked_context", scope))
-                    context = lease.ctx
-            elif governed and mode == "enforce" and scope.auth_id is None:
-                raise AuthorizationRevoked("-", "missing", "scope carries no tracked authorisation")
-        except AuthorizationRevoked:
+            except AuthorizationRevoked as exc:
+                self._count(kind, target, "denied_lease")
+                self._record(self._deny(kind, target, "GOV-FX-01", f"authorisation_{exc.state}", scope))
+                raise
+            reason = self._not_bound(scope, lease, require_tracked, recipients)
+            if reason:
+                self._refuse(kind, target, "GOV-FX-02", reason, scope, "denied_scope")
+            if context is not None and context is not lease.ctx and context.fingerprint() != lease.fingerprint:
+                self._count(kind, target, "context_replaced")
+            context = lease.ctx
+        elif governed and enforce:
+            # Nothing can prove that this authorisation exists or still holds.
             self._count(kind, target, "denied_lease")
-            raise
+            self._record(self._deny(kind, target, "GOV-FX-01", "authorisation_not_tracked", scope))
+            raise AuthorizationRevoked("-", "missing", "scope carries no tracked authorisation")
         if governed and self._conditions is not None and scope.auth_id and mode != "off":
             try:
                 self._conditions.runtime_gate(scope.auth_id, kind, target)
-            except GovernanceDenied:
+            except GovernanceDenied as exc:
                 self._count(kind, target, "denied_condition")
-                if mode == "enforce":
+                if enforce:
+                    self._record(exc.decision)
                     raise
         if governed and context is not None:
-            reason = self._outside_authorised_scope(context, destination_country, recipients, personal)
+            reason = self._outside_authorised_scope(context, kind, target, destination_country, recipients, personal, enforce)
             if reason:
-                self._count(kind, target, "denied_scope")
-                raise GovernanceDenied(self._deny(kind, target, "GOV-FX-02", reason, scope))
+                self._refuse(kind, target, "GOV-FX-02", reason, scope, "denied_scope")
         self._count(kind, target, "scoped")
         return EffectPermit(kind, target, scope.auth_id, mode, "scoped")
 
-    def _outside_authorised_scope(self, ctx: ProcessingContext, destination: Optional[str], recipients: Sequence[str], personal: Optional[bool]) -> Optional[str]:
+    def _not_bound(self, scope: GovernedScope, lease: Lease, tracked: bool, recipients: Sequence[str]) -> Optional[str]:
+        """Is this scope the one the lease was issued for?"""
+        if scope.decision.request_id != lease.request_id or scope.decision.context_fingerprint != lease.fingerprint:
+            return "effect_outside_tracked_context"
+        named = lease.ctx.agent_id
+        if named is None:
+            if tracked:
+                return "effect_outside_tracked_context"
+            with self._lock:  # the request named no agent: the first one to act on it is the only one that may
+                named = lease.bound_agent = lease.bound_agent or scope.agent
+        if self._agent(named) != self._agent(scope.agent):
+            return "authorisation_belongs_to_another_agent"
+        if tracked and not set(map(str, recipients)) <= set(lease.ctx.recipients):
+            return "effect_outside_tracked_context"
+        return None
+
+    def _agent(self, name: str) -> str:
+        return self.agent_aliases.get(name, name)
+
+    def _outside_authorised_scope(self, ctx: ProcessingContext, kind: str, target: str, destination: Optional[str],
+                                  recipients: Sequence[str], personal: Optional[bool], enforce: bool) -> Optional[str]:
         from .processing_context import PERSONAL_DATA_CLASSES
 
-        is_personal = personal if personal is not None else ctx.effective_data_class in PERSONAL_DATA_CLASSES
+        is_personal = personal is True or ctx.effective_data_class in PERSONAL_DATA_CLASSES
+        if personal is False and is_personal:
+            self._count(kind, target, "personal_claim_ignored")
         dest = (destination or "").strip().upper()
-        if dest and is_personal:
+        recipients = [str(r) for r in recipients]
+        host = _host_of(target) if kind in DISCLOSURE_KINDS else ""
+        known = self._endpoints.get(host)
+        if known:
+            country, owner = str(known.get("country") or "").strip().upper(), known.get("recipient")
+            if country and dest and dest != country:
+                return "effect_destination_contradicts_registered_endpoint"
+            dest = country or dest
+            if owner and str(owner) not in recipients:
+                recipients.append(str(owner))
+        if not is_personal:
+            return None
+        if dest:
             authorised = (ctx.destination_country or "").strip().upper()
             if authorised and dest != authorised:
                 return "effect_destination_differs_from_authorised_destination"
             if not authorised and dest not in self._eea:
                 return "effect_destination_outside_eea_not_authorised"
-        if recipients and is_personal and not set(map(str, recipients)) <= set(ctx.recipients):
+        if recipients and not set(recipients) <= set(ctx.recipients):
             return "effect_recipient_not_authorised"
+        if kind in DISCLOSURE_KINDS and not dest and not recipients and not _is_loopback(host):
+            if enforce:
+                return "effect_destination_not_declared"
+            self._count(kind, target, "undeclared_destination_would_block")
         return None
 
+    # ------------------------------------------------------------------ refusals and their record
     def _deny(self, kind: str, target: str, rule: str, reason: str, scope: Optional[GovernedScope] = None) -> ProcessingDecision:
         return ProcessingDecision(scope.decision.request_id if scope else new_id("gov_req"), Decision.BLOCK,
                                   (RuleResult(rule, Decision.BLOCK, f"{reason}:{kind}", ("GDPR Art. 25", "GDPR Art. 32")),),
                                   scope.decision.policy_version if scope else "", scope.decision.context_fingerprint if scope else "")
+
+    def _refuse(self, kind: str, target: str, rule: str, reason: str, scope: Optional[GovernedScope], counter: str) -> None:
+        self._count(kind, target, counter)
+        decision = self._deny(kind, target, rule, reason, scope)
+        self._record(decision)
+        raise GovernanceDenied(decision)
+
+    def _record(self, decision: ProcessingDecision) -> None:
+        if self._recorder is None:
+            return
+        try:
+            self._recorder(decision)
+        except Exception as exc:  # the refusal stands, recorded or not
+            logger.error("An effect-boundary decision could not be recorded: %s", type(exc).__name__)
+
+    def _record_observed(self, kind: str, target: str) -> None:
+        """Observation is only a posture if it leaves a trace: one durable entry per kind and target in this process."""
+        with self._lock:
+            if (kind, target) in self._observed or len(self._observed) >= 1000:
+                return
+            self._observed.add((kind, target))
+        logger.warning("Governance (observe): %s effect outside any governed scope would be blocked", kind)
+        self._record(self._deny(kind, target, "GOV-FX-01", "observed_not_blocked_effect_outside_any_governed_scope"))
 
     def _count(self, kind: str, target: str, what: str) -> None:
         with self._lock:
@@ -240,9 +353,16 @@ def installed_effect_boundary() -> Optional[EffectBoundary]:
 
 
 def guard_effect(kind: str, target: str, **kwargs: Any) -> Optional[EffectPermit]:
-    """Call at a real side-effect site, immediately before acting. A no-op until the Governance Agent installs the boundary."""
+    """Call at a real side-effect site, immediately before acting. Without an installed boundary it is a no-op under the observation
+    profile; under the production profile a governed effect is refused, because nothing can say that it is authorised."""
     boundary = installed_effect_boundary()
-    return boundary.guard(kind, target, **kwargs) if boundary is not None else None
+    if boundary is not None:
+        return boundary.guard(kind, target, **kwargs)
+    from .enforcement_profile import production_active
+
+    if production_active():
+        return EffectBoundary(None, mode_provider=lambda: "enforce").guard(kind, target, **kwargs)
+    return None
 
 
 # ---------------------------------------------------------------------- STATIC evidence

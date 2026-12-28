@@ -84,7 +84,7 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 from .base_agent import BaseAgent
 from .base.modules.task_envelope import FIELD as ENVELOPE_FIELD, once, split_envelope, task_scope
 from .governance.delegation_guard import check_delegable
-from .governance.agent_gate import governed_execution, gate_after
+from .governance.agent_gate import governed_execution, gate_after, task_for_agent
 from .base.utils.main_config_loader import get_config_section
 from .factory.utils.factory_errors import FactoryError
 from .factory.utils.factory_helpers import *
@@ -728,7 +728,9 @@ class OrchestratorAgent(BaseAgent):
                     with task_scope(normalized, governed_input, envelope, caller=caller) as task:
                         with observe_execution(getattr(agent, "name", None) or normalized, governed_input, caller=caller, task=task):
                             with governed_execution(normalized, governed_input) as decision:
-                                result = once(task, governed_input, lambda: method(**dict(arguments)),
+                                call = ({"task_data": task_for_agent(agent, arguments["task_data"])} if len(arguments) == 1 and "task_data" in arguments
+                                        else dict(task_for_agent(agent, arguments)))
+                                result = once(task, governed_input, lambda: method(**call),
                                               repeatable=is_retry_safe(method, arguments), is_failure=BaseAgent._is_failure_result)
                                 if BaseAgent._is_failure_result(result):
                                     task.state = "failed"

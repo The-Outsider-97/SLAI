@@ -76,6 +76,8 @@ _TASK_KEYS = {"operation", "payload", "governance_context"}
 class NegotiationAgent(BaseAgent):
     """Advisory-by-default negotiation capability; binding commitments only through Governance and Execution."""
 
+    RECEIVES_GOVERNANCE_CONTEXT = True  # passed on to the governed calls this agent makes itself
+
     AGENT_KEY = "negotiation_agent"
     CHECKPOINTING_SUPPORTED = False  # session state is recovered from the subsystem's protected memory
     alternative_execute_is_safe_after_failure = False

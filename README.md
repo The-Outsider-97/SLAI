@@ -219,6 +219,21 @@ python -c "import json; from src.agents.agent_factory import AgentFactory; print
 does not then sit in every process's environment. Either way it is a signing key: keep it, back it
 up where you keep your other secrets, and do not paste it into a chat, an issue or a commit.
 
+### Recording or enforcing: the governance profile
+
+`governance_agent.enforcement_profile` in `src/agents/base/configs/agents_config.yaml` decides what a refusal does:
+
+| Profile | Effect |
+| --- | --- |
+| `observation` (shipped) | Every decision is recorded. Only severe, established violations are blocked. |
+| `production` | Everything fails closed: agents, delegations and side effects need a valid authorisation, and no agent is created unless Governance runs with its signing key. |
+
+`SLAI_GOVERNANCE_PROFILE=production` does the same for one process. The environment can make SLAI stricter, never looser.
+
+Under `production` an ordinary call without a signed identity and classified data is refused. Before switching, a deployment needs the
+key above, identities for its callers, registered processing activities for personal data, and `effect_endpoints` for the hosts it sends
+personal data to. See [the enforcement notes](docs/audits/2026-12-26-governance-enforcement.md).
+
 ### Model sources and configuration
 
 The [Model Hub](src/agents/model_hub.py) supports local model paths and configured Hugging Face artifact resolution. Relevant environment variables include:

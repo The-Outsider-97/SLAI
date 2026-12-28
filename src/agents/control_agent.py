@@ -25,7 +25,7 @@ Boundaries enforced here
 """
 from __future__ import annotations
 
-__version__ = "2.4.0"
+__version__ = "2.5.0"
 
 import threading
 import time
@@ -34,8 +34,6 @@ from collections import Counter
 from collections.abc import Mapping
 from typing import Any, Dict, Optional
 
-from logs.logger import PrettyPrinter, get_logger  # pyright: ignore[reportMissingImports]
-
 from .base.utils.config_contract import ConfigContractError, assert_valid_config_contract
 from .base.utils.main_config_loader import get_config_section, load_global_config
 from .base_agent import BaseAgent
@@ -43,6 +41,8 @@ from .control.control_engine import ControlEngine
 from .control.control_types import RuntimeLimits
 from .control.utils.control_errors import ControlConfigurationError, ControlError, ControlValidationError
 from .runtime_contracts import RuntimeLifecycle
+from logs.logger import PrettyPrinter, get_logger  # pyright: ignore[reportMissingImports]
+
 
 logger = get_logger("Control Agent")
 printer = PrettyPrinter()
@@ -74,6 +74,8 @@ _TASK_KEYS = {"operation", "payload", "governance_context"}
 
 class ControlAgent(BaseAgent):
     """Advisory and simulation feedback control for dynamic systems."""
+
+    RECEIVES_GOVERNANCE_CONTEXT = True  # passed on to the governed calls this agent makes itself
 
     AGENT_KEY = "control_agent"
     CHECKPOINTING_SUPPORTED = False  # session metadata is recovered from the subsystem's protected memory

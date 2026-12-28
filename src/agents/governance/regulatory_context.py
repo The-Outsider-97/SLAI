@@ -95,6 +95,7 @@ class AuthorizationGrant:
     subject_is_child: bool = False
     classification_evidence_id: Optional[str] = None
     environment_digest: Optional[str] = None  # policy version + regulatory profile at issuance
+    context_fingerprint: Optional[str] = None  # the exact request; required to redeem the grant in another process
 
     @property
     def authorization_expiry_iso(self) -> str:
@@ -150,7 +151,7 @@ class AuthorizationGrant:
             scope_version=int(d.get("scope_version", 1)), operations=tup("operations"), ai_system_id=d.get("ai_system_id"),
             automated_decision=bool(d.get("automated_decision", False)), significant_effect=bool(d.get("significant_effect", False)),
             subject_is_child=bool(d.get("subject_is_child", False)), classification_evidence_id=d.get("classification_evidence_id"),
-            environment_digest=d.get("environment_digest"),
+            environment_digest=d.get("environment_digest"), context_fingerprint=d.get("context_fingerprint"),
         )
 
 
@@ -182,9 +183,21 @@ class GrantAuthority:
         self._lock = RLock()
         self._db = open_db(path)
         self._db.executescript(_SCHEMA)
+        self._migrate()
         self.max_ttl = max_ttl
         self.max_delegation_depth = max_delegation_depth
         self.on_change: Optional[Any] = None  # ``(kind, key, detail)``: set by the core
+
+    def _migrate(self) -> None:
+        """Schema 2 adds single redemption. Another process may be doing the same, so check inside the write transaction."""
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            if "redeemed_at" not in {row[1] for row in self._db.execute("PRAGMA table_info(grants)")}:
+                self._db.execute("ALTER TABLE grants ADD COLUMN redeemed_at REAL")
+        except BaseException:
+            self._db.execute("ROLLBACK")
+            raise
+        self._db.execute("COMMIT")
 
     @property
     def available(self) -> bool:
@@ -233,6 +246,7 @@ class GrantAuthority:
             ai_system_id=ctx.ai_system_id, automated_decision=bool(ctx.automated_decision),
             significant_effect=bool(ctx.significant_effect), subject_is_child=bool(ctx.subject_is_child),
             classification_evidence_id=evidence_id_of(ctx.classification_evidence), environment_digest=environment_digest,
+            context_fingerprint=ctx.fingerprint(),
         )
         return self._seal(grant)
 
@@ -274,6 +288,19 @@ class GrantAuthority:
                 raise GrantError("parent_revoked")
         if ctx is not None:
             self._check_scope(grant, ctx)
+        return grant
+
+    def redeem(self, token: Optional[str], ctx: ProcessingContext, now: Optional[float] = None) -> AuthorizationGrant:
+        """Accept a grant exactly once, in whichever process gets there first, and only for the exact request it was issued for."""
+        t = time.time() if now is None else now
+        grant = self.verify(token, ctx=ctx, now=t)
+        if grant.context_fingerprint is None or grant.context_fingerprint != ctx.fingerprint() or grant.request_id != ctx.request_id:
+            raise GrantError("context_mismatch", "the presented request is not the one this grant was issued for")
+        with self._lock:
+            taken = self._db.execute("UPDATE grants SET redeemed_at=? WHERE grant_id=? AND redeemed_at IS NULL AND revoked=0",
+                                     (t, grant.grant_id)).rowcount
+        if taken != 1:
+            raise GrantError("already_redeemed_or_revoked")
         return grant
 
     @staticmethod

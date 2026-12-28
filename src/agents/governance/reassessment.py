@@ -11,6 +11,11 @@ approval, evidence, policy ...) and, when one of those facts changes, reassesses
 * Re-evaluation uses the same ``PolicyEngine`` as the original decision; there is no second rule set. An approval that was
   legitimately consumed by *this* authorisation keeps backing it (it must not look "missing" on re-evaluation) unless it was
   revoked, cancelled or no longer matches the request.
+* Several processes may share one state directory (out-of-process workers, a second application). Each change is therefore also
+  written to ``changes`` in the shared store, and ``check`` applies what other processes wrote before it answers.
+* Order: a change is effective when the call that made it returns. ``check`` and the marking of affected leases use one lock, so
+  an effect whose check came first may still finish, and no effect whose check comes later may start. Nothing here undoes an
+  effect that already happened.
 * Every reassessment is appended to a hash-chained log with the original decision, the change, the new decision and the action
   taken, so the evidence of what changed and why survives the operation.
 
@@ -23,12 +28,14 @@ import dataclasses
 import hashlib
 import json
 import time
+import uuid
 
+from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from threading import RLock
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Set, Tuple, Union
+from typing import Any, Callable, Deque, Dict, Iterable, List, Mapping, Optional, Set, Tuple, Union
 
 from .processing_context import Decision, ProcessingContext, ProcessingDecision, RuleResult, new_id
 from .utils.store import open_db
@@ -76,6 +83,8 @@ class Lease:
     reason: str = ""
     consumed_approval: Optional[str] = None
     resumed_from: Optional[str] = None
+    bound_agent: Optional[str] = None  # first agent that acted on a lease whose request named none; nobody else may use it
+    generation: int = 0  # counts the changes that hit this lease; only the newest reassessment may re-activate it
     _engine: Any = field(default=None, repr=False, compare=False)
 
     def check(self) -> "Lease":
@@ -134,6 +143,10 @@ class ChangeBus:
         self._lock = RLock()
         self.epoch = 0  # bumped on every change: lets safe caches prove they have not been outdated
 
+    def bump(self) -> None:
+        with self._lock:
+            self.epoch += 1
+
     def subscribe(self, callback: Callable[[str, str, str], None]) -> None:
         with self._lock:
             self._subs.append(callback)
@@ -151,8 +164,15 @@ CREATE TABLE IF NOT EXISTS reassessments (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, auth_id TEXT NOT NULL, request_id TEXT NOT NULL, trigger_kind TEXT NOT NULL,
     trigger_key TEXT NOT NULL, detail TEXT NOT NULL, original_decision TEXT NOT NULL, original_fingerprint TEXT NOT NULL,
     new_decision TEXT NOT NULL, new_rules TEXT NOT NULL, action TEXT NOT NULL, at REAL NOT NULL, prev_hash TEXT NOT NULL, hash TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS changes (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, origin TEXT NOT NULL, kind TEXT NOT NULL, key_digest TEXT NOT NULL, at REAL NOT NULL);
 """
 _GENESIS = "0" * 64
+
+
+def _key_digest(key: str) -> str:
+    """Change keys can name a data subject; the shared change list holds only their digest."""
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
 
 class ReassessmentEngine:
@@ -165,6 +185,7 @@ class ReassessmentEngine:
         lease_ttl: float = 300.0,
         max_leases: int = 20000,
         clock: Callable[[], float] = time.time,
+        on_foreign_change: Optional[Callable[[], None]] = None,
     ):
         self._evaluate = evaluate
         self._backs = backs_approval
@@ -174,10 +195,17 @@ class ReassessmentEngine:
         self._lock = RLock()
         self._leases: Dict[str, Lease] = {}
         self._index: Dict[str, Set[str]] = {}
+        self._digests: Dict[str, str] = {}  # digest -> key, for the keys in the index
+        self._recent: Deque[Tuple[int, str]] = deque(maxlen=4096)  # (event number, key digest) of the latest changes
+        self._events = 0
+        self._origin = uuid.uuid4().hex
+        self._shared = str(path) != ":memory:"
+        self._on_foreign_change = on_foreign_change
         self._listeners: List[Callable[[Lease, ReassessmentAction, ProcessingDecision], None]] = []
         self._db = open_db(path)
         self._db.executescript(_SCHEMA)
-        self.stats = {"tracked": 0, "events": 0, "affected": 0, "continued": 0, "suspended": 0, "cancelled": 0, "evaluations": 0}
+        self._seen = int(self._db.execute("SELECT COALESCE(MAX(seq), 0) FROM changes").fetchone()[0])
+        self.stats = {"tracked": 0, "events": 0, "foreign_events": 0, "affected": 0, "continued": 0, "suspended": 0, "cancelled": 0, "evaluations": 0}
 
     # ------------------------------------------------------------------ lifecycle
     def close(self) -> None:
@@ -203,6 +231,7 @@ class ReassessmentEngine:
             self._leases[lease.auth_id] = lease
             for key in lease.deps:
                 self._index.setdefault(key, set()).add(lease.auth_id)
+                self._digests[_key_digest(key)] = key
             self.stats["tracked"] += 1
         return lease
 
@@ -214,6 +243,7 @@ class ReassessmentEngine:
         """Fail-closed validity check for the moment of the side effect."""
         if not auth_id:
             raise AuthorizationRevoked("-", "missing", "no authorisation lease")
+        self.sync()
         with self._lock:
             lease = self._leases.get(auth_id)
             if lease is None:
@@ -243,7 +273,7 @@ class ReassessmentEngine:
     def complete(self, auth_id: str) -> None:
         with self._lock:
             lease = self._leases.get(auth_id)
-            if lease is not None and lease.state is LeaseState.ACTIVE:
+            if lease is not None and lease.state in (LeaseState.ACTIVE, LeaseState.REASSESSING):
                 self._set_state(lease, LeaseState.COMPLETED, "operation_finished")
 
     def active(self) -> List[Lease]:
@@ -253,17 +283,35 @@ class ReassessmentEngine:
     # ------------------------------------------------------------------ change events
     def notify(self, kind: str, key: str, detail: str = "") -> ReassessmentReport:
         """A material fact changed. Reassess exactly the leases that depend on ``key``; leave every other lease alone."""
+        if self._shared:
+            self._announce(kind, key)
         with self._lock:
-            self.stats["events"] += 1
-            targets = [self._leases[a] for a in sorted(self._index.get(key, ())) if a in self._leases]
-            targets = [l for l in targets if l.state in (LeaseState.ACTIVE, LeaseState.REASSESSING)]
-            for lease in targets:
-                lease.state = LeaseState.REASSESSING  # fail closed *before* evaluating: no TOCTOU window
-                lease.reason = f"reassessing:{kind}"
-            self.stats["affected"] += len(targets)
-        continued, suspended, cancelled = [], [], []
+            targets = self._mark(kind, key)
+        return self._reassess_all(targets, kind, key, detail)
+
+    def _mark(self, kind: str, key: str) -> List[Tuple[Lease, int]]:
+        """Under the lock: stop every affected lease before anything is evaluated, so there is no check/use window."""
+        self._events += 1
+        self._recent.append((self._events, _key_digest(key)))
+        self.stats["events"] += 1
+        leases = [self._leases[a] for a in sorted(self._index.get(key, ())) if a in self._leases]
+        targets = [l for l in leases if l.state in (LeaseState.ACTIVE, LeaseState.REASSESSING)]
         for lease in targets:
-            action, new_decision = self._reassess(lease, kind, key, detail)
+            self._stop_for_reassessment(lease, kind)
+        self.stats["affected"] += len(targets)
+        return [(lease, lease.generation) for lease in targets]
+
+    @staticmethod
+    def _stop_for_reassessment(lease: Lease, kind: str) -> None:
+        lease.generation += 1
+        lease.state = LeaseState.REASSESSING
+        lease.reason = f"reassessing:{kind}"
+
+    def _reassess_all(self, targets: Iterable[Tuple[Lease, int]], kind: str, key: str, detail: str) -> ReassessmentReport:
+        continued, suspended, cancelled = [], [], []
+        targets = list(targets)
+        for lease, generation in targets:
+            action, new_decision = self._reassess(lease, generation, kind, key, detail)
             {ReassessmentAction.CONTINUE: continued, ReassessmentAction.SUSPEND: suspended,
              ReassessmentAction.CANCEL: cancelled}[action].append(lease.auth_id)
             for listener in list(self._listeners):
@@ -273,7 +321,80 @@ class ReassessmentEngine:
                     pass
         return ReassessmentReport(kind, key, len(targets), tuple(continued), tuple(suspended), tuple(cancelled))
 
-    def _reassess(self, lease: Lease, kind: str, key: str, detail: str) -> Tuple[ReassessmentAction, ProcessingDecision]:
+    # ------------------------------------------------------------------ changes made by other processes
+    def _announce(self, kind: str, key: str) -> None:
+        now = self._clock()
+        with self._lock:
+            self._db.execute("INSERT INTO changes(origin, kind, key_digest, at) VALUES (?,?,?,?)", (self._origin, kind, _key_digest(key), now))
+            # A lease older than its lifetime refuses by itself, so nobody needs a change that old.
+            self._db.execute("DELETE FROM changes WHERE at < ?", (now - max(3600.0, 2 * self.lease_ttl),))
+
+    def sync(self) -> int:
+        """Apply the changes other processes recorded since the last look. Returns how many there were."""
+        if not self._shared:
+            return 0
+        work: List[Tuple[List[Tuple[Lease, int]], str, str]] = []
+        with self._lock:  # the position moves together with the marking: nobody can see one without the other
+            rows = self._db.execute("SELECT seq, origin, kind, key_digest FROM changes WHERE seq > ? ORDER BY seq", (self._seen,)).fetchall()
+            for seq, origin, kind, digest in rows:
+                self._seen = seq
+                if origin == self._origin:
+                    continue
+                self.stats["foreign_events"] += 1
+                key = self._digests.get(digest)
+                if key is None:
+                    self._events += 1
+                    self._recent.append((self._events, digest))
+                    work.append(([], kind, ""))
+                else:
+                    work.append((self._mark(kind, key), kind, key))
+        if work and self._on_foreign_change is not None:
+            self._on_foreign_change()
+        for targets, kind, key in work:
+            if targets:
+                self._reassess_all(targets, kind, key, "recorded by another process")
+        return len(work)
+
+    # ------------------------------------------------------------------ changes during the decision itself
+    def position(self) -> int:
+        """Take this before evaluating a request and give it to ``confirm`` once the lease is tracked."""
+        self.sync()
+        with self._lock:
+            return self._events
+
+    def confirm(self, lease: Lease, since: int) -> bool:
+        """Did a fact this lease rests on change while it was being decided? Then evaluate it again. False if it no longer holds.
+
+        A change after ``track`` finds the lease in the index; this covers the ones that came after the facts were read and
+        before the lease existed."""
+        self.sync()
+        with self._lock:
+            missed = self._events - since
+            if missed > 0:
+                newer = [digest for number, digest in self._recent if number > since]
+                if len(newer) < missed or {_key_digest(k) for k in lease.deps} & set(newer):
+                    self._stop_for_reassessment(lease, "changed_during_decision")
+        return self._settle(lease, "changed_during_decision")
+
+    def revalidate(self, lease: Lease, kind: str) -> bool:
+        """Evaluate a lease against the current facts before anything acts on it. False if it does not hold."""
+        self.sync()
+        with self._lock:
+            if lease.state is LeaseState.ACTIVE:
+                self._stop_for_reassessment(lease, kind)
+        return self._settle(lease, kind)
+
+    def _settle(self, lease: Lease, kind: str) -> bool:
+        for _ in range(5):  # a newer change may arrive while this one is evaluated; after that, refuse
+            with self._lock:
+                stopped, generation = lease.state is LeaseState.REASSESSING, lease.generation
+            if not stopped:
+                break
+            self._reassess_all([(lease, generation)], kind, f"authorization:{lease.auth_id}", "")
+        with self._lock:
+            return lease.state is LeaseState.ACTIVE
+
+    def _reassess(self, lease: Lease, generation: int, kind: str, key: str, detail: str) -> Tuple[ReassessmentAction, ProcessingDecision]:
         ctx = lease.ctx
         approval = lease.consumed_approval or ctx.approval_id
         try:
@@ -292,9 +413,16 @@ class ReassessmentEngine:
             action = ReassessmentAction.CANCEL  # BLOCK / QUARANTINE: the operation may not proceed
         with self._lock:
             if action is ReassessmentAction.CONTINUE:
-                lease.state, lease.reason, lease.epoch = LeaseState.ACTIVE, "", lease.epoch + 1
-                lease.decision = new
-            else:
+                if lease.state is LeaseState.REASSESSING and lease.generation == generation:
+                    lease.state, lease.reason, lease.epoch = LeaseState.ACTIVE, "", lease.epoch + 1
+                    lease.decision = new
+                elif lease.state in (LeaseState.CANCELLED, LeaseState.EXPIRED):
+                    action = ReassessmentAction.CANCEL  # stopped meanwhile: an older, favourable evaluation never revives it
+                elif lease.state is LeaseState.SUSPENDED:
+                    action = ReassessmentAction.SUSPEND
+                # otherwise a newer change is still being evaluated and decides, or the operation has finished
+            elif lease.state in (LeaseState.ACTIVE, LeaseState.REASSESSING) or (
+                    lease.state is LeaseState.SUSPENDED and action is ReassessmentAction.CANCEL):
                 self._set_state(lease, LeaseState.SUSPENDED if action is ReassessmentAction.SUSPEND else LeaseState.CANCELLED,
                                 ",".join(r.rule_id for r in new.blocking_rules) or new.decision.value)
             self.stats[{"continue": "continued", "suspend": "suspended", "cancel": "cancelled"}[action.value]] += 1
@@ -339,6 +467,16 @@ class ReassessmentEngine:
 
     def _log(self, lease: Lease, kind: str, key: str, detail: str, new: ProcessingDecision, action: ReassessmentAction) -> None:
         now = self._clock()
+        # One write transaction from reading the previous hash to appending: other processes append to the same chain.
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            self._append_log(lease, kind, key, detail, new, action, now)
+        except BaseException:
+            self._db.execute("ROLLBACK")
+            raise
+        self._db.execute("COMMIT")
+
+    def _append_log(self, lease: Lease, kind: str, key: str, detail: str, new: ProcessingDecision, action: ReassessmentAction, now: float) -> None:
         row = self._db.execute("SELECT hash FROM reassessments ORDER BY seq DESC LIMIT 1").fetchone()
         prev = row[0] if row else _GENESIS
         fields = (lease.auth_id, lease.request_id, kind, key, detail, lease.decision.decision.value if action is not ReassessmentAction.CONTINUE else "n/a",
@@ -381,3 +519,4 @@ class ReassessmentEngine:
                     bucket.discard(auth_id)
                     if not bucket:
                         del self._index[key]
+                        self._digests.pop(_key_digest(key), None)

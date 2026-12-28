@@ -119,7 +119,14 @@ class ProcessingAuthorityTests(GovernanceTestCase):
     def test_decisions_are_recorded_without_payload(self):
         self.core.authorize(self.ctx(activity_id=None))
         log = self.core.decision_log(1)[0]
-        self.assertEqual(set(log), {"request_id", "fingerprint", "decision", "rules", "policy_version", "at"})
+        self.assertEqual(set(log), {"request_id", "fingerprint", "decision", "rules", "policy_version", "at", "reasons"})
+        self.assertIn("GOV-LAW-04:no_registered_processing_activity", log["reasons"])
+
+    def test_a_reason_never_carries_personal_data_a_caller_put_in_it(self):
+        self.core.authorize(self.ctx(ai_practices=("jan.jansen@example.org",)))
+        stored = " ".join(self.core.decision_log(1)[0]["reasons"])
+        self.assertIn("GOV-AI5-03:unrecognised_practice_tag", stored)
+        self.assertNotIn("jansen", stored)
 
     # ------------------------------------------------------------ grants
     def test_grant_roundtrip_and_scope_binding(self):

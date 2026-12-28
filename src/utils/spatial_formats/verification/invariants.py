@@ -10,15 +10,20 @@ import json
 def _validator(profile):
     """``profile`` selects the current schema or a frozen legacy version."""
     from jsonschema import Draft202012Validator
-    from referencing import Registry, Resource
     directory = Path(__file__).resolve().parents[1] / "schemas"
     schemas = [json.loads((directory / name).read_text())
                for name in ("spatial_core.json", "sdrw.json", "sgeo.json", "sdrw_0_1.json", "sgeo_0_1.json",
                             "sdrw_0_2.json", "sgeo_0_2.json")]
+    chosen = next(s for s in schemas if s["$id"].endswith("/" + profile + ".json"))
+    try:
+        from referencing import Registry, Resource
+    except ImportError:                    # jsonschema below 4.18, the last one without a compiled dependency (phones)
+        from jsonschema import RefResolver
+        store = {schema["$id"]: schema for schema in schemas}
+        return Draft202012Validator(chosen, resolver=RefResolver(chosen["$id"], chosen, store=store))
     registry = Registry().with_resources((schema["$id"], Resource.from_contents(schema))
                                          for schema in schemas)
-    return Draft202012Validator(next(s for s in schemas if s["$id"].endswith("/" + profile + ".json")),
-                                registry=registry)
+    return Draft202012Validator(chosen, registry=registry)
 
 def _schema_check(profile, document):
     error = next(_validator(profile).iter_errors(document), None)

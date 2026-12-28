@@ -9,7 +9,7 @@ attributes. This guard makes an action delegable only if it is
    dynamically attached callable), and
 3. not on the non-delegable list (lifecycle/infrastructure methods), and
 4. approved by the installed authoriser (e.g. the Governance Agent capability registry),
-   when one is installed.
+   when one is installed. Under the production profile there must be one.
 
 Stdlib only; usable from the orchestrator, BaseAgent and the command gateway.
 """
@@ -19,6 +19,8 @@ import inspect
 import re
 from threading import RLock
 from typing import Any, Callable, Optional
+
+from .enforcement_profile import production_active
 
 _IDENT = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
 
@@ -49,6 +51,11 @@ def install_authorizer(authorizer: Optional[Authorizer]) -> None:
         _authorizer = authorizer
 
 
+def installed_authorizer() -> Optional[Authorizer]:
+    with _lock:
+        return _authorizer
+
+
 def check_delegable(target: Any, *, target_name: str, action: Any, caller: str = "unknown") -> Callable[..., Any]:
     """Return the bound method for ``action`` or raise :class:`DelegationDenied`."""
     if not isinstance(action, str) or not _IDENT.match(action):
@@ -71,6 +78,8 @@ def check_delegable(target: Any, *, target_name: str, action: Any, caller: str =
             raise
         except Exception as exc:  # fail closed: a broken authoriser denies
             raise DelegationDenied(f"Delegation authoriser failed closed: {type(exc).__name__}") from exc
+    elif production_active():
+        raise DelegationDenied("No delegation authoriser is installed: the production profile refuses every delegation")
     # Bind the validated descriptor directly. An overridden __getattribute__
     # must not substitute a different callable after the class check.
     return cls_attr.__get__(target, type(target))

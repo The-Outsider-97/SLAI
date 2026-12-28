@@ -655,11 +655,13 @@ items:
     - tests/compliance/test_reassessment_and_effects.py
     - tests/release/test_severe_blocking.py
     - tests/release/test_governance_v26.py
+    - tests/release/test_production_enforcement.py
+    - tests/compliance/test_enforcement_profile.py
     finding: Without a key Governance crashed and every agent ran without a gate; the gate now always starts and health names the missing
       key. An emergency stop and other severe violations now block in recording mode. Every side-effect site in src/agents (21 had none)
       now calls guard_effect, so the effect boundary sees subprocess and outbound-network use.
-    next: Provision SLAI_GOVERNANCE_MASTER_KEY and register processing activities before full enforcement; the boundary records in observe
-      mode and blocks nothing.
+    next: The production profile (enforcement_profile) fails closed end to end, but observation is what ships. Provision
+      SLAI_GOVERNANCE_MASTER_KEY, caller identities, processing activities and effect_endpoints, then switch the profile.
   '07.03':
     title: Communication cryptography
     priority: P0

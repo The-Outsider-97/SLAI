@@ -30,6 +30,7 @@ from .base.utils.main_config_loader import get_config_section, load_global_confi
 from .base_agent import BaseAgent
 from .governance.compliance_engine import DeploymentProfile
 from .governance.core import GovernanceCore
+from .governance.enforcement_profile import activate, resolve_posture
 from .governance.processing_context import (
     DataClass,
     GovernanceDenied,
@@ -65,8 +66,12 @@ class GovernanceAgent(BaseAgent):
             )
             self._mark_runtime_degraded("configuration", "governance.enabled_ignored", RuntimeError("attempted_disable"))
 
+        self.posture = activate(resolve_posture(self.governance_config))
+        if self.posture.overridden:
+            logger.warning("Governance: the production profile overrides weaker settings: %s", ", ".join(self.posture.overridden))
         state_dir = Path(self.governance_config.get("state_dir", self.DEFAULT_STATE_DIR))
         self.core = GovernanceCore.shared(state_dir, config=self.governance_config, **kwargs)
+        self.core.adopt_posture(self.posture)
         self._register_agent_capabilities()
         self.profile_bootstrap = self.core.bootstrap_profiles(self.governance_config.get("ai_system_profiles", ()))
         if self.profile_bootstrap["errors"]:
@@ -172,10 +177,11 @@ class GovernanceAgent(BaseAgent):
           * ``"audit"``- (default) nothing is denied, but every delegation that WOULD be denied is counted and listed in
                          ``health()["delegation_audit"]`` - the evidence needed before switching to ``true``;
           * ``false``  - only the structural guard (private/dunder/lifecycle/injected actions are always refused).
+        The production profile always means ``true``.
         """
         from .governance.delegation_guard import DelegationDenied, install_authorizer
 
-        setting = self.governance_config.get("enforce_capability_registry", "audit")
+        setting = self.posture.enforce_capability_registry
         self.delegation_audit = {"mode": "enforce" if setting is True else ("audit" if setting == "audit" else "off"), "checked": 0, "would_deny": []}
         if setting is not True and setting != "audit":
             install_authorizer(None)
@@ -204,7 +210,7 @@ class GovernanceAgent(BaseAgent):
         gc = dict(self.governance_config.get("agent_gate") or {})
         aliases = {spec.get("class_name"): key for key, spec in factory_specs(Path(__file__).resolve().parent).items() if spec.get("class_name")}
         gate = AgentGate(
-            self.core, mode=str(gc.get("mode", "observe")), enforce_agents=gc.get("enforce_agents", ()),
+            self.core, mode=self.posture.gate_mode, enforce_agents=gc.get("enforce_agents", ()),
             default_purpose=str(gc.get("default_purpose", "agent_execution")), default_purposes=gc.get("default_purposes") or {},
             default_tenant_id=gc.get("default_tenant_id"), learning_agents=gc.get("learning_agents", ("learning",)),
             learn_modes=gc.get("learn_modes", ("train", "auto", "fine_tune", "finetune")), marking_agents=gc.get("marking_agents") or {},
@@ -238,7 +244,7 @@ class GovernanceAgent(BaseAgent):
     def health(self) -> Dict[str, Any]:
         """Truthful health: includes runtime-contract status and the governance component checklist."""
         health = self._report_core_health("health")
-        return {"agent": self.runtime_status(), "governance": health, "gate": self.agent_gate.status(),
+        return {"agent": self.runtime_status(), "governance": health, "enforcement_profile": self.posture.report(), "gate": self.agent_gate.status(),
                 "delegation_audit": self.delegation_audit, "registration": self.runtime_registration}
 
     # ------------------------------------------------------------------ authority API

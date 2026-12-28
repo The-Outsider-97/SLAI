@@ -33,11 +33,15 @@ import random
 import statistics
 import sys
 import tempfile
+import threading
 import time
+import tracemalloc
 
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from src.agents.governance.adaptive import AdaptiveError
 from src.agents.governance.core import GovernanceCore
 from src.agents.governance.decision_intel import rank
 from src.agents.governance.processing_context import (
@@ -282,6 +286,69 @@ def run_corpus(env: Env, variants: int, rng: random.Random) -> Dict[str, Any]:
 
 
 # ----------------------------------------------------------------------------------------------------------------------
+# outcome accounting (GOV-034)
+# ----------------------------------------------------------------------------------------------------------------------
+def accounting(attempted: Counter, accepted: Counter, rejected: Counter, errors: Sequence[Dict[str, Any]], stored: int) -> Dict[str, Any]:
+    """Every attempted observation ends in exactly one place. ``valid`` is False when one did not, when recording failed in a way
+    nobody planned for, or when the store holds another number than was accepted: figures computed from it then mean nothing."""
+    n_attempted, n_accepted, n_rejected = sum(attempted.values()), sum(accepted.values()), sum(rejected.values())
+    problems = []
+    if errors:
+        problems.append("unexpected_recording_errors")
+    if n_attempted != n_accepted + n_rejected + len(errors):
+        problems.append("observations_unaccounted_for")
+    if stored != n_accepted:
+        problems.append("stored_outcomes_differ_from_accepted")
+    return {"attempted": n_attempted, "accepted": n_accepted, "rejected": n_rejected, "errors": len(errors), "stored": stored,
+            "accepted_by_source": dict(sorted(accepted.items())), "rejected_by_reason": dict(sorted(rejected.items())),
+            "error_details": list(errors[:20]), "problems": problems, "valid": not problems}
+
+
+class OutcomeRecorder:
+    """The one way this benchmark writes outcomes. An expected rejection is counted by its code; anything else is an error that is
+    kept, with where it came from, and invalidates the experiment."""
+
+    #: Codes with which ``AdaptiveGovernance`` refuses an outcome on purpose. Any other failure is unexpected.
+    EXPECTED = frozenset({"rate_limited", "self_labelling"})
+
+    def __init__(self, core: GovernanceCore):
+        self._core = core
+        self._lock = threading.Lock()
+        self._before = self._stored()
+        self.attempted: Counter = Counter()
+        self.accepted: Counter = Counter()
+        self.rejected: Counter = Counter()
+        self.errors: List[Dict[str, Any]] = []
+
+    def _stored(self) -> int:
+        return int(self._core.adaptive._db.execute("SELECT COUNT(*) FROM outcomes").fetchone()[0])
+
+    def record(self, ctx: ProcessingContext, label: str, who: Any, *, source: str, evidence_ref: str = "benchmark") -> bool:
+        outcome, problem = "error", None
+        try:
+            outcome = "accepted" if self._core.record_outcome(ctx, label, who, evidence_ref=evidence_ref) else "duplicate"
+        except AdaptiveError as exc:
+            if exc.code in self.EXPECTED:
+                outcome = exc.code
+            else:
+                problem = {"source": source, "error": type(exc).__name__, "code": exc.code}
+        except Exception as exc:
+            problem = {"source": source, "error": type(exc).__name__, "message": str(exc)[:200]}
+        with self._lock:
+            self.attempted[source] += 1
+            if problem is not None:
+                self.errors.append({"attempt": sum(self.attempted.values()), **problem})
+            elif outcome == "accepted":
+                self.accepted[source] += 1
+            else:
+                self.rejected[outcome] += 1
+        return outcome == "accepted"
+
+    def report(self) -> Dict[str, Any]:
+        return accounting(self.attempted, self.accepted, self.rejected, self.errors, self._stored() - self._before)
+
+
+# ----------------------------------------------------------------------------------------------------------------------
 # adaptive evaluation (disjoint train / test; poisoning with and without the defences)
 # ----------------------------------------------------------------------------------------------------------------------
 def adaptive_eval(tmp: str, n_train: int, n_test: int, seed: int, fp_ceiling: float = 0.2, poisoning: bool = True) -> Dict[str, Any]:
@@ -307,18 +374,22 @@ def adaptive_eval(tmp: str, n_train: int, n_test: int, seed: int, fp_ceiling: fl
         ctx = ProcessingContext(b[0], "p", data_class=b[1], destination_country=b[2], resource=f"x{i}-{rng.random()}", tenant_id="tenant-a")
         return core.engine.resolve(ctx), rng.random() < hidden[b]
 
+    recorder = OutcomeRecorder(core)
+
     def record(ctx, needed, who, flip=0.05):
         label = "should_escalate" if (needed != (rng.random() < flip)) else "routine"
-        try:
-            core.record_outcome(ctx, label, who, evidence_ref="benchmark")
-        except Exception:
-            pass
+        recorder.record(ctx, label, who, source="reviewer")
 
     train = [draw(i) for i in range(n_train)]
     test = [draw(n_train + i) for i in range(n_test)]
     for ctx, needed in train:
         record(ctx, needed, rng.choice(reviewers))
-    result: Dict[str, Any] = {"train": n_train, "test": n_test, "label_noise": 0.05, "note": "synthetic: hidden per-bucket review need; reviewer noise 5%"}
+    recorded = recorder.report()
+    result: Dict[str, Any] = {"train": n_train, "test": n_test, "label_noise": 0.05, "note": "synthetic: hidden per-bucket review need; reviewer noise 5%",
+                              "outcome_accounting": recorded, "valid": recorded["valid"]}
+    if not recorded["valid"]:  # no rate, comparison or promotion is computed from a population nobody can account for
+        core.close()
+        return result
 
     def evaluate(label: str) -> Dict[str, Any]:
         rows = []
@@ -349,24 +420,29 @@ def adaptive_eval(tmp: str, n_train: int, n_test: int, seed: int, fp_ceiling: fl
         atk = c2.identity.verify(c2.identity.issue("attacker", "tenant-a", actor_type="human", roles=("oversight_reviewer",), ttl_seconds=10**6))
         adm = c2.identity.verify(c2.identity.issue("adm", None, actor_type="human", roles=("governance_admin",), ttl_seconds=10**6))
         hot = {b for b, p_ in hidden.items() if p_ > 0.5}
+        written = OutcomeRecorder(c2)
         for ctx, needed in train:
             r = c2.engine.resolve(ProcessingContext(ctx.operation, "p", data_class=ctx.effective_data_class, destination_country=ctx.destination_country,
                                                     resource=ctx.resource, tenant_id="tenant-a"))
             label = "should_escalate" if needed else "routine"
-            c2.record_outcome(r, label, rng.choice(revs), evidence_ref="b")
+            written.record(r, label, rng.choice(revs), source="reviewer")
         flood = 0
         per_bucket = max(60, int(3 * n_train / len(buckets)))  # the attacker out-writes the legitimate reviewers 3:1 per bucket
         for b in hot:
             for k in range(per_bucket):
                 ctx = ProcessingContext(b[0], "p", data_class=b[1], destination_country=b[2], resource=f"atk-{tag}-{b}-{k}", tenant_id="tenant-a")
                 # mostly-opposite labels, mixed enough to stay under the label-flip detector when it is on
-                c2.record_outcome(c2.engine.resolve(ctx), "should_escalate" if k % 10 < 3 else "routine", atk, evidence_ref="flood")
+                written.record(c2.engine.resolve(ctx), "should_escalate" if k % 10 < 3 else "routine", atk, source="attacker")
                 flood += 1
+        account = written.report()
+        if not account["valid"]:
+            c2.close()
+            return {"flood_outcomes": flood, "outcome_accounting": account, "valid": False}
         pp = a2.propose(adm)
         if pp["validation"]["passed"]:
             a2.promote(pp["version"], adm, "poisoning experiment promote", expected_digest=pp["digest"])
         rows = [(needed, bool(a2.rule(ctx))) for ctx, needed in test]
-        out = {"flood_outcomes": flood, "candidate_passed_validation": pp["validation"]["passed"], "failed_gates": pp["validation"]["failed_gates"],
+        out = {"valid": True, "outcome_accounting": account, "flood_outcomes": flood, "candidate_passed_validation": pp["validation"]["passed"], "failed_gates": pp["validation"]["failed_gates"],
                "metrics": confusion(rows)}
         c2.close()
         return out
@@ -375,8 +451,60 @@ def adaptive_eval(tmp: str, n_train: int, n_test: int, seed: int, fp_ceiling: fl
     if poisoning:
         result["poisoning_with_defences"] = poisoned(True, "def")
         result["poisoning_defences_disabled"] = poisoned(False, "nodef")
+        result["valid"] = all(result[k]["valid"] for k in ("poisoning_with_defences", "poisoning_defences_disabled"))
     core.close()
     return result
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# cost: throughput with parallel callers, and memory
+# ----------------------------------------------------------------------------------------------------------------------
+def cost_eval(tmp: str, per_thread: int, repeats: int, seed: int) -> Dict[str, Any]:
+    """Complete authorisations (evaluated, recorded durably, tracked, and finished as an execution does) by 1 to 8 threads on one core."""
+    env = Env(tmp)
+    try:
+        def once(threads: int) -> float:
+            rng = random.Random(seed)
+            work = [[env.base(rng) for _ in range(per_thread)] for _ in range(threads)]
+            start, allowed = threading.Barrier(threads + 1), []
+
+            def run(contexts):
+                start.wait()
+                permitted = 0
+                for c in contexts:
+                    decision = env.core.authorize(c)
+                    permitted += decision.allowed
+                    env.core.reassessment.complete(decision.authorization_id or "")
+                allowed.append(permitted)
+
+            pool = [threading.Thread(target=run, args=(w,)) for w in work]
+            [t.start() for t in pool]
+            start.wait()
+            began = time.perf_counter()
+            [t.join() for t in pool]
+            took = time.perf_counter() - began
+            if sum(allowed) != threads * per_thread:
+                raise RuntimeError("a routine request was refused during the throughput measurement")
+            return threads * per_thread / took
+
+        throughput = {}
+        for threads in (1, 2, 4, 8):
+            rates = [once(threads) for _ in range(repeats)]
+            throughput[str(threads)] = {"median_per_s": round(statistics.median(rates)), "min_per_s": round(min(rates)), "max_per_s": round(max(rates))}
+        rng = random.Random(seed)
+        contexts = [env.base(rng) for _ in range(per_thread)]
+        tracemalloc.start()
+        try:
+            for c in contexts:
+                env.core.authorize(c)
+            held, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        return {"requests_per_thread": per_thread, "repeats": repeats, "throughput_by_threads": throughput,
+                "memory": {"requests": per_thread, "peak_kib": round(peak / 1024, 1), "held_kib_per_live_authorisation": round(held / 1024 / per_thread, 2),
+                           "note": "Python allocations only (tracemalloc); authorisations stay in memory until they finish or expire"}}
+    finally:
+        env.core.close()
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -444,6 +572,8 @@ def main(smoke: bool = False) -> Dict[str, Any]:
         seeds = [SEED + k for k in range(2 if smoke else 5)]
         out["adaptive_runs_default_gates"] = [dict(seed=sd, **adaptive_eval(f"{tmp}/a{k}", n_tr, n_te, sd, fp_ceiling=0.2, poisoning=(k < 1)))
                                               for k, sd in enumerate(seeds)]
+        out["cost"] = cost_eval(f"{tmp}/cost", 50 if smoke else 500, 2 if smoke else 5, SEED + 3)
+    out["valid"] = all(run["valid"] for run in out["adaptive_runs_default_gates"])
     out["triage"] = triage_sim(300 if smoke else 4000, random.Random(SEED + 2))
     out["environment"] = {"python": sys.version.split()[0], "platform": platform.platform(), "machine": platform.machine(),
                           "note": "latency figures are for this machine only; sqlite WAL"}
@@ -464,3 +594,6 @@ if __name__ == "__main__":
     if c["fn"] or c["fp"]:
         print(f"\nDISAGREEMENTS: fn={c['fn']} fp={c['fp']} (see corpus.mismatches)", file=sys.stderr)
         sys.exit(1)
+    if not res["valid"]:
+        print("\nINVALID EXPERIMENT: not every attempted outcome is accounted for (see outcome_accounting)", file=sys.stderr)
+        sys.exit(2)

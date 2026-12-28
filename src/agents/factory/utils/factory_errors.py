@@ -1021,6 +1021,13 @@ class FactoryStateError(FactoryOrchestrationError):
     default_category = "factory.state"
 
 
+class GovernanceUnavailableError(FactoryStateError, PermissionError):
+    """Governance is required for agent creation and cannot decide: nothing is created. A PermissionError: never a fallback case."""
+
+    default_code = "FAC-1508"
+    default_message = "Governance is required and unavailable"
+
+
 class FallbackPolicyError(FactoryOrchestrationError):
     default_code = "FAC-1506"
     default_message = "Factory fallback policy failed"
@@ -1339,6 +1346,7 @@ __all__ = [
     "AgentInvocationError",
     "AgentLifecycleError",
     "FactoryStateError",
+    "GovernanceUnavailableError",
     "FallbackPolicyError",
     "DegradedAgentError",
     "FactoryRuntimeError",

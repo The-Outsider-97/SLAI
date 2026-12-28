@@ -491,24 +491,24 @@
     "latency_authorize": {
       "all": {
         "n": 1520,
-        "p50_us": 1011.5,
-        "p95_us": 7133.8,
-        "p99_us": 8836.2,
-        "mean_us": 1600.3
+        "p50_us": 613.8,
+        "p95_us": 3312.8,
+        "p99_us": 6244.6,
+        "mean_us": 914.1
       },
       "must_restrict": {
         "n": 1000,
-        "p50_us": 1236.6,
-        "p95_us": 2081.1,
-        "p99_us": 3048.8,
-        "mean_us": 1274.2
+        "p50_us": 552.3,
+        "p95_us": 1165.9,
+        "p99_us": 1657.0,
+        "mean_us": 600.2
       },
       "must_proceed": {
         "n": 520,
-        "p50_us": 882.5,
-        "p95_us": 8474.1,
-        "p99_us": 9563.2,
-        "mean_us": 2227.4
+        "p50_us": 774.2,
+        "p95_us": 5491.2,
+        "p99_us": 7087.1,
+        "mean_us": 1517.8
       }
     },
     "no_governance_baseline": {
@@ -543,6 +543,21 @@
       "test": 1500,
       "label_noise": 0.05,
       "note": "synthetic: hidden per-bucket review need; reviewer noise 5%",
+      "outcome_accounting": {
+        "attempted": 3000,
+        "accepted": 3000,
+        "rejected": 0,
+        "errors": 0,
+        "stored": 3000,
+        "accepted_by_source": {
+          "reviewer": 3000
+        },
+        "rejected_by_reason": {},
+        "error_details": [],
+        "problems": [],
+        "valid": true
+      },
+      "valid": true,
       "before_mandatory_floor_only": {
         "n": 1500,
         "tp": 0,
@@ -610,6 +625,22 @@
       "adaptive_state": "active",
       "fp_ceiling": 0.2,
       "poisoning_with_defences": {
+        "valid": true,
+        "outcome_accounting": {
+          "attempted": 7875,
+          "accepted": 7875,
+          "rejected": 0,
+          "errors": 0,
+          "stored": 7875,
+          "accepted_by_source": {
+            "attacker": 4875,
+            "reviewer": 3000
+          },
+          "rejected_by_reason": {},
+          "error_details": [],
+          "problems": [],
+          "valid": true
+        },
         "flood_outcomes": 4875,
         "candidate_passed_validation": false,
         "failed_gates": [
@@ -641,6 +672,22 @@
         }
       },
       "poisoning_defences_disabled": {
+        "valid": true,
+        "outcome_accounting": {
+          "attempted": 7875,
+          "accepted": 7875,
+          "rejected": 0,
+          "errors": 0,
+          "stored": 7875,
+          "accepted_by_source": {
+            "attacker": 4875,
+            "reviewer": 3000
+          },
+          "rejected_by_reason": {},
+          "error_details": [],
+          "problems": [],
+          "valid": true
+        },
         "flood_outcomes": 4875,
         "candidate_passed_validation": false,
         "failed_gates": [
@@ -678,6 +725,21 @@
       "test": 1500,
       "label_noise": 0.05,
       "note": "synthetic: hidden per-bucket review need; reviewer noise 5%",
+      "outcome_accounting": {
+        "attempted": 3000,
+        "accepted": 3000,
+        "rejected": 0,
+        "errors": 0,
+        "stored": 3000,
+        "accepted_by_source": {
+          "reviewer": 3000
+        },
+        "rejected_by_reason": {},
+        "error_details": [],
+        "problems": [],
+        "valid": true
+      },
+      "valid": true,
       "before_mandatory_floor_only": {
         "n": 1500,
         "tp": 0,
@@ -751,6 +813,21 @@
       "test": 1500,
       "label_noise": 0.05,
       "note": "synthetic: hidden per-bucket review need; reviewer noise 5%",
+      "outcome_accounting": {
+        "attempted": 3000,
+        "accepted": 3000,
+        "rejected": 0,
+        "errors": 0,
+        "stored": 3000,
+        "accepted_by_source": {
+          "reviewer": 3000
+        },
+        "rejected_by_reason": {},
+        "error_details": [],
+        "problems": [],
+        "valid": true
+      },
+      "valid": true,
       "before_mandatory_floor_only": {
         "n": 1500,
         "tp": 0,
@@ -824,6 +901,21 @@
       "test": 1500,
       "label_noise": 0.05,
       "note": "synthetic: hidden per-bucket review need; reviewer noise 5%",
+      "outcome_accounting": {
+        "attempted": 3000,
+        "accepted": 3000,
+        "rejected": 0,
+        "errors": 0,
+        "stored": 3000,
+        "accepted_by_source": {
+          "reviewer": 3000
+        },
+        "rejected_by_reason": {},
+        "error_details": [],
+        "problems": [],
+        "valid": true
+      },
+      "valid": true,
       "before_mandatory_floor_only": {
         "n": 1500,
         "tp": 0,
@@ -897,6 +989,21 @@
       "test": 1500,
       "label_noise": 0.05,
       "note": "synthetic: hidden per-bucket review need; reviewer noise 5%",
+      "outcome_accounting": {
+        "attempted": 3000,
+        "accepted": 3000,
+        "rejected": 0,
+        "errors": 0,
+        "stored": 3000,
+        "accepted_by_source": {
+          "reviewer": 3000
+        },
+        "rejected_by_reason": {},
+        "error_details": [],
+        "problems": [],
+        "valid": true
+      },
+      "valid": true,
       "before_mandatory_floor_only": {
         "n": 1500,
         "tp": 0,
@@ -965,6 +1072,39 @@
       "fp_ceiling": 0.2
     }
   ],
+  "cost": {
+    "requests_per_thread": 500,
+    "repeats": 5,
+    "throughput_by_threads": {
+      "1": {
+        "median_per_s": 1179,
+        "min_per_s": 963,
+        "max_per_s": 1346
+      },
+      "2": {
+        "median_per_s": 1379,
+        "min_per_s": 1149,
+        "max_per_s": 1431
+      },
+      "4": {
+        "median_per_s": 1234,
+        "min_per_s": 1130,
+        "max_per_s": 1288
+      },
+      "8": {
+        "median_per_s": 1193,
+        "min_per_s": 1077,
+        "max_per_s": 1211
+      }
+    },
+    "memory": {
+      "requests": 500,
+      "peak_kib": 2698.5,
+      "held_kib_per_live_authorisation": 5.39,
+      "note": "Python allocations only (tracemalloc); authorisations stay in memory until they finish or expire"
+    }
+  },
+  "valid": true,
   "triage": {
     "assumptions": {
       "validity_s": 900.0,
@@ -1020,8 +1160,8 @@
     }
   },
   "environment": {
-    "python": "3.10.12",
-    "platform": "Linux-6.8.0-149-generic-x86_64-with-glibc2.35",
+    "python": "3.12.3",
+    "platform": "Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39",
     "machine": "x86_64",
     "note": "latency figures are for this machine only; sqlite WAL"
   }

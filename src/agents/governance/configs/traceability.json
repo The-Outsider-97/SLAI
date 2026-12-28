@@ -471,16 +471,18 @@
       "applicability": "AI Act",
       "components": [
         "governance/effect_boundary.py",
-        "governance/agent_gate.py"
+        "governance/agent_gate.py",
+        "governance/enforcement_profile.py"
       ],
       "tests": [
-        "tests/compliance/test_governance_runtime.py"
+        "tests/compliance/test_governance_runtime.py",
+        "tests/compliance/test_enforcement_profile.py"
       ],
       "controls": [
         "GOV-ENF-01"
       ],
       "declared": "partial",
-      "limitation": "Effects performed outside governed_execution / BaseAgent.execute are not intercepted."
+      "limitation": "The shipped observation profile records and blocks severe cases only. Under the production profile an effect outside a governed execution is refused where the call site calls guard_effect; code that does not call it is not intercepted."
     },
     {
       "article": "AI Act Art. 14; GDPR Art. 5(1)(c), 25",

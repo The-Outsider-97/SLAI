@@ -53,7 +53,7 @@ from ..base.failure_taxonomy import DEFAULT_FAILURE_TAXONOMY
 from ..base.modules.task_envelope import FIELD as TASK_ENVELOPE_FIELD, TaskRefused, current_task, new_envelope
 from ..runtime_contracts import is_retry_safe
 from ..governance.delegation_guard import check_delegable
-from ..governance.agent_gate import governed_execution, gate_after
+from ..governance.agent_gate import governed_execution, gate_after, task_for_agent
 from src.communication.communication_integration import safe_identifier
 from .router_strategy import BaseRouterStrategy, build_router_strategy
 from logs.logger import get_logger, PrettyPrinter # pyright: ignore[reportMissingImports]
@@ -797,7 +797,7 @@ class TaskRouter:
             if owns_execution:
                 return delegated({**task_payload, TASK_ENVELOPE_FIELD: self._envelope_for_agent(instance.name, envelope)})
             with governed_execution(agent_name, task_payload) as decision:
-                return gate_after(agent_name, task_payload, delegated(task_payload), decision)
+                return gate_after(agent_name, task_payload, delegated(task_for_agent(instance, task_payload)), decision)
         operation.execution_is_idempotent = is_retry_safe(method, task_payload) and not owns_execution
         operation.failure_taxonomy = getattr(instance, "FAILURE_TAXONOMY", DEFAULT_FAILURE_TAXONOMY)
         return operation

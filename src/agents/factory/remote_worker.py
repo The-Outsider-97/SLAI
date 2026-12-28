@@ -4,9 +4,10 @@ import importlib
 import json
 import sys
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from types import ModuleType
-from typing import Any, Dict, Mapping, Optional, TextIO, Tuple, Type
+from typing import Any, Dict, Iterator, Mapping, Optional, TextIO, Tuple, Type
 
 from .utils.config_loader import get_config_section, load_global_config
 from .utils.factory_errors import *
@@ -105,6 +106,7 @@ class RemoteWorkerRequest:
     kwargs: Dict[str, Any] = field(default_factory=dict)
     request_id: Optional[str] = None
     agent_type: Optional[str] = None
+    governance: Optional[Mapping[str, Any]] = field(default=None, repr=False)  # authorisation handed over by the parent process
 
     @classmethod
     def from_payload(cls, payload: Mapping[str, Any], config: RemoteWorkerConfig) -> "RemoteWorkerRequest":
@@ -138,6 +140,7 @@ class RemoteWorkerRequest:
             kwargs=kwargs,
             request_id=str(request_id) if request_id not in (None, "") else None,
             agent_type=str(agent_type) if agent_type not in (None, "") else None,
+            governance=data.get("governance") if isinstance(data.get("governance"), Mapping) else None,
         )
 
     def context(self) -> Dict[str, Any]:
@@ -337,6 +340,32 @@ class RemoteWorker:
             )
         return method
 
+    @contextmanager
+    def _governed(self, request: RemoteWorkerRequest) -> Iterator[None]:
+        """Production: start governance in this process and run the request under the authorisation the parent handed over.
+
+        Nothing is imported or constructed before that authorisation is redeemed. Under the observation profile the parent
+        process has already recorded the call and this is a pass-through."""
+        from ..agent_factory import AgentFactory
+        from ..collaborative.shared_memory import SharedMemory
+        from ..governance.agent_gate import installed_gate
+        from ..governance.enforcement_profile import production_active
+
+        if not production_active():
+            yield
+            return
+        factory = AgentFactory()
+        try:
+            name = factory.agent_type_of(request.module_path, request.class_name)
+            factory._ensure_governance(name, SharedMemory())
+            gate = installed_gate()
+            if gate is None:
+                raise PermissionError("no governance gate in this worker process")
+            with gate.taken_over(name, request.governance):
+                yield
+        finally:
+            factory.shutdown()
+
     def invoke(self, request: RemoteWorkerRequest) -> RemoteWorkerInvocation:
         start_ms = monotonic_ms()
         diagnostics: Dict[str, Any] = {
@@ -348,9 +377,10 @@ class RemoteWorker:
             if not self.settings.enabled:
                 raise RemoteWorkerInvocationError("Remote worker is disabled by configuration", context=request.context())
 
-            agent = self.build_agent(request)
-            method = self.resolve_method(agent, request)
-            result = method(*request.args, **request.kwargs)
+            with self._governed(request):
+                agent = self.build_agent(request)
+                method = self.resolve_method(agent, request)
+                result = method(*request.args, **request.kwargs)
             duration_ms = monotonic_ms() - start_ms
             diagnostics.update({"agent_type": type(agent).__name__, "result_type": type(result).__name__})
             return RemoteWorkerInvocation(

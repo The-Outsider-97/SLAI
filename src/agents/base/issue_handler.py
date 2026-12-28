@@ -43,7 +43,7 @@ from .utils.config_loader import load_global_config, get_config_section
 from .utils.base_errors import *
 from .utils.base_helpers import *
 from .success_taxonomy import is_verified_recovery
-from ..governance.agent_gate import gate_after, governed_execution
+from ..governance.agent_gate import gate_after, governed_execution, task_for_agent
 from ..governance.delegation_guard import check_delegable
 from logs.logger import get_logger, PrettyPrinter  # pyright: ignore[reportMissingImports]
 
@@ -358,7 +358,7 @@ class IssueHandler:
             if scope is not None:
                 scope["invocations"] += 1
             try:
-                result = perform_task(task_data)
+                result = perform_task(task_for_agent(agent, task_data))
             except PermissionError as exc:  # refused or cancelled: asking again is not recovery
                 if scope is not None:
                     scope["refused"] = type(exc).__name__

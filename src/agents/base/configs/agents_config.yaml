@@ -2064,6 +2064,15 @@ experimentation_agent:
   metrics_enabled: true
 
 governance_agent:
+  # The one switch above agent_gate.mode, enforce_capability_registry and require_for_agent_creation (governance/enforcement_profile.py):
+  #   observation = record every decision, block severe established violations; the settings below keep their meaning
+  #   production  = everything fails closed: gate and effect boundary enforce, only registered capabilities can be delegated to, and no
+  #                 agent is created unless governance is running with its signing key. Overrides weaker settings below.
+  # SLAI_GOVERNANCE_PROFILE=production in the environment does the same for one process; the environment can never relax this file.
+  enforcement_profile: observation
+  # Where hosts are and whose they are, for effects that send personal data out. Under enforcement such an effect must declare its
+  # destination or be listed here, e.g.  hooks.example.org: {country: NL, recipient: processor-a}
+  effect_endpoints: {}
   # NOTE: 'enabled: false' is ignored by design - regulatory enforcement cannot be switched off.
   enabled: true
   state_dir: "data/governance"

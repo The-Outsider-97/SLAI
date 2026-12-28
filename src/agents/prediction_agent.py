@@ -72,6 +72,8 @@ _TASK_KEYS = {"operation", "payload", "governance_context"}
 class PredictionAgent(BaseAgent):
     """Forecasts with horizon, uncertainty, provenance and abstention; advisory only."""
 
+    RECEIVES_GOVERNANCE_CONTEXT = True  # passed on to the governed calls this agent makes itself
+
     AGENT_KEY = "prediction_agent"
     CHECKPOINTING_SUPPORTED = False  # forecast records live in the subsystem's protected memory
     alternative_execute_is_safe_after_failure = False

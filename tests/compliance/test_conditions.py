@@ -228,13 +228,13 @@ class ReleaseRuntimePostTests(ConditionTestCase):
         name = "approved_condition:runtime:egress-only-to-allowlist"
         with governed_scope("agent-a", d, self.request()):
             with self.assertRaises(ConditionsUnmet):  # nobody can verify it: fail closed
-                self.core.effects.guard("network_outbound", "t")
+                self.core.effects.guard("network_outbound", "t", destination_country="NL")
             allowed = {"value": True}
             self.core.conditions.register_runtime_verifier(name, lambda auth, kind, target: (allowed["value"], "ok"))
-            self.assertEqual(self.core.effects.guard("network_outbound", "t").outcome, "scoped")
+            self.assertEqual(self.core.effects.guard("network_outbound", "t", destination_country="NL").outcome, "scoped")
             allowed["value"] = False
             with self.assertRaises(ConditionsUnmet):
-                self.core.effects.guard("network_outbound", "t")
+                self.core.effects.guard("network_outbound", "t", destination_country="NL")
             self.assertEqual(self.core.effects.guard("read_internal", "cfg").outcome, "scoped")  # low-risk effects are not gated
 
     def test_failed_mandatory_condition_stops_the_running_operation(self):

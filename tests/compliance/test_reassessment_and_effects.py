@@ -279,7 +279,7 @@ class EffectBoundaryTests(GovernanceTestCase):
         before = self.core.health()
         d = self.scope_for()
         with governed_scope("agent-a", d, self.ctx()):
-            permit = self.core.effects.guard("network_outbound", "https://x.invalid")
+            permit = self.core.effects.guard("network_outbound", "https://x.invalid", destination_country="NL")
             nested = self.core.effects.guard("file_write", "out.txt")
         self.assertEqual((permit.outcome, permit.auth_id), ("scoped", d.authorization_id))
         self.assertEqual(nested.auth_id, d.authorization_id)
