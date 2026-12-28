@@ -5,10 +5,10 @@
 checklist: SLAI v2.6 Pre-release development checklist, baseline 01, 13 December 2026
 baseline_commit: 83c7225f968d8cab8034f7576c29ac098dea97ed
 scope:
-  agents: the 35 agents in AgentFactory.DEFAULT_AGENT_SPECS
-  deferred:
-    Specification, Legal and Pedagogy agents: Not implemented. The checklist asks to implement or explicitly defer them; they are deferred
-      out of the v2.6 scope.
+  agents: the 38 agents in AgentFactory.DEFAULT_AGENT_SPECS
+  added_after_the_checklist:
+    Specification, Legal and Pedagogy agents: Implemented on 28 December 2026, not independently reviewed. Open gates are listed in
+      docs/audits/2026-12-28-specification-legal-pedagogy.md.
 items:
   '01.01':
     title: Capability and responsibility inventory
@@ -17,7 +17,7 @@ items:
     evidence:
     - tests/release/test_agent_runtime_contract.py
     - src/agents/README.md
-    finding: AgentFactory.capability_matrix() lists all 35 agents with actions, requirements and availability; one owner per implementation
+    finding: AgentFactory.capability_matrix() lists all 38 agents with actions, requirements and availability; one owner per implementation
       is tested.
     next: A test or an explicit unavailable status per advertised action.
   '01.02':
@@ -136,7 +136,7 @@ items:
     - tests/release/test_start_without_keys_or_state.py
     - tests/release/test_handler_v26.py
     - tests/release/test_browser_v26.py
-    finding: All 35 agents start or name what is missing; the Handler recovers temporary failures, stops at refusals and leaves a broken
+    finding: All 38 agents start or name what is missing; the Handler recovers temporary failures, stops at refusals and leaves a broken
       agent alone. Every browser call failed on a serialization defect; navigation, extraction and page state work again.
     next: Fault injection for timeouts and corrupted input per agent.
   '01.08':
@@ -186,7 +186,7 @@ items:
     - tests/release/test_observability_v26.py
     finding: Factory release now runs the cleanup of ten agents that skipped it; Planning and Knowledge stop their threads. Reasoning,
       Reader, Language, Spatial and Observability had no shutdown at all; they now release their caches, cancellation flags, durable
-      job journal, dialogue context, world index and registered maps, and the factory release really stops all 35 agents.
+      job journal, dialogue context, world index and registered maps, and the factory release really stops all 38 agents.
     next: Cancellation of running work.
   '02.01':
     title: Model registry and lineage

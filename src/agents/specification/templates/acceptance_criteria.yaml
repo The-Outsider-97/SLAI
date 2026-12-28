@@ -1,0 +1,34 @@
+# EARS-style criterion wording (Mavin et al. 2009) and verification defaults, consumed by modules/acceptance_criteria.py.
+# Placeholders: {precondition} {trigger} {response} {measure}. A pattern is used only when the requirement has its condition kind.
+schema_version: 1
+patterns:
+  ubiquitous: "{response}"
+  event_driven: "{trigger}, {response}"
+  state_driven: "{precondition}, {response}"
+  optional_feature: "{precondition}, {response}"
+  unwanted_behaviour: "{trigger}, {response}"
+  complex: "{precondition}, {trigger}, {response}"
+# Property pattern (Dwyer et al. 1999) named in the formal export.
+property_patterns:
+  ubiquitous: universality
+  event_driven: response
+  state_driven: universality
+  optional_feature: universality
+  unwanted_behaviour: response
+  complex: response
+verification_methods:
+  functional: test
+  security: test
+  regulatory: inspection
+  safety: test
+  performance: test
+  reliability: analysis
+  usability: demonstration
+  data: test
+  interface: test
+  geometry: inspection
+evidence:
+  test: a recorded test result that states the observed outcome and the version under test
+  analysis: an analysis report with its data, model and assumptions
+  inspection: an inspection record that names the inspected item and version
+  demonstration: a demonstration record with the scenario, participants and outcome

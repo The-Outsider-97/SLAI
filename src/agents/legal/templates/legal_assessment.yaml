@@ -1,0 +1,13 @@
+# Report shape for generate_legal_assessment (consumed by legal_report.py). Only headings and fixed notices live here; legal rules do not.
+schema_version: 1
+title: Advisory legal assessment
+notice: "This is an automated, non-binding analysis. It is not legal advice, a decision, or a statement of compliance. A qualified lawyer has to review it before anybody relies on it."
+synthetic_notice: "This assessment uses invented law. It says nothing about any real legal system."
+sections: [scope, conclusions, open_questions, conflicts, sources, limitations]
+headings: {scope: Scope, conclusions: Conclusions, open_questions: What is still unknown, conflicts: Unsettled conflicts, sources: Sources, limitations: Limitations}
+status_text:
+  supported: Follows from the stated norms and facts
+  undetermined: Cannot be determined yet
+  conflicted: Norms point in opposite directions and nothing settles it
+  defeated: Set aside by a prevailing norm
+  not_derived: Does not follow from the stated norms and facts

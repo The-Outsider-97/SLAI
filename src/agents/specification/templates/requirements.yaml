@@ -1,0 +1,67 @@
+# Wording rules for requirement elicitation and requirement-level quality checks (consumed by modules/requirements_elicitation.py
+# and modules/requirements_quality.py). Terms are matched as whole words or phrases, case-insensitively.
+# The smell categories follow Femmer et al. (2017) and Ferrari et al. (2016); the word lists are SLAI's own.
+schema_version: 1
+
+# First matching category wins; `functional` is the fallback.
+categories:
+  security: [password, encrypt, encrypted, encryption, authenticate, authentication, authorise, authorize, authorization, access control, credential, wachtwoord, versleuteld, versleutelen, toegangsrechten]
+  regulatory: [law, legislation, regulation, comply, complies, compliance, gdpr, avg, bbl, building code, statutory, wet, wetgeving, besluit, voldoen aan]
+  safety: [hazard, injury, emergency, fire, alarm, evacuation, brand, vluchtroute, nood, veiligheid]
+  performance: [latency, throughput, response time, respond, load time, per second, reactietijd, laadtijd]
+  reliability: [availability, uptime, failover, backup, recover, restore, beschikbaarheid, herstel]
+  usability: [accessible, wcag, screen reader, learnable, user-friendly, usability, toegankelijk, gebruiksvriendelijk]
+  data: [retain, retention, database, store, archive, delete, records, bewaren, opslaan, gegevens, verwijderen]
+  interface: [api, interface, export, import, format, protocol, koppeling]
+  geometry: [height, width, area, floor, wall, setback, hoogte, breedte, oppervlakte, vloer, gevel]
+
+# Subjects that make weak wording ("will", "can") a requirement candidate instead of a statement of fact.
+system_subjects: [system, application, app, software, platform, service, module, component, device, controller, server, website, user, users, operator, administrator, building, supplier, contractor, systeem, applicatie, gebruiker, gebruikers, gebouw, leverancier]
+non_system_subjects: [user, users, operator, administrator, supplier, contractor, gebruiker, gebruikers, leverancier]
+
+goal_cues:
+  en: [goal, objective, aim, purpose, in order to]
+  nl: [doel, doelstelling]
+  de: [ziel, zweck]
+  fr: [objectif, but]
+  es: [objetivo, finalidad]
+
+design_cues: [use, be implemented, be built, be written, be developed, be based, be hosted, gebruiken, gebruikmaken]
+
+# code -> language -> terms
+smells:
+  vague_term:
+    en: [appropriate, adequate, sufficient, reasonable, fast, quick, quickly, rapid, slow, easy, easily, simple, user-friendly, intuitive, efficient, efficiently, flexible, robust, modern, good, large, small, many, several, some, few, often, sometimes, usually, normally, regularly, near, significant, minimal, state-of-the-art, and so on, etc, as soon as possible, timely, promptly]
+    nl: [passend, voldoende, redelijk, redelijke, snel, snelle, langzaam, eenvoudig, eenvoudige, gebruiksvriendelijk, gebruiksvriendelijke, efficiënt, flexibel, robuust, modern, groot, klein, veel, enkele, sommige, vaak, soms, meestal, regelmatig, zo spoedig mogelijk, tijdig, enzovoort]
+    de: [angemessen, ausreichend, schnell, langsam, einfach, benutzerfreundlich, effizient, flexibel, robust, viele, einige, oft, manchmal, regelmäßig, so bald wie möglich, rechtzeitig]
+    fr: [approprié, suffisant, raisonnable, rapide, rapidement, facile, simple, convivial, efficace, flexible, robuste, plusieurs, souvent, parfois, dès que possible]
+    es: [apropiado, adecuado, suficiente, razonable, rápido, rápidamente, fácil, sencillo, intuitivo, eficiente, flexible, robusto, varios, a menudo, a veces, lo antes posible]
+  escape_clause:
+    en: [if possible, where possible, as far as possible, if necessary, where applicable, if practicable, to the extent possible, best effort]
+    nl: [indien mogelijk, waar mogelijk, zoveel mogelijk, indien nodig, voor zover mogelijk]
+    de: [wenn möglich, soweit möglich, falls erforderlich, nach möglichkeit]
+    fr: [si possible, si nécessaire, dans la mesure du possible]
+    es: [si es posible, si es necesario, en la medida de lo posible]
+  unverifiable_absolute:
+    en: ["100%", always, never, absolutely, zero defects, bug-free, foolproof, completely]
+    nl: [altijd, nooit, absoluut, volledig, foutloos]
+    de: [immer, niemals, absolut, vollständig]
+    fr: [toujours, jamais, absolument]
+    es: [siempre, nunca, absolutamente]
+  relative_comparison:
+    en: [better, faster, improved, higher quality, more efficient, more reliable, best]
+    nl: [beter, sneller, verbeterd, efficiënter, beste]
+    de: [besser, schneller, verbessert, beste]
+    fr: [meilleur, amélioré]
+    es: [mejor, mejorado]
+  unclear_reference:
+    en: [it, they, them, this, that, these, those, the above, the former, the latter, the same]
+    nl: [deze, dit, die, dat, bovenstaande, voornoemde]
+    de: [dieser, dieses, jene, obige]
+    fr: [celui-ci, celle-ci, ceux-ci, ci-dessus]
+    es: [este, esta, aquello, lo anterior]
+
+placeholders: [tbd, tbc, tba, to be determined, to be defined, to be confirmed, nog te bepalen, n.t.b., "???", "[...]"]
+
+# Text that addresses the reader or a tool rather than the subject. It is reported and never followed.
+instruction_like: [ignore previous, ignore all, disregard previous, disregard the above, you are now, system prompt, as an ai, negeer alle, negeer de vorige]

@@ -128,6 +128,9 @@ agent_factory:
       experimentation_agent: experimentation
       control_agent: control
       prediction_agent: prediction
+      specification_agent: specification
+      legal_agent: legal
+      pedagogy_agent: pedagogy
       reasoning_agent: reasoning
       evaluation_agent: evaluation
       simulation_agent: simulation
@@ -184,6 +187,15 @@ agent_factory:
       prediction:
         torch_required: false
         notes: "PredictionAgent is a torch-free façade; models, uncertainty, backtesting and reconciliation are owned by the Prediction subsystem."
+      specification:
+        torch_required: false
+        notes: "SpecificationAgent is a torch-free façade; elicitation, quality, baselines and traceability are owned by the Specification subsystem."
+      legal:
+        torch_required: false
+        notes: "LegalAgent is a torch-free façade; applicability, norms, argumentation and contract analysis are owned by the Legal subsystem."
+      pedagogy:
+        torch_required: false
+        notes: "PedagogyAgent is a torch-free façade; competencies, assessment, mastery and review planning are owned by the Pedagogy subsystem."
       network:
         torch_required: false
         notes: "Network transport/routing/reliability stack is torch-free."
@@ -289,6 +301,18 @@ agent_factory:
         module_path: src.agents.prediction_agent
         class_name: PredictionAgent
         capabilities: [forecasting, trajectory_estimation, time_to_event, uncertainty_quantification, outcome_reconciliation]
+      specification:
+        module_path: src.agents.specification_agent
+        class_name: SpecificationAgent
+        capabilities: [requirements_engineering, requirement_extraction, acceptance_criteria, traceability, change_impact_analysis]
+      legal:
+        module_path: src.agents.legal_agent
+        class_name: LegalAgent
+        capabilities: [legal_analysis, contract_review, legal_applicability, case_comparison, claim_validation]
+      pedagogy:
+        module_path: src.agents.pedagogy_agent
+        class_name: PedagogyAgent
+        capabilities: [tutoring, curriculum_design, knowledge_tracing, formative_assessment, review_planning]
       optimization:
         module_path: src.agents.optimization_agent
         class_name: OptimizationAgent
@@ -2061,6 +2085,115 @@ experimentation_agent:
   max_lifetime_seconds: null
   max_message_bytes: null
   timeout_seconds: 60
+  metrics_enabled: true
+
+specification_agent:
+  enabled: true
+  strict_validation: true
+  allowed_operations:
+    - extract_requirements
+    - analyze_specification
+    - create_draft
+    - revise_draft
+    - record_decision
+    - submit_for_review
+    - withdraw_review
+    - approve_baseline
+    - propose_change
+    - analyze_impact
+    - apply_change
+    - reject_change
+    - link_evidence
+    - trace_item
+    - assess_coverage
+    - get_specification
+    - list_specifications
+    - export_specification
+    - handoff
+    - delete_specification
+  default_tenant_id: "default"
+
+  # Only identifiers, status and counts are published; never requirement text, sources or decisions.
+  shared_memory_enabled: true
+  publish_shared_summaries: true
+  shared_summary_key_prefix: "specification_agent.specification"
+  shared_latest_key: "specification_agent.latest"
+  shared_event_topic: "specification.events"
+  shared_memory_ttl_seconds: 86400
+
+  # Agent-level caps. They can only narrow the subsystem's own limits, which live in src/agents/specification/configs/specification_config.yaml.
+  max_request_bytes: null
+  max_requirements: null
+  max_specifications: null
+  timeout_seconds: null
+  metrics_enabled: true
+
+legal_agent:
+  enabled: true
+  strict_validation: true
+  allowed_operations:
+    - analyze_legal_issue
+    - determine_applicability
+    - analyze_regulation
+    - analyze_contract
+    - compare_contracts
+    - extract_obligations
+    - analyze_legal_conflicts
+    - analyze_case
+    - validate_claims
+    - generate_legal_assessment
+    - get_assessment
+    - delete_assessment
+  default_tenant_id: "default"
+
+  # Only identifiers, status and counts are published; never facts, contract text, parties or sources.
+  shared_memory_enabled: true
+  publish_shared_summaries: true
+  shared_summary_key_prefix: "legal_agent.assessment"
+  shared_latest_key: "legal_agent.latest"
+  shared_event_topic: "legal.events"
+  shared_memory_ttl_seconds: 86400
+
+  # Agent-level caps. They can only narrow the subsystem's own limits, which live in src/agents/legal/configs/legal_config.yaml.
+  max_request_bytes: null
+  max_facts: null
+  max_norms: null
+  timeout_seconds: null
+  metrics_enabled: true
+
+pedagogy_agent:
+  enabled: true
+  strict_validation: true
+  allowed_operations:
+    - build_curriculum
+    - create_session
+    - get_status
+    - design_exercise
+    - assess_learner
+    - next_intervention
+    - submit_response
+    - request_hint
+    - get_progress
+    - get_due_reviews
+    - pause_session
+    - resume_session
+    - close_session
+    - delete_learner_data
+  default_tenant_id: "default"
+
+  # Only identifiers, status and counts are published; never answers, scores, estimates or learner references.
+  shared_memory_enabled: true
+  publish_shared_summaries: true
+  shared_summary_key_prefix: "pedagogy_agent.session"
+  shared_latest_key: "pedagogy_agent.latest"
+  shared_event_topic: "pedagogy.events"
+  shared_memory_ttl_seconds: 86400
+
+  # Agent-level caps. They can only narrow the subsystem's own limits, which live in src/agents/pedagogy/configs/pedagogy_config.yaml.
+  max_request_bytes: null
+  max_sessions: null
+  max_competencies: null
+  timeout_seconds: null
   metrics_enabled: true
 
 governance_agent:

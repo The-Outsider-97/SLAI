@@ -64,7 +64,7 @@ The [runtime lifecycle](src/agents/runtime_contracts.py) distinguishes initializ
 
 ## Agents and capabilities
 
-The [default factory specifications](src/agents/agent_factory.py) register **35 agent types**. The following table describes their primary responsibilities; it does not assert that every optional dependency or trained checkpoint is present at runtime.
+The [default factory specifications](src/agents/agent_factory.py) register **38 agent types**. The following table describes their primary responsibilities; it does not assert that every optional dependency or trained checkpoint is present at runtime.
 
 | Agent | Primary responsibility |
 | --- | --- |
@@ -85,6 +85,9 @@ The [default factory specifications](src/agents/agent_factory.py) register **35 
 | [Network](src/agents/network_agent.py) | Communication transport, routing, reliability, and connection lifecycle. |
 | [Observability](src/agents/observability_agent.py) | Tracing, diagnostics, metrics, and runtime performance analysis. |
 | [Negotiation](src/agents/negotiation_agent.py) | Advisory negotiation, bargaining and mediation analysis, coalition evaluation, and governed agreement commitment. |
+| [Specification](src/agents/specification_agent.py) | Requirements from source text, quality checks, approved baselines, change control, and traceability. |
+| [Legal](src/agents/legal_agent.py) | Advisory external legal and contract analysis; conclusions about real jurisdictions stay off until a qualified reviewer approves them. |
+| [Pedagogy](src/agents/pedagogy_agent.py) | Tutoring sessions, learner evidence, computed exercises, and proposed reviews; learning effects are unproven. |
 | [Control](src/agents/control_agent.py) | Feedback control of declared dynamic systems (PID, LQR, Kalman, MPC, identification); advisory and simulation by default. |
 | [Prediction](src/agents/prediction_agent.py) | Advisory forecasting with uncertainty, abstention, backtesting and outcome reconciliation; executes nothing. |
 | [Optimization](src/agents/optimization_agent.py) | Optimization problem formulation and compatible numerical solving. |

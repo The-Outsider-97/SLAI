@@ -1,0 +1,26 @@
+# Wording of tutoring steps and feedback (consumed by modules/instructional_strategy.py and modules/assessment_engine.py).
+# Feedback names the goal, the gap and the next step (Hattie & Timperley 2007; Shute 2008). Placeholders in braces are filled in.
+schema_version: 1
+feedback:
+  correct: "Correct. You showed that you can {goal}."
+  correct_assisted: "Correct, with help. Next, try one on your own to show that you can {goal}."
+  incorrect: "Not yet. The goal is to {goal}."
+  incorrect_last: "Not yet. This was the last try for this exercise; look at the worked solution before the next one."
+  unscored: "This answer could not be scored: {reason}. It does not count against you."
+  recorded: "Your answer is recorded. Results follow when the assessment is closed."
+next_steps:
+  retry: "Try again, or ask for a hint."
+  solution: "Go through the worked solution step by step."
+  independent: "Do the next one without hints."
+  continue: "Go on to the next exercise."
+  rephrase: "Give the answer in the form that the exercise asks for."
+reasons:
+  diagnose: Nothing is known yet about this competency.
+  teach: Several independent attempts failed, so an explanation comes first.
+  guided_practice: Recent attempts were not yet independent and correct.
+  independent_practice: There is not enough independent evidence yet.
+  transfer_check: The competency is shown in familiar exercises only.
+  review: A review is due.
+  complete: All targets have enough independent evidence, and no review is due.
+  needs_content: There is no unused validated exercise or explanation for this competency.
+  learner_choice: The learner chose this.

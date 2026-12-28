@@ -1,0 +1,53 @@
+# Legal subsystem configuration.
+#
+# Owned by src/agents/legal and read only through its utils/config_loader.py; LegalAgent never opens it. Enablement, routing and
+# runtime caps live in `legal_agent` of src/agents/base/configs/agents_config.yaml and can only narrow the limits below.
+# Every key is required, unknown keys are rejected. No credentials or client data belong in this file.
+
+schema_version: 1
+
+# Jurisdictions this installation may draw conclusions about.
+#   synthetic   invented law for tests and demonstrations; every result is labelled as such
+#   unvalidated known but not reviewed: conclusions are refused with `unsupported_scope`; text analysis still works
+#   reviewed    a named, qualified reviewer checked sources, levels and precedence; needs reviewed_by and reviewed_at
+# Do not set `reviewed` without that review. A result under a reviewed profile also needs a norm set listed below.
+# `levels` runs from the highest authority to the lowest. `precedence` states which principles the profile accepts as a default;
+# lex specialis always has to be stated per pair, with its source, because deciding which rule is special is itself a judgement.
+profiles:
+  - {id: SYN, name: Synthetic federation, parents: [], status: synthetic, levels: [constitution, statute, regulation, local_rule], precedence: [lex_superior, lex_posterior], reviewed_by: null, reviewed_at: null, official_sources: []}
+  - {id: SYN-A, name: Synthetic province A, parents: [SYN], status: synthetic, levels: [constitution, statute, regulation, local_rule], precedence: [lex_superior], reviewed_by: null, reviewed_at: null, official_sources: []}
+  - {id: NL, name: Netherlands (including the BBL), parents: [], status: unvalidated, levels: [constitution, statute, order_in_council, ministerial_regulation, local_rule], precedence: [], reviewed_by: null, reviewed_at: null, official_sources: ["https://wetten.overheid.nl"]}
+  - {id: AW, name: Aruba, parents: [], status: unvalidated, levels: [constitution, ordinance, decree, local_rule], precedence: [], reviewed_by: null, reviewed_at: null, official_sources: []}
+  - {id: US, name: United States federal law, parents: [], status: unvalidated, levels: [constitution, statute, regulation], precedence: [], reviewed_by: null, reviewed_at: null, official_sources: ["https://www.govinfo.gov"]}
+
+# Norm encodings a reviewer approved for one profile: {digest, profile, reviewer, reviewed_at}. `digest` is `norm_set_digest` in
+# the result of an analysis. A host can bind a registry instead.
+approved_norm_sets: []
+
+limits:
+  max_request_bytes: 8388608
+  max_facts: 500
+  max_norms: 500
+  max_authorities: 200
+  max_priorities: 500
+  max_claims: 200
+  max_cases: 200
+  max_document_chars: 1000000
+  max_clauses: 5000
+  max_findings: 2000
+  timeout_seconds: 60.0
+
+evidence:
+  max_source_age_days: 365          # an older retrieval date limits the conclusion
+  support_overlap: 0.6              # share of a claim's content words that must occur in the cited provision
+  require_authority_text: true      # a norm without the quoted text of its provision cannot support a conclusion
+
+contracts:
+  clause_similarity: 0.55           # content-word overlap from which two clauses are compared as the same clause
+  hypothesis_absent: 0.25           # below this best overlap a hypothesis counts as not mentioned
+
+memory:
+  purpose: legal_assessments
+  owner: legal_agent
+  classification: restricted
+  ttl_seconds: 7776000

@@ -1,0 +1,19 @@
+# Assessment rules in words (consumed by modules/assessment_engine.py).
+schema_version: 1
+unscored_reasons:
+  empty: no answer was given
+  unreadable_number: no single number could be read
+  missing_unit: the unit is missing
+  wrong_dimension: the unit does not fit the quantity
+  unknown_option: this option does not exist
+  not_boolean: the answer must be true or false
+  no_grader: no evaluator for open answers is available
+  low_reliability: the evaluator was not certain enough
+  grader_failed: the evaluator did not return a usable result
+not_eligible:
+  unvalidated: the answer key was not verified
+  assisted: help was used
+  repeated: this exercise was seen before
+  unscored: the answer could not be scored
+  partial: the score is partial
+  ambiguous_skill: it is not stated which competency the exercise shows

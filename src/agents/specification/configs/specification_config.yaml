@@ -1,0 +1,53 @@
+# Specification subsystem configuration.
+#
+# Owned by src/agents/specification and read only through its utils/config_loader.py. SpecificationAgent never opens it: agent
+# enablement, routing and runtime caps live in `specification_agent` of src/agents/base/configs/agents_config.yaml, and those caps
+# can only narrow the limits below. Every key is required, unknown keys are rejected.
+#
+# The similarity thresholds are engineering defaults, not values from the literature; benchmarks/specification measures them.
+
+schema_version: 1
+
+limits:
+  max_request_bytes: 4194304
+  max_documents: 32
+  max_document_chars: 500000
+  max_segments: 5000
+  max_requirements: 2000
+  max_goals: 200
+  max_constraints: 200
+  max_links: 10000
+  max_specifications: 256           # specifications held by one running engine
+  max_revisions: 200                # preserved baselines per specification
+  max_open_changes: 50
+  max_evidence: 5000
+  max_export_bytes: 8388608
+  max_trace_depth: 32
+  timeout_seconds: 60.0
+
+elicitation:
+  duplicate_similarity: 0.8         # content-word overlap from which two statements are reported as possible duplicates
+  conflict_similarity: 0.6          # overlap from which opposite wording or incompatible values are compared
+  max_pair_comparisons: 2000000
+
+quality:
+  # A draft with an open finding of these codes cannot be submitted for review. A recorded decision closes a wording finding;
+  # a proven one (placeholder, solver conflict, cycle, dimension mismatch) has to be repaired.
+  blocking_codes: [placeholder, missing_threshold, contradiction, conflicting_measures, constraint_conflict, dimension_mismatch,
+                   refinement_cycle, invalid_cycle, undetermined_language, nonbinding_wording]
+
+feasibility:
+  solver_timeout_seconds: 10.0
+  max_core_checks: 64               # extra solver calls to shrink a conflict to a minimal set
+
+lifecycle:
+  approval_ttl_seconds: 86400
+  max_history: 500
+  max_idempotency_keys: 256
+  require_verified_identity: false  # true: every operation on a stored specification needs a verified identity
+
+memory:
+  purpose: specification_records
+  owner: specification_agent
+  classification: confidential
+  ttl_seconds: 31536000

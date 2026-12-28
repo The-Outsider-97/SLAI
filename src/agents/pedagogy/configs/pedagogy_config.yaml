@@ -1,0 +1,62 @@
+# Pedagogy subsystem configuration.
+#
+# Owned by src/agents/pedagogy and read only through its utils/config_loader.py; PedagogyAgent never opens it. Enablement, routing
+# and runtime caps live in `pedagogy_agent` of src/agents/base/configs/agents_config.yaml and can only narrow the limits below.
+# Every key is required, unknown keys are rejected. A session keeps the settings it started with.
+
+schema_version: 1
+
+limits:
+  max_request_bytes: 4194304
+  max_sessions: 1000
+  max_competencies: 500
+  max_exercises: 1000               # per session
+  max_attempts: 2000                # per session
+  max_text_chars: 8000
+  max_history: 500
+  max_idempotency_keys: 128
+  session_lifetime_seconds: 86400
+  timeout_seconds: 30.0
+
+# Bayesian Knowledge Tracing (Corbett & Anderson 1994). These values are PROVISIONAL starting points, not fitted to any learners.
+# Replace them only with values from a held-out calibration (see README) and then name that study in `calibration_source`.
+knowledge_tracing:
+  prior: 0.2
+  learn: 0.15
+  guess: 0.2
+  slip: 0.1
+  calibration: provisional          # provisional | calibrated
+  calibration_source: null          # required when calibrated
+
+evidence:
+  min_independent: 5                # independently solved or missed items before anything is said about mastery
+  min_distinct_items: 3             # different items among them, so repeating one item is not enough
+  recent_window: 6                  # the latest independent answers that are looked at ...
+  recent_correct: 5                 # ... and how many of them have to be right; benchmarks/pedagogy measures this rule
+  mastery_probability: 0.95         # model estimate needed besides the evidence above; an engineering threshold
+  min_grader_reliability: 0.7       # below this an open answer stays unscored
+  partial_credit: ignore            # ignore | threshold: whether a partial score may count as right or wrong
+  partial_correct_from: 0.9         # used only with `threshold`
+  partial_incorrect_to: 0.1         # used only with `threshold`
+
+tutoring:
+  max_hints: 3
+  max_attempts_per_exercise: 3
+  remediation_after_failures: 2     # consecutive independent failures before the next step is teaching
+  fade_after_successes: 2           # consecutive independent successes before harder items are chosen
+  max_teaching_steps: 2             # explanations in a row for one competency before practice is offered again
+
+review:
+  first_interval_days: 1.0
+  growth: 2.2
+  lapse_factor: 0.4
+  max_interval_days: 180.0
+  goal_gap_ratio: 0.2               # with a retention goal of N days, no interval is longer than this share of N
+  retention_gap_hours: 20.0         # time without practice before a correct answer counts as retention
+
+memory:
+  purpose: learner_records
+  owner: pedagogy_agent
+  classification: restricted
+  ttl_seconds: 15552000
+  max_sessions_per_learner: 200

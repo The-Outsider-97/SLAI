@@ -1,0 +1,14 @@
+# Wording rules for contract review (consumed by legal_contracts.py). They mark text for a reader; they are not legal rules.
+schema_version: 1
+clause_types:
+  termination: [terminate, termination, notice period, beëindigen, opzeggen, opzegging, opzegtermijn]
+  liability: [liability, liable, indemnify, indemnification, aansprakelijk, aansprakelijkheid, vrijwaren]
+  payment: [pay, payment, invoice, fee, price, betalen, betaling, factuur, prijs, vergoeding]
+  confidentiality: [confidential, confidentiality, non-disclosure, vertrouwelijk, geheimhouding]
+  intellectual_property: [intellectual property, copyright, patent, licence, license, intellectuele eigendom, auteursrecht]
+  governing_law: [governing law, governed by, jurisdiction of, applicable law, toepasselijk recht, bevoegde rechter]
+  warranty: [warranty, warrants, guarantee, garantie, garandeert]
+  force_majeure: [force majeure, overmacht]
+  data_protection: [personal data, data protection, gdpr, persoonsgegevens, avg]
+  remedy: [penalty, liquidated damages, compensation, damages, boete, schadevergoeding]
+unclear_terms: [reasonable, reasonably, material, promptly, appropriate, best efforts, reasonable efforts, substantially, from time to time, satisfactory, redelijk, redelijkerwijs, passend, zo spoedig mogelijk, wezenlijk]
