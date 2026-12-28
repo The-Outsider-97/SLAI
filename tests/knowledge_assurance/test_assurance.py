@@ -277,29 +277,27 @@ if kb.get('ok', False):
         self.assertEqual({"hazard_warning": 0.9}, interpret_legacy_rule_code(rule, {"danger": True}))
         self.assertEqual({"passed": 1.0}, interpret_legacy_rule_code(rule, {"ok": True}))
 
-    def test_blank_rule_does_nothing(self):
-        self.assertEqual({}, interpret_legacy_rule_code("", {}))
-
-    def test_import_exec_file_access_and_loop_rejected(self):
-        attacks = ["import os", "__import__('os').system('echo bad')",
-                   "for x in range(2):\n    inferred['x'] = 1.0",
-                   "inferred['x'] = kb.__class__", "open('/tmp/x','w')",
-                   "inferred['x'] = (1).__class__", "def f():\n    pass",
-                   "while True: pass", "inferred['x'] = 9**999999"]
-        for attack in attacks:
-            with self.subTest(attack=attack), self.assertRaises(UnsafeLegacyRule):
-                interpret_legacy_rule_code(attack, {})
-
-    def test_no_attribute_execution_through_kb_objects(self):
-        class Evil:
-            def __str__(self):
-                raise AssertionError("should never be called")
-        with self.assertRaises(ValidationFailure):
-            interpret_legacy_rule_code("if kb.get('x'): inferred['x']=1", {"x": Evil()})
-
-    def test_confidence_range(self):
-        with self.assertRaises(UnsafeLegacyRule):
-            interpret_legacy_rule_code("inferred['fake_confidence'] = 99.0", {})
+    def test_legacy_interpreter(self):
+        with self.subTest("blank rule does nothing"):
+            self.assertEqual({}, interpret_legacy_rule_code("", {}))
+        with self.subTest("import exec file access and loop rejected"):
+            attacks = ["import os", "__import__('os').system('echo bad')",
+                       "for x in range(2):\n    inferred['x'] = 1.0",
+                       "inferred['x'] = kb.__class__", "open('/tmp/x','w')",
+                       "inferred['x'] = (1).__class__", "def f():\n    pass",
+                       "while True: pass", "inferred['x'] = 9**999999"]
+            for attack in attacks:
+                with self.subTest(attack=attack), self.assertRaises(UnsafeLegacyRule):
+                    interpret_legacy_rule_code(attack, {})
+        with self.subTest("no attribute execution through kb objects"):
+            class Evil:
+                def __str__(self):
+                    raise AssertionError("should never be called")
+            with self.assertRaises(ValidationFailure):
+                interpret_legacy_rule_code("if kb.get('x'): inferred['x']=1", {"x": Evil()})
+        with self.subTest("confidence range"):
+            with self.assertRaises(UnsafeLegacyRule):
+                interpret_legacy_rule_code("inferred['fake_confidence'] = 99.0", {})
 
 
 if __name__ == "__main__":

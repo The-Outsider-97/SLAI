@@ -36,28 +36,43 @@ def left(doc, item):
     return element(doc, item)["bounds"]["x"]
 
 
-def test_grouping_changes_nothing_on_screen_and_survives_a_save():
-    doc, slide = deck()
-    before = doc.compile_slide(slide, authored=True)["commands"]
-    doc.apply([{"op": "group_elements", "slide_id": slide, "element_ids": [ONE, TWO], "group_id": GROUP}])
-    assert doc.compile_slide(slide, authored=True)["commands"] == before
-    reopened = SPTDocument.from_bytes(doc.dumps(), mode="write")
-    assert element(reopened, ONE)["parent_id"] == element(reopened, TWO)["parent_id"] == GROUP
-    reopened.apply([{"op": "ungroup_elements", "slide_id": slide, "element_ids": [TWO]}])
-    assert GROUP not in reopened._data["elements"] and element(reopened, ONE)["parent_id"] is None
-    assert reopened.compile_slide(slide, authored=True)["commands"] == before
-
-
-def test_a_group_lines_up_as_one_thing():
-    doc, slide = grouped()
-    doc.apply([{"op": "arrange_elements", "slide_id": slide, "element_ids": [ONE, TWO], "axis": "x", "mode": "center"}])
-    assert (left(doc, ONE), left(doc, TWO)) == (355, 505)
-
-
-def test_removing_down_to_one_member_ends_the_group():
-    doc, slide = grouped()
-    doc.apply([{"op": "remove_element", "element_id": ONE}])
-    assert GROUP not in doc._data["elements"] and element(doc, TWO)["parent_id"] is None
+def test_apply(subtests):
+    with subtests.test("grouping changes nothing on screen and survives a save"):
+        doc, slide = deck()
+        before = doc.compile_slide(slide, authored=True)["commands"]
+        doc.apply([{"op": "group_elements", "slide_id": slide, "element_ids": [ONE, TWO], "group_id": GROUP}])
+        assert doc.compile_slide(slide, authored=True)["commands"] == before
+        reopened = SPTDocument.from_bytes(doc.dumps(), mode="write")
+        assert element(reopened, ONE)["parent_id"] == element(reopened, TWO)["parent_id"] == GROUP
+        reopened.apply([{"op": "ungroup_elements", "slide_id": slide, "element_ids": [TWO]}])
+        assert GROUP not in reopened._data["elements"] and element(reopened, ONE)["parent_id"] is None
+        assert reopened.compile_slide(slide, authored=True)["commands"] == before
+    with subtests.test("a group lines up as one thing"):
+        doc, slide = grouped()
+        doc.apply([{"op": "arrange_elements", "slide_id": slide, "element_ids": [ONE, TWO], "axis": "x", "mode": "center"}])
+        assert (left(doc, ONE), left(doc, TWO)) == (355, 505)
+    with subtests.test("removing down to one member ends the group"):
+        doc, slide = grouped()
+        doc.apply([{"op": "remove_element", "element_id": ONE}])
+        assert GROUP not in doc._data["elements"] and element(doc, TWO)["parent_id"] is None
+    with subtests.test("a locked member cannot be grouped"):
+        doc, slide = deck()
+        doc.apply([{"op": "update_element", "element_id": ONE, "updates": {"locked": True}}])
+        with pytest.raises(Exception, match="unlock"):
+            doc.apply([{"op": "group_elements", "slide_id": slide, "element_ids": [ONE, TWO]}])
+    with subtests.test("margins are saved undone and kept inside a smaller slide"):
+        doc, _ = deck()
+        assert doc.margins is None
+        margins = {"top": 36, "right": 40, "bottom": 36, "left": 40, "visible": True}
+        doc.apply([{"op": "set_margins", "margins": margins}])
+        assert SPTDocument.from_bytes(doc.dumps(), mode="write").margins == margins
+        doc.apply([{"op": "resize_canvas", "width": 60, "height": 540}])
+        assert doc.margins["left"] + doc.margins["right"] < 60 and doc.margins["top"] == 36
+        doc.undo()
+        doc.undo()
+        assert doc.margins is None
+        with pytest.raises(Exception, match="no room"):
+            doc.apply([{"op": "set_margins", "margins": {**margins, "left": 900, "right": 90}}])
 
 
 def test_a_copied_group_is_still_a_group_and_is_nudged_by_its_members():
@@ -70,13 +85,6 @@ def test_a_copied_group_is_still_a_group_and_is_nudged_by_its_members():
     assert sorted(e["bounds"]["x"] for e in members) == [66, 216]
     one = doc.copy(slide, [ONE])
     assert [e["kind"] for e in one["elements"]] == ["shape"]
-
-
-def test_a_locked_member_cannot_be_grouped():
-    doc, slide = deck()
-    doc.apply([{"op": "update_element", "element_id": ONE, "updates": {"locked": True}}])
-    with pytest.raises(Exception, match="unlock"):
-        doc.apply([{"op": "group_elements", "slide_id": slide, "element_ids": [ONE, TWO]}])
 
 
 def test_several_objects_travel_one_route_at_the_same_time():
@@ -95,21 +103,6 @@ def test_several_objects_travel_one_route_at_the_same_time():
     assert [t["target_id"] for t in tracks] == [ONE, ONE, TWO, TWO, THREE]
     doc.apply([{"op": "set_motion_path", "slide_id": slide, "element_ids": [ONE, TWO], "points": []}])
     assert [t["target_id"] for t in doc._data["slides"][0]["timeline"]["tracks"]] == [THREE]
-
-
-def test_margins_are_saved_undone_and_kept_inside_a_smaller_slide():
-    doc, _ = deck()
-    assert doc.margins is None
-    margins = {"top": 36, "right": 40, "bottom": 36, "left": 40, "visible": True}
-    doc.apply([{"op": "set_margins", "margins": margins}])
-    assert SPTDocument.from_bytes(doc.dumps(), mode="write").margins == margins
-    doc.apply([{"op": "resize_canvas", "width": 60, "height": 540}])
-    assert doc.margins["left"] + doc.margins["right"] < 60 and doc.margins["top"] == 36
-    doc.undo()
-    doc.undo()
-    assert doc.margins is None
-    with pytest.raises(Exception, match="no room"):
-        doc.apply([{"op": "set_margins", "margins": {**margins, "left": 900, "right": 90}}])
 
 
 def test_http_cut_paste_and_duplicate_keep_a_group():

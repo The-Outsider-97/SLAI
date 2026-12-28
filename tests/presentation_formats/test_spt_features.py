@@ -45,29 +45,39 @@ def test_every_transition_saves_and_reopens(kind):
     assert reopened(doc).slide_details(slide)["transition"]["kind"] == kind
 
 
-def test_a_slide_copied_into_another_deck_brings_its_picture_and_effects():
-    source = design_review()
-    slide = source.query_slides()[0]["id"]
-    clip = source.copy(slide)
-    target = SPTDocument.new()
-    target.paste(clip, slide_id=target.query_slides()[0]["id"], index=1)
-    pasted = reopened(target).query_slides()[1]
-    original = source.slide_details(slide)
-    copy = reopened(target).slide_details(pasted["id"])
-    assert len(copy["elements"]) == len(original["elements"])
-    assert len(copy["timeline"]["tracks"]) == len(original["timeline"]["tracks"])
-    assert not set(copy["object_ids"]) & set(original["object_ids"])
-
-
-def test_objects_pasted_on_their_own_slide_are_offset_new_objects():
-    doc = SPTDocument.new()
-    slide = doc.query_slides()[0]["id"]
-    element = doc.add_shape(slide, BOX)
-    doc.paste(doc.copy(slide, [element]), slide_id=slide)
-    first, second = doc.slide_details(slide)["elements"]
-    assert second["id"] != first["id"] and second["bounds"]["x"] > first["bounds"]["x"]
-    doc.undo()
-    assert len(doc.slide_details(slide)["elements"]) == 1
+def test_new(subtests):
+    with subtests.test("a slide copied into another deck brings its picture and effects"):
+        source = design_review()
+        slide = source.query_slides()[0]["id"]
+        clip = source.copy(slide)
+        target = SPTDocument.new()
+        target.paste(clip, slide_id=target.query_slides()[0]["id"], index=1)
+        pasted = reopened(target).query_slides()[1]
+        original = source.slide_details(slide)
+        copy = reopened(target).slide_details(pasted["id"])
+        assert len(copy["elements"]) == len(original["elements"])
+        assert len(copy["timeline"]["tracks"]) == len(original["timeline"]["tracks"])
+        assert not set(copy["object_ids"]) & set(original["object_ids"])
+    with subtests.test("objects pasted on their own slide are offset new objects"):
+        doc = SPTDocument.new()
+        slide = doc.query_slides()[0]["id"]
+        element = doc.add_shape(slide, BOX)
+        doc.paste(doc.copy(slide, [element]), slide_id=slide)
+        first, second = doc.slide_details(slide)["elements"]
+        assert second["id"] != first["id"] and second["bounds"]["x"] > first["bounds"]["x"]
+        doc.undo()
+        assert len(doc.slide_details(slide)["elements"]) == 1
+    with subtests.test("the motion preview shows a flying object moving"):
+        doc = SPTDocument.new()
+        slide = doc.query_slides()[0]["id"]
+        element = doc.add_shape(slide, BOX)
+        doc.apply([{"op": "add_effect", "slide_id": slide, "element_id": element, "effect": "fly-in-left"}])
+        with client_for(doc) as (client, api):
+            state = client.get(api + "document").json()["data"]
+            guard = {k: state[k] for k in ("generation", "revision")}
+            frames = client.get(f"{api}previews/{slide}/motion", params=guard).json()["data"]["frames"]
+            across = [f[0]["bounds"]["x"] for f in frames]
+            assert len(frames) > 5 and across[-1] == 100 and min(across) < 0
 
 
 @contextmanager
@@ -113,16 +123,3 @@ def test_cut_paste_hide_and_delete_through_the_editor_routes():
         assert state["slides"][0]["hidden"]
         state = post("edit", slide=second, operations=[{"op": "remove_slide", "slide_id": second, "unlink": True}])
         assert len(state["slides"]) == 1
-
-
-def test_the_motion_preview_shows_a_flying_object_moving():
-    doc = SPTDocument.new()
-    slide = doc.query_slides()[0]["id"]
-    element = doc.add_shape(slide, BOX)
-    doc.apply([{"op": "add_effect", "slide_id": slide, "element_id": element, "effect": "fly-in-left"}])
-    with client_for(doc) as (client, api):
-        state = client.get(api + "document").json()["data"]
-        guard = {k: state[k] for k in ("generation", "revision")}
-        frames = client.get(f"{api}previews/{slide}/motion", params=guard).json()["data"]["frames"]
-        across = [f[0]["bounds"]["x"] for f in frames]
-        assert len(frames) > 5 and across[-1] == 100 and min(across) < 0

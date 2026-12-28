@@ -32,38 +32,45 @@ from src.agents.optimization.utils.optimization_errors import (
 )
 
 
-def test_exact_polynomial_nonnegativity_certified_on_entire_interval():
-    # (t-1/2)^2 touches zero, remains nonnegative for all 0<=t<=1.
-    proof = certify_polynomial_nonnegative(("1/4", "-1", "1"), max_depth=10)
-    assert proof.status == "certified_feasible"
-    assert proof.feasible
-    assert proof.unresolved_boxes == ()
-    assert proof.guarantee == "exact_rational_polynomial_over_closed_interval"
-    assert proof.certified_boxes
-    assert verify_continuous_certificate(proof)
-    assert not verify_continuous_certificate(replace(
-        proof, certified_boxes=(("0", "1", "0", "999"),),
-    ))
-
-
-def test_interior_violation_is_proven_even_when_endpoints_pass():
-    # 4*(t-1/2)^2-1/4 is positive at the endpoints but negative at t=1/2.
-    proof = certify_polynomial_nonnegative(("3/4", "-4", "4"))
-    assert proof.status == "certified_violated"
-    assert Fraction(proof.witness_value) < 0
-    assert Fraction(proof.witness_time) == Fraction(1, 2)
-    assert verify_continuous_certificate(proof)
-    assert not verify_continuous_certificate(replace(proof, witness_value="0"))
-
-
-def test_non_dyadic_double_root_is_inconclusive_not_certified():
-    # (t-1/3)^2 is nonnegative but the Bernstein hull of the interval
-    # containing its interior root may never become positive at finite depth.
-    proof = certify_polynomial_nonnegative(("1/9", "-2/3", "1"), max_depth=5)
-    assert proof.status == "inconclusive"
-    assert proof.unresolved_boxes
-    assert not proof.feasible
-    assert not verify_continuous_certificate(proof)
+def test_certify_polynomial_nonnegative(subtests):
+    with subtests.test("exact polynomial nonnegativity certified on entire interval"):
+        # (t-1/2)^2 touches zero, remains nonnegative for all 0<=t<=1.
+        proof = certify_polynomial_nonnegative(("1/4", "-1", "1"), max_depth=10)
+        assert proof.status == "certified_feasible"
+        assert proof.feasible
+        assert proof.unresolved_boxes == ()
+        assert proof.guarantee == "exact_rational_polynomial_over_closed_interval"
+        assert proof.certified_boxes
+        assert verify_continuous_certificate(proof)
+        assert not verify_continuous_certificate(replace(
+            proof, certified_boxes=(("0", "1", "0", "999"),),
+        ))
+    with subtests.test("interior violation is proven even when endpoints pass"):
+        # 4*(t-1/2)^2-1/4 is positive at the endpoints but negative at t=1/2.
+        proof = certify_polynomial_nonnegative(("3/4", "-4", "4"))
+        assert proof.status == "certified_violated"
+        assert Fraction(proof.witness_value) < 0
+        assert Fraction(proof.witness_time) == Fraction(1, 2)
+        assert verify_continuous_certificate(proof)
+        assert not verify_continuous_certificate(replace(proof, witness_value="0"))
+    with subtests.test("non dyadic double root is inconclusive not certified"):
+        # (t-1/3)^2 is nonnegative but the Bernstein hull of the interval
+        # containing its interior root may never become positive at finite depth.
+        proof = certify_polynomial_nonnegative(("1/9", "-2/3", "1"), max_depth=5)
+        assert proof.status == "inconclusive"
+        assert proof.unresolved_boxes
+        assert not proof.feasible
+        assert not verify_continuous_certificate(proof)
+    with subtests.test("unsupported approximate coefficients fail closed"):
+        with pytest.raises(OptimizationValidationError):
+            certify_polynomial_nonnegative((0.1, 1))
+        with pytest.raises(OptimizationValidationError):
+            certify_polynomial_nonnegative(("1",), start="1", end="1")
+        with pytest.raises(OptimizationValidationError):
+            certify_polynomial_sphere_separation(
+                center_a=(("0",), ("0",)), center_b=(("1",), ("0",)),
+                radius_a="-1", radius_b="1",
+            )
 
 
 def test_exact_polynomial_derivative_limits():
@@ -98,18 +105,6 @@ def test_continuous_moving_sphere_separation():
     )
     assert crossed.status == "certified_violated"
     assert Fraction(crossed.witness_time) == Fraction(1, 2)
-
-
-def test_unsupported_approximate_coefficients_fail_closed():
-    with pytest.raises(OptimizationValidationError):
-        certify_polynomial_nonnegative((0.1, 1))
-    with pytest.raises(OptimizationValidationError):
-        certify_polynomial_nonnegative(("1",), start="1", end="1")
-    with pytest.raises(OptimizationValidationError):
-        certify_polynomial_sphere_separation(
-            center_a=(("0",), ("0",)), center_b=(("1",), ("0",)),
-            radius_a="-1", radius_b="1",
-        )
 
 
 def _problem():

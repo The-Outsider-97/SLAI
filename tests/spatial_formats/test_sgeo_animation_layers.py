@@ -40,31 +40,30 @@ def test_additive_translation_and_scale_on_native_evaluated_scene():
     assert scene.metadata["slai.animation.v2"] == spec
 
 
-def test_additive_quaternion_delta_and_override():
-    scene = Scene()
-    oid = scene.add_object(name="rotating")
-    identity = [1, 0, 0, 0]
-    quarter_turn = [cos(pi/4), 0, 0, sin(pi/4)]
-    spec = {"duration": 1, "tracks": [
-        track(oid, "rotation_quaternion", identity, identity, "slerp"),
-    ], "layers": [
-        layer("additive", [track(oid, "rotation_quaternion", identity, quarter_turn, "slerp")],
-              {oid + ":rotation_quaternion": identity}, weight=1),
-    ]}
-    scene.set_animation(spec, version=2)
-    point = transform_point(scene.evaluate(1).world_transform(oid), (1, 0, 0))
-    assert point[:2] == pytest.approx((0, 1), abs=1e-8)
-
-
-def test_layer_validation_preserves_authoritative_revision():
-    scene = Scene()
-    oid = scene.add_object(name="unchanged")
-    initial_revision = scene.revision
-    invalid = {"duration": 1, "tracks": [], "layers": [
-        layer("additive", [track(oid, "scale", [1, 1, 1], [-1, 1, 1])],
-              {oid + ":scale": [1, 1, 1]})
-    ]}
-    with pytest.raises(ValidationError):
-        scene.set_animation(invalid, version=2)
-    assert scene.revision == initial_revision
-    assert "slai.animation.v2" not in scene.metadata
+def test_add_object(subtests):
+    with subtests.test("additive quaternion delta and override"):
+        scene = Scene()
+        oid = scene.add_object(name="rotating")
+        identity = [1, 0, 0, 0]
+        quarter_turn = [cos(pi/4), 0, 0, sin(pi/4)]
+        spec = {"duration": 1, "tracks": [
+            track(oid, "rotation_quaternion", identity, identity, "slerp"),
+        ], "layers": [
+            layer("additive", [track(oid, "rotation_quaternion", identity, quarter_turn, "slerp")],
+                  {oid + ":rotation_quaternion": identity}, weight=1),
+        ]}
+        scene.set_animation(spec, version=2)
+        point = transform_point(scene.evaluate(1).world_transform(oid), (1, 0, 0))
+        assert point[:2] == pytest.approx((0, 1), abs=1e-8)
+    with subtests.test("layer validation preserves authoritative revision"):
+        scene = Scene()
+        oid = scene.add_object(name="unchanged")
+        initial_revision = scene.revision
+        invalid = {"duration": 1, "tracks": [], "layers": [
+            layer("additive", [track(oid, "scale", [1, 1, 1], [-1, 1, 1])],
+                  {oid + ":scale": [1, 1, 1]})
+        ]}
+        with pytest.raises(ValidationError):
+            scene.set_animation(invalid, version=2)
+        assert scene.revision == initial_revision
+        assert "slai.animation.v2" not in scene.metadata

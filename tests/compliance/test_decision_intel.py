@@ -17,43 +17,39 @@ def item(aid, created, expires, fp=None, **triage):
 class RankingTests(unittest.TestCase):
     NOW = 1000.0
 
-    def test_reason_and_sensitivity_drive_priority(self):
-        out = rank([
-            item("adaptive", 990, 1890, source="GOV-ADP-01"),
-            item("concern_sensitive", 990, 1890, source="GOV-COORD-02", sensitive=True, personal=True),
-            item("oversight", 990, 1890, source="GOV-HO-14", personal=True, significant=True),
-        ], now=self.NOW)
-        self.assertEqual([r.approval_id for r in out], ["concern_sensitive", "oversight", "adaptive"])
-        self.assertEqual([r.rank for r in out], [1, 2, 3])
-        self.assertIn("sensitivity", out[0].components)
-
-    def test_ranking_is_deterministic_and_order_independent(self):
-        items = [item(f"a{i}", 990 + i % 3, 1890, source="GOV-HO-14") for i in range(9)]
-        first = [r.approval_id for r in rank(items, now=self.NOW)]
-        self.assertEqual(first, [r.approval_id for r in rank(list(reversed(items)), now=self.NOW)])
-        self.assertEqual(first[:3], ["a0", "a3", "a6"])  # ties break on age, then id
-
-    def test_nothing_starves_and_nearly_expired_items_are_seen_first(self):
-        old_low = item("old_low", 0, 1000.5, source="GOV-ADP-01")  # advisory, but about to expire
-        new_mid = item("new_mid", 990, 1890, source="GOV-HO-14")
-        out = rank([old_low, new_mid], now=self.NOW)
-        self.assertEqual(out[0].approval_id, "old_low")
-        self.assertGreater(out[0].components["about_to_expire"], 0)
-
-    def test_duplicate_requests_for_the_same_fingerprint_are_merged_in_the_view(self):
-        out = rank([item("first", 900, 1800, fp="X", source="GOV-HO-14"), item("second", 950, 1850, fp="X", source="GOV-HO-14"),
-                    item("other", 960, 1860, fp="Y", source="GOV-HO-14")], now=self.NOW)
-        merged = [r for r in out if r.approval_id == "first"][0]
-        self.assertEqual(merged.duplicates, ("second",))
-        self.assertEqual(len(out), 2)
-
-    def test_unknown_source_is_middling_not_ignored(self):
-        out = rank([item("u", 990, 1890, source="MYSTERY"), item("c", 990, 1890, source="GOV-ADP-01"), item("h", 990, 1890, source="GOV-COORD-02")], now=self.NOW)
-        self.assertEqual([r.approval_id for r in out], ["h", "u", "c"])
-
-    def test_weights_are_explicit_and_cover_every_review_source(self):
-        for rid in ("GOV-COORD-02", "GOV-HO-14", "GOV-TRF-09", "GOV-CND-02", "GOV-ADP-01"):
-            self.assertIn(rid, SOURCE_WEIGHTS)
+    def test_ranking(self):
+        with self.subTest("reason and sensitivity drive priority"):
+            out = rank([
+                item("adaptive", 990, 1890, source="GOV-ADP-01"),
+                item("concern_sensitive", 990, 1890, source="GOV-COORD-02", sensitive=True, personal=True),
+                item("oversight", 990, 1890, source="GOV-HO-14", personal=True, significant=True),
+            ], now=self.NOW)
+            self.assertEqual([r.approval_id for r in out], ["concern_sensitive", "oversight", "adaptive"])
+            self.assertEqual([r.rank for r in out], [1, 2, 3])
+            self.assertIn("sensitivity", out[0].components)
+        with self.subTest("ranking is deterministic and order independent"):
+            items = [item(f"a{i}", 990 + i % 3, 1890, source="GOV-HO-14") for i in range(9)]
+            first = [r.approval_id for r in rank(items, now=self.NOW)]
+            self.assertEqual(first, [r.approval_id for r in rank(list(reversed(items)), now=self.NOW)])
+            self.assertEqual(first[:3], ["a0", "a3", "a6"])  # ties break on age, then id
+        with self.subTest("nothing starves and nearly expired items are seen first"):
+            old_low = item("old_low", 0, 1000.5, source="GOV-ADP-01")  # advisory, but about to expire
+            new_mid = item("new_mid", 990, 1890, source="GOV-HO-14")
+            out = rank([old_low, new_mid], now=self.NOW)
+            self.assertEqual(out[0].approval_id, "old_low")
+            self.assertGreater(out[0].components["about_to_expire"], 0)
+        with self.subTest("duplicate requests for the same fingerprint are merged in the view"):
+            out = rank([item("first", 900, 1800, fp="X", source="GOV-HO-14"), item("second", 950, 1850, fp="X", source="GOV-HO-14"),
+                        item("other", 960, 1860, fp="Y", source="GOV-HO-14")], now=self.NOW)
+            merged = [r for r in out if r.approval_id == "first"][0]
+            self.assertEqual(merged.duplicates, ("second",))
+            self.assertEqual(len(out), 2)
+        with self.subTest("unknown source is middling not ignored"):
+            out = rank([item("u", 990, 1890, source="MYSTERY"), item("c", 990, 1890, source="GOV-ADP-01"), item("h", 990, 1890, source="GOV-COORD-02")], now=self.NOW)
+            self.assertEqual([r.approval_id for r in out], ["h", "u", "c"])
+        with self.subTest("weights are explicit and cover every review source"):
+            for rid in ("GOV-COORD-02", "GOV-HO-14", "GOV-TRF-09", "GOV-CND-02", "GOV-ADP-01"):
+                self.assertIn(rid, SOURCE_WEIGHTS)
 
 
 class IntegrationTests(GovernanceTestCase):

@@ -46,36 +46,47 @@ def test_path_motion_is_nonmutating_verified_and_commits_cleanly():
     assert proposal["max_joint_step_between_waypoints"] < pi
 
 
-def test_every_joint_curve_stays_between_its_keys():
-    scene, root, elbow, tip = arm()
-    proposal = scene.generate_joint_path_motion(tip, WAYPOINTS, max_iterations=300, tolerance=1e-3)
-    for track in proposal["animation"]["tracks"]:
-        keys = track["keyframes"]
-        assert keys[0]["time"] == 0 and keys[0]["out_tangent"] == 0 and keys[-1]["out_tangent"] == 0
-        for a, b in zip(keys, keys[1:]):
-            dt = b["time"] - a["time"]
-            low, high = min(a["value"], b["value"]), max(a["value"], b["value"])
-            for step in range(41):
-                value = cubic_hermite_value(a["value"], dt * a["out_tangent"], b["value"], dt * b["in_tangent"], step / 40)
-                assert low - 1e-9 <= value <= high + 1e-9
-
-
-def test_an_unreachable_waypoint_is_reported_with_its_index():
-    scene, root, elbow, tip = arm()
-    result = scene.generate_joint_path_motion(tip, [WAYPOINTS[0], {"time": 2, "target": [9, 0, 0]}, WAYPOINTS[2]], max_iterations=100, tolerance=1e-3)
-    assert result["animation"] is None and result["status"] != "solved" and result["status"] != "proposed"
-    assert result["failed_waypoint"] == 1 and result["solved_waypoints"] == 1
-
-
-def test_joint_limits_are_respected_along_the_whole_path():
-    scene, root, elbow, tip = arm(lower=-0.5, upper=1.6)           # the unconstrained solution needs 1.571 rad at the middle waypoint
-    proposal = scene.generate_joint_path_motion(tip, WAYPOINTS, max_iterations=300, tolerance=1e-3)
-    assert proposal["status"] == "proposed"
-    for track in proposal["animation"]["tracks"]:
-        assert all(-0.5 - 1e-9 <= key["value"] <= 1.6 + 1e-9 for key in track["keyframes"])
-    tight, root, elbow, tip = arm(lower=-0.5, upper=1.4)           # now the middle waypoint cannot be reached
-    refused = tight.generate_joint_path_motion(tip, WAYPOINTS, max_iterations=300, tolerance=1e-3)
-    assert refused["animation"] is None and refused["status"] not in {"proposed", "solved"} and refused["failed_waypoint"] >= 1
+def test_generate_joint_path_motion(subtests):
+    with subtests.test("every joint curve stays between its keys"):
+        scene, root, elbow, tip = arm()
+        proposal = scene.generate_joint_path_motion(tip, WAYPOINTS, max_iterations=300, tolerance=1e-3)
+        for track in proposal["animation"]["tracks"]:
+            keys = track["keyframes"]
+            assert keys[0]["time"] == 0 and keys[0]["out_tangent"] == 0 and keys[-1]["out_tangent"] == 0
+            for a, b in zip(keys, keys[1:]):
+                dt = b["time"] - a["time"]
+                low, high = min(a["value"], b["value"]), max(a["value"], b["value"])
+                for step in range(41):
+                    value = cubic_hermite_value(a["value"], dt * a["out_tangent"], b["value"], dt * b["in_tangent"], step / 40)
+                    assert low - 1e-9 <= value <= high + 1e-9
+    with subtests.test("an unreachable waypoint is reported with its index"):
+        scene, root, elbow, tip = arm()
+        result = scene.generate_joint_path_motion(tip, [WAYPOINTS[0], {"time": 2, "target": [9, 0, 0]}, WAYPOINTS[2]], max_iterations=100, tolerance=1e-3)
+        assert result["animation"] is None and result["status"] != "solved" and result["status"] != "proposed"
+        assert result["failed_waypoint"] == 1 and result["solved_waypoints"] == 1
+    with subtests.test("joint limits are respected along the whole path"):
+        scene, root, elbow, tip = arm(lower=-0.5, upper=1.6)           # the unconstrained solution needs 1.571 rad at the middle waypoint
+        proposal = scene.generate_joint_path_motion(tip, WAYPOINTS, max_iterations=300, tolerance=1e-3)
+        assert proposal["status"] == "proposed"
+        for track in proposal["animation"]["tracks"]:
+            assert all(-0.5 - 1e-9 <= key["value"] <= 1.6 + 1e-9 for key in track["keyframes"])
+        tight, root, elbow, tip = arm(lower=-0.5, upper=1.4)           # now the middle waypoint cannot be reached
+        refused = tight.generate_joint_path_motion(tip, WAYPOINTS, max_iterations=300, tolerance=1e-3)
+        assert refused["animation"] is None and refused["status"] not in {"proposed", "solved"} and refused["failed_waypoint"] >= 1
+    with subtests.test("motion longer than the animation is refused and an authored baseline is not overwritten"):
+        scene, root, elbow, tip = arm(duration=2)
+        with pytest.raises(ValidationError):
+            scene.generate_joint_path_motion(tip, [{"time": 5, "target": [1.5, 0.5, 0]}], tolerance=1e-3)
+        scene, root, elbow, tip = arm()
+        first = scene.generate_joint_path_motion(tip, WAYPOINTS, max_iterations=300, tolerance=1e-3)
+        scene.set_animation(first["animation"], version=2)
+        with pytest.raises(ValidationError):
+            scene.generate_joint_path_motion(tip, WAYPOINTS, max_iterations=300, tolerance=1e-3)
+    with subtests.test("revision guard is enforced"):
+        from src.utils.spatial_formats.common.errors import ConflictError
+        scene, root, elbow, tip = arm()
+        with pytest.raises(ConflictError):
+            scene.generate_joint_path_motion(tip, WAYPOINTS, expected_revision=scene.revision + 5)
 
 
 @pytest.mark.parametrize("bad", [
@@ -88,24 +99,6 @@ def test_malformed_waypoints_are_refused(bad):
     scene, root, elbow, tip = arm()
     with pytest.raises(ValidationError):
         scene.generate_joint_path_motion(tip, bad)
-
-
-def test_motion_longer_than_the_animation_is_refused_and_an_authored_baseline_is_not_overwritten():
-    scene, root, elbow, tip = arm(duration=2)
-    with pytest.raises(ValidationError):
-        scene.generate_joint_path_motion(tip, [{"time": 5, "target": [1.5, 0.5, 0]}], tolerance=1e-3)
-    scene, root, elbow, tip = arm()
-    first = scene.generate_joint_path_motion(tip, WAYPOINTS, max_iterations=300, tolerance=1e-3)
-    scene.set_animation(first["animation"], version=2)
-    with pytest.raises(ValidationError):
-        scene.generate_joint_path_motion(tip, WAYPOINTS, max_iterations=300, tolerance=1e-3)
-
-
-def test_revision_guard_is_enforced():
-    from src.utils.spatial_formats.common.errors import ConflictError
-    scene, root, elbow, tip = arm()
-    with pytest.raises(ConflictError):
-        scene.generate_joint_path_motion(tip, WAYPOINTS, expected_revision=scene.revision + 5)
 
 
 def test_ik_start_values_are_validated_and_used():

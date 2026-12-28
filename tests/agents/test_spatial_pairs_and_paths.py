@@ -30,24 +30,23 @@ def run(agent, operation, **payload):
 
 # --- sweep and prune --------------------------------------------------------------------------------------------------
 
-def test_sweep_and_prune_equals_the_all_pairs_definition():
-    rng = np.random.default_rng(3)
-    for dimension in (2, 3):
-        centres = rng.uniform(0, 20, size=(300, dimension))
-        half = rng.uniform(0.1, 2.0, size=(300, dimension))
-        low, high = centres - half, centres + half
-        left, right = aabb_overlap_pairs(low, high, chunk_pairs=50)         # tiny chunks exercise the chunking
-        found = set(zip(left.tolist(), right.tolist()))
-        brute = {(i, j) for i, j in itertools.combinations(range(300), 2) if np.all(low[i] <= high[j]) and np.all(low[j] <= high[i])}
-        assert found == brute and len(found) == len(left)
-        assert all(i < j for i, j in found)
-
-
-def test_sweep_handles_touching_boxes_degenerate_input_and_a_single_box():
-    low, high = np.array([[0, 0, 0], [1, 0, 0.0]]), np.array([[1, 1, 1], [2, 1, 1.0]])
-    assert [p.tolist() for p in aabb_overlap_pairs(low, high)] == [[0], [1]]        # faces touch: in contact
-    assert aabb_overlap_pairs(low[:1], high[:1])[0].size == 0
-    assert aabb_overlap_pairs(low[:0], high[:0])[0].size == 0
+def test_aabb_overlap_pairs_sweep(subtests):
+    with subtests.test("sweep and prune equals the all pairs definition"):
+        rng = np.random.default_rng(3)
+        for dimension in (2, 3):
+            centres = rng.uniform(0, 20, size=(300, dimension))
+            half = rng.uniform(0.1, 2.0, size=(300, dimension))
+            low, high = centres - half, centres + half
+            left, right = aabb_overlap_pairs(low, high, chunk_pairs=50)         # tiny chunks exercise the chunking
+            found = set(zip(left.tolist(), right.tolist()))
+            brute = {(i, j) for i, j in itertools.combinations(range(300), 2) if np.all(low[i] <= high[j]) and np.all(low[j] <= high[i])}
+            assert found == brute and len(found) == len(left)
+            assert all(i < j for i, j in found)
+    with subtests.test("sweep handles touching boxes degenerate input and a single box"):
+        low, high = np.array([[0, 0, 0], [1, 0, 0.0]]), np.array([[1, 1, 1], [2, 1, 1.0]])
+        assert [p.tolist() for p in aabb_overlap_pairs(low, high)] == [[0], [1]]        # faces touch: in contact
+        assert aabb_overlap_pairs(low[:1], high[:1])[0].size == 0
+        assert aabb_overlap_pairs(low[:0], high[:0])[0].size == 0
 
 
 def test_pairs_report_separates_colliding_from_undetermined_and_counts_everything():

@@ -343,17 +343,17 @@ class CausalTests(unittest.TestCase):
 class TemplateTests(unittest.TestCase):
     TEMPLATES = sorted((ROOT / "src/agents/experimentation/templates").glob("*.yaml"))
 
-    def test_three_templates_ship(self):
-        self.assertEqual({p.name for p in self.TEMPLATES}, {"controlled_experiment.yaml", "benchmark.yaml", "replication_study.yaml"})
-
-    def test_every_template_parses_into_a_valid_protocol(self):
-        pm = ProtocolManager(settings())
-        for path in self.TEMPLATES:
-            raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-            body = raw.get("protocol", raw) if isinstance(raw, dict) else raw
-            parsed = pm.parse(body)
-            self.assertEqual(len(parsed.digest), 64, path.name)
-            self.assertEqual(pm.parse(parsed.canonical).digest, parsed.digest, path.name)
+    def test_template(self):
+        with self.subTest("three templates ship"):
+            self.assertEqual({p.name for p in self.TEMPLATES}, {"controlled_experiment.yaml", "benchmark.yaml", "replication_study.yaml"})
+        with self.subTest("every template parses into a valid protocol"):
+            pm = ProtocolManager(settings())
+            for path in self.TEMPLATES:
+                raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+                body = raw.get("protocol", raw) if isinstance(raw, dict) else raw
+                parsed = pm.parse(body)
+                self.assertEqual(len(parsed.digest), 64, path.name)
+                self.assertEqual(pm.parse(parsed.canonical).digest, parsed.digest, path.name)
 
 
 if __name__ == "__main__":

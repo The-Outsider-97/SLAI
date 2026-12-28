@@ -28,9 +28,63 @@ def test_facade_constants_match_the_container_contract():
             assert hasattr(module, name), name
 
 
-def test_empty_documents_construct_like_the_original_stubs():
-    assert len(SDRWDocument()) == 0 and SDRWDocument().validate().ok
-    assert SGEODocument().count() == 0 and SGEODocument().validate().ok
+def test_validate(subtests):
+    with subtests.test("empty documents construct like the original stubs"):
+        assert len(SDRWDocument()) == 0 and SDRWDocument().validate().ok
+        assert SGEODocument().count() == 0 and SGEODocument().validate().ok
+    with subtests.test("geometry queries and measurement"):
+        plan = SDRWDocument.new("m", unit="mm")
+        rect = plan.add_rectangle((0, 0), 4000, 3000)
+        circle = plan.add_circle((0, 0), 500)
+        assert plan.area(rect) == pytest.approx(12_000_000) and plan.area(circle) == pytest.approx(pi * 500 ** 2)
+        assert plan.area(rect, unit="m") == pytest.approx(12.0)
+        assert plan.bounds() == ((-500, -500), (4000, 3000))
+        assert plan.convert_unit("m") == pytest.approx(0.001) and plan.unit == "m"
+        assert plan.area(rect) == pytest.approx(12.0)
+        assert plan.validate().ok
+    with subtests.test("transforms and duplicate keep ids unique"):
+        plan = SDRWDocument.new("t")
+        line = plan.add_line((0, 0), (1, 0))
+        plan.rotate([line], 90, degrees=True)
+        assert plan.get(line)["geometry"]["end"] == pytest.approx([0, 1], abs=1e-12)
+        (copy_id,) = plan.duplicate([line], dx=5)
+        assert copy_id != line and plan.count() == 2
+        plan.move([copy_id], 1, 1)
+        plan.scale([copy_id], 2)
+        assert plan.validate().ok
+        assert plan.copy().document_id != plan.document_id and plan.copy(fresh_id=False).document_id == plan.document_id
+    with subtests.test("sgeo hierarchy queries and world frames"):
+        room, wall = make_room()
+        group = room.add_group("Level 1", position=(10, 0, 0))
+        room.reparent(wall, group)                             # local frame kept: the wall moves with its new parent
+        assert room.children(group) == [wall] and room.ancestors(wall) == [group]
+        center = room.world_bounds(wall)
+        assert center[0][0] == pytest.approx(10 - 1.5) and center[1][0] == pytest.approx(10 + 1.5)
+        with pytest.raises(sgeo.SpatialFormatError):
+            room.reparent(group, wall)                         # cycles are impossible
+        mapping = room.duplicate(group)
+        assert len(mapping) == 2 and set(mapping).isdisjoint(mapping.values())
+        assert room.query_ids(name="Wall A", limit=10) == [wall] or len(room.query_ids(name="Wall A")) == 2
+        assert room.validate().ok
+    with subtests.test("validation report is structured and round trips"):
+        plan = SDRWDocument.new("r")
+        plan.add_layer("empty")
+        report = plan.validate()
+        assert report.ok and {i.code for i in report.infos} >= {"layer.unused", "drawing.empty"}
+        assert type(report).from_dict(json.loads(json.dumps(report.as_dict()))).as_dict() == report.as_dict()
+        basic = plan.validate("basic")
+        assert basic.mode == "basic" and "round-trip" not in basic.checks
+    with subtests.test("validation report collects every error and raises the typed one"):
+        plan = SDRWDocument.new("bad")
+        a = plan.add_point((0, 0))
+        b = plan.add_point((1, 1))
+        for entity in plan.model.entities:
+            entity["layer"] = "ghost"
+        report = plan.validate(raise_on_error=False)
+        assert not report.ok and len(report.errors) >= 2
+        with pytest.raises(sdrw.SpatialFormatError) as caught:
+            plan.validate(raise_on_error=True)
+        assert caught.value.context["error_count"] >= 2
 
 
 def test_package_never_imports_the_facades():
@@ -116,40 +170,46 @@ def test_save_refuses_to_replace_an_unrelated_document_without_force(tmp_path):
         b.save(tmp_path / "junk.sdrw", overwrite=True)
 
 
-def test_expected_revision_rejects_stale_batches_atomically():
-    plan, wall = make_plan()
-    stale = plan.revision
-    plan.add_point((1, 1))
-    before = plan.content_digest()
-    with pytest.raises(sdrw.ConflictError):
-        plan.apply([{"op": "add", "kind": "point", "geometry": {"position": [9, 9]}}], expected_revision=stale)
-    assert plan.content_digest() == before
-
-
-def test_batch_is_one_revision_and_all_or_nothing():
-    plan = SDRWDocument.new("b")
-    start = plan.revision
-    ids = plan.apply([{"op": "add", "kind": "point", "geometry": {"position": [i, i]}} for i in range(5)])
-    assert len(ids) == 5 and plan.revision == start + 1
-    digest = plan.content_digest()
-    with pytest.raises(sdrw.SpatialFormatError):
-        plan.apply([{"op": "add", "kind": "point", "geometry": {"position": [0, 0]}},
-                    {"op": "remove", "id": "00000000-0000-4000-8000-000000000000"}])
-    assert plan.content_digest() == digest and plan.revision == start + 1
-
-
-def test_unknown_references_and_geometry_keys_are_rejected():
-    plan = SDRWDocument.new("g")
-    with pytest.raises(sdrw.SpatialReferenceError) as caught:
-        plan.remove("00000000-0000-4000-8000-000000000000")
-    assert caught.value.code.startswith("spatial.")
-    with pytest.raises(sdrw.SpatialGeometryValidationError):
-        plan.apply([{"op": "add", "kind": "line", "geometry": {"start": [0, 0], "end": [1, 1], "bogus": 1}}])
-    with pytest.raises(sdrw.SpatialFormatError):
-        plan.add_circle((0, 0), -1)
-    with pytest.raises(sdrw.SpatialFormatError):
-        plan.add_line((0, 0), (float("nan"), 1))
-    assert len(plan) == 0
+def test_apply(subtests):
+    with subtests.test("expected revision rejects stale batches atomically"):
+        plan, wall = make_plan()
+        stale = plan.revision
+        plan.add_point((1, 1))
+        before = plan.content_digest()
+        with pytest.raises(sdrw.ConflictError):
+            plan.apply([{"op": "add", "kind": "point", "geometry": {"position": [9, 9]}}], expected_revision=stale)
+        assert plan.content_digest() == before
+    with subtests.test("batch is one revision and all or nothing"):
+        plan = SDRWDocument.new("b")
+        start = plan.revision
+        ids = plan.apply([{"op": "add", "kind": "point", "geometry": {"position": [i, i]}} for i in range(5)])
+        assert len(ids) == 5 and plan.revision == start + 1
+        digest = plan.content_digest()
+        with pytest.raises(sdrw.SpatialFormatError):
+            plan.apply([{"op": "add", "kind": "point", "geometry": {"position": [0, 0]}},
+                        {"op": "remove", "id": "00000000-0000-4000-8000-000000000000"}])
+        assert plan.content_digest() == digest and plan.revision == start + 1
+    with subtests.test("unknown references and geometry keys are rejected"):
+        plan = SDRWDocument.new("g")
+        with pytest.raises(sdrw.SpatialReferenceError) as caught:
+            plan.remove("00000000-0000-4000-8000-000000000000")
+        assert caught.value.code.startswith("spatial.")
+        with pytest.raises(sdrw.SpatialGeometryValidationError):
+            plan.apply([{"op": "add", "kind": "line", "geometry": {"start": [0, 0], "end": [1, 1], "bogus": 1}}])
+        with pytest.raises(sdrw.SpatialFormatError):
+            plan.add_circle((0, 0), -1)
+        with pytest.raises(sdrw.SpatialFormatError):
+            plan.add_line((0, 0), (float("nan"), 1))
+        assert len(plan) == 0
+    with subtests.test("caller chosen object ids and metadata operation"):
+        room = SGEODocument.new("ids")
+        chosen = "11111111-1111-4111-8111-111111111111"
+        (got,) = room.apply([{"op": "add", "id": chosen, "geometry": {"kind": "point", "position": [0, 0, 0]}}])
+        assert got == chosen
+        with pytest.raises(sgeo.SpatialFormatError):
+            room.apply([{"op": "add", "id": chosen, "geometry": {"kind": "point", "position": [1, 1, 1]}}])
+        room.apply([{"op": "metadata", "id": chosen, "value": {"survey:station": "S1"}}])
+        assert room.get(chosen)["metadata"]["survey:station"] == "S1"
 
 
 def test_metadata_keys_are_namespaced_and_aec_dot_is_hinted():
@@ -161,31 +221,6 @@ def test_metadata_keys_are_namespaced_and_aec_dot_is_hinted():
         plan.attach_semantics(wall, {"nonamespace": 1})
     plan.add_claim(wall, "is_load_bearing", evidence="survey-12", confidence=0.7)
     assert plan.get(wall)["metadata"]["slai.claims"][0]["predicate"] == "is_load_bearing"
-
-
-def test_geometry_queries_and_measurement():
-    plan = SDRWDocument.new("m", unit="mm")
-    rect = plan.add_rectangle((0, 0), 4000, 3000)
-    circle = plan.add_circle((0, 0), 500)
-    assert plan.area(rect) == pytest.approx(12_000_000) and plan.area(circle) == pytest.approx(pi * 500 ** 2)
-    assert plan.area(rect, unit="m") == pytest.approx(12.0)
-    assert plan.bounds() == ((-500, -500), (4000, 3000))
-    assert plan.convert_unit("m") == pytest.approx(0.001) and plan.unit == "m"
-    assert plan.area(rect) == pytest.approx(12.0)
-    assert plan.validate().ok
-
-
-def test_transforms_and_duplicate_keep_ids_unique():
-    plan = SDRWDocument.new("t")
-    line = plan.add_line((0, 0), (1, 0))
-    plan.rotate([line], 90, degrees=True)
-    assert plan.get(line)["geometry"]["end"] == pytest.approx([0, 1], abs=1e-12)
-    (copy_id,) = plan.duplicate([line], dx=5)
-    assert copy_id != line and plan.count() == 2
-    plan.move([copy_id], 1, 1)
-    plan.scale([copy_id], 2)
-    assert plan.validate().ok
-    assert plan.copy().document_id != plan.document_id and plan.copy(fresh_id=False).document_id == plan.document_id
 
 
 def test_layer_management_protects_content():
@@ -267,21 +302,6 @@ def test_sgeo_model_round_trip_with_binary_meshes(tmp_path):
         assert opened.inspect()["object_count"] == 2
 
 
-def test_sgeo_hierarchy_queries_and_world_frames():
-    room, wall = make_room()
-    group = room.add_group("Level 1", position=(10, 0, 0))
-    room.reparent(wall, group)                             # local frame kept: the wall moves with its new parent
-    assert room.children(group) == [wall] and room.ancestors(wall) == [group]
-    center = room.world_bounds(wall)
-    assert center[0][0] == pytest.approx(10 - 1.5) and center[1][0] == pytest.approx(10 + 1.5)
-    with pytest.raises(sgeo.SpatialFormatError):
-        room.reparent(group, wall)                         # cycles are impossible
-    mapping = room.duplicate(group)
-    assert len(mapping) == 2 and set(mapping).isdisjoint(mapping.values())
-    assert room.query_ids(name="Wall A", limit=10) == [wall] or len(room.query_ids(name="Wall A")) == 2
-    assert room.validate().ok
-
-
 def test_sgeo_families_instances_and_deterministic_regeneration(tmp_path):
     room = SGEODocument.new("F", unit="m")
     family = room.define_box_family("Column", width=0.4, depth=0.4, height=3.0)
@@ -297,17 +317,6 @@ def test_sgeo_families_instances_and_deterministic_regeneration(tmp_path):
         again.convert_unit("mm")                           # families keep their own units: refuse, never guess
     with pytest.raises(sgeo.SpatialFormatError):
         again.remove_family(family)                        # still instantiated
-
-
-def test_caller_chosen_object_ids_and_metadata_operation():
-    room = SGEODocument.new("ids")
-    chosen = "11111111-1111-4111-8111-111111111111"
-    (got,) = room.apply([{"op": "add", "id": chosen, "geometry": {"kind": "point", "position": [0, 0, 0]}}])
-    assert got == chosen
-    with pytest.raises(sgeo.SpatialFormatError):
-        room.apply([{"op": "add", "id": chosen, "geometry": {"kind": "point", "position": [1, 1, 1]}}])
-    room.apply([{"op": "metadata", "id": chosen, "value": {"survey:station": "S1"}}])
-    assert room.get(chosen)["metadata"]["survey:station"] == "S1"
 
 
 def test_agent_records_reference_and_units(tmp_path):
@@ -339,27 +348,6 @@ def test_scene_analysis_and_tessellation_budgets():
 
 
 # --------------------------------------------------------------------------- reports and errors
-def test_validation_report_is_structured_and_round_trips():
-    plan = SDRWDocument.new("r")
-    plan.add_layer("empty")
-    report = plan.validate()
-    assert report.ok and {i.code for i in report.infos} >= {"layer.unused", "drawing.empty"}
-    assert type(report).from_dict(json.loads(json.dumps(report.as_dict()))).as_dict() == report.as_dict()
-    basic = plan.validate("basic")
-    assert basic.mode == "basic" and "round-trip" not in basic.checks
-
-
-def test_validation_report_collects_every_error_and_raises_the_typed_one():
-    plan = SDRWDocument.new("bad")
-    a = plan.add_point((0, 0))
-    b = plan.add_point((1, 1))
-    for entity in plan.model.entities:
-        entity["layer"] = "ghost"
-    report = plan.validate(raise_on_error=False)
-    assert not report.ok and len(report.errors) >= 2
-    with pytest.raises(sdrw.SpatialFormatError) as caught:
-        plan.validate(raise_on_error=True)
-    assert caught.value.context["error_count"] >= 2
 
 
 def test_error_codes_are_stable_and_round_trip():

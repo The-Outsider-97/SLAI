@@ -3,24 +3,28 @@ import unittest
 from src.agents.execution import execution_guard as module
 
 class GuardTests(unittest.TestCase):
-    def test_direct_action_denied(self):
-        with self.assertRaises(PermissionError):
-            module.require_authorized_action('move_to')
-
-    def test_authorization_scoped_by_registered_operation(self):
-        with module.authorized_action('execution.action.move_to', 'command-1'):
-            module.require_authorized_action('move_to')
+    def test_guard(self):
+        with self.subTest("direct action denied"):
             with self.assertRaises(PermissionError):
-                module.require_authorized_action('pick_object')
-        with self.assertRaises(PermissionError):
-            module.require_authorized_action('move_to')
-
-    def test_scope_restored_on_failure(self):
-        with self.assertRaises(ValueError):
-            with module.authorized_action('execution.action.move_to', 'one'):
-                raise ValueError('failure')
-        with self.assertRaises(PermissionError):
-            module.require_authorized_action('move_to')
+                module.require_authorized_action('move_to')
+        with self.subTest("authorization scoped by registered operation"):
+            with module.authorized_action('execution.action.move_to', 'command-1'):
+                module.require_authorized_action('move_to')
+                with self.assertRaises(PermissionError):
+                    module.require_authorized_action('pick_object')
+            with self.assertRaises(PermissionError):
+                module.require_authorized_action('move_to')
+        with self.subTest("scope restored on failure"):
+            with self.assertRaises(ValueError):
+                with module.authorized_action('execution.action.move_to', 'one'):
+                    raise ValueError('failure')
+            with self.assertRaises(PermissionError):
+                module.require_authorized_action('move_to')
+        with self.subTest("invalid scope is denied"):
+            for op, cmd in (('', 'x'), ('x','')):
+                with self.assertRaises(PermissionError):
+                    with module.authorized_action(op, cmd):
+                        pass
 
     def test_nested_scope_is_denied_and_outer_scope_is_preserved(self):
         with module.authorized_action('execution.action.move_to', 'one'):
@@ -34,12 +38,6 @@ class GuardTests(unittest.TestCase):
                 module.require_authorized_action('pick_object')
         with self.assertRaises(PermissionError):
             module.require_authorized_action('move_to')
-
-    def test_invalid_scope_is_denied(self):
-        for op, cmd in (('', 'x'), ('x','')):
-            with self.assertRaises(PermissionError):
-                with module.authorized_action(op, cmd):
-                    pass
 
     def test_robot_adapter_blocks_direct_commands_and_reads(self):
         class Raw:

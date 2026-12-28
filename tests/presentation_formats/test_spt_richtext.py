@@ -21,26 +21,26 @@ def runs_of(doc, element):
     return doc._data["elements"][element]["payload"]["paragraphs"]
 
 
-def test_a_style_change_touches_only_the_selected_characters_and_keeps_the_rest():
-    paragraphs = [para(("Hello ", {}), ("big world", {"bold": True}))]
-    out = rt.format_range(paragraphs, 3, 9, {"italic": True})
-    assert [(r["text"], r["style"]) for r in out[0]["runs"]] == [
-        ("Hel", {}), ("lo ", {"italic": True}), ("big", {"bold": True, "italic": True}), (" world", {"bold": True})]
-    assert paragraphs[0]["runs"][0]["style"] == {}                      # the input is not changed
-
-
-def test_clearing_a_key_and_joining_equal_neighbours():
-    paragraphs = [para(("ab", {"bold": True}), ("cd", {"bold": True, "italic": True}))]
-    out = rt.format_range(paragraphs, 2, 4, {"italic": None})
-    assert [(r["text"], r["style"]) for r in out[0]["runs"]] == [("abcd", {"bold": True})]
-
-
-def test_a_range_across_paragraphs_counts_the_line_break_once():
-    paragraphs = [para(("one", {})), para(("two", {}))]
-    out = rt.format_range(paragraphs, 2, 5, {"underline": True})            # "e", the break, "t"
-    assert out[0]["runs"][-1] == {"text": "e", "style": {"underline": True}}
-    assert out[1]["runs"][0] == {"text": "t", "style": {"underline": True}}
-    assert out[1]["runs"][1]["style"] == {}
+def test_format_range(subtests):
+    with subtests.test("a style change touches only the selected characters and keeps the rest"):
+        paragraphs = [para(("Hello ", {}), ("big world", {"bold": True}))]
+        out = rt.format_range(paragraphs, 3, 9, {"italic": True})
+        assert [(r["text"], r["style"]) for r in out[0]["runs"]] == [
+            ("Hel", {}), ("lo ", {"italic": True}), ("big", {"bold": True, "italic": True}), (" world", {"bold": True})]
+        assert paragraphs[0]["runs"][0]["style"] == {}                      # the input is not changed
+    with subtests.test("clearing a key and joining equal neighbours"):
+        paragraphs = [para(("ab", {"bold": True}), ("cd", {"bold": True, "italic": True}))]
+        out = rt.format_range(paragraphs, 2, 4, {"italic": None})
+        assert [(r["text"], r["style"]) for r in out[0]["runs"]] == [("abcd", {"bold": True})]
+    with subtests.test("a range across paragraphs counts the line break once"):
+        paragraphs = [para(("one", {})), para(("two", {}))]
+        out = rt.format_range(paragraphs, 2, 5, {"underline": True})            # "e", the break, "t"
+        assert out[0]["runs"][-1] == {"text": "e", "style": {"underline": True}}
+        assert out[1]["runs"][0] == {"text": "t", "style": {"underline": True}}
+        assert out[1]["runs"][1]["style"] == {}
+    with subtests.test("ranges outside the text are refused"):
+        with pytest.raises(ValidationError):
+            rt.format_range([para(("abc", {}))], 2, 9, {"bold": True})
 
 
 @pytest.mark.parametrize("bad", [{"bold": "yes"}, {"font_size": 0}, {"script": "up"}, {"link": "javascript:alert(1)"},
@@ -61,11 +61,6 @@ def test_unknown_keys_stay_allowed_so_older_decks_open():
     rt.check_paragraphs([para(("x", {"text_color": "#fff", "anything": 1}), align="left")])
 
 
-def test_ranges_outside_the_text_are_refused():
-    with pytest.raises(ValidationError):
-        rt.format_range([para(("abc", {}))], 2, 9, {"bold": True})
-
-
 def test_replace_keeps_formatting_and_counts_every_match():
     paragraphs = [para(("A ", {}), ("cat", {"bold": True}), (" and a cat", {}))]
     out, count = rt.replace(paragraphs, "cat", "dog")
@@ -83,33 +78,44 @@ def test_replace_rules_case_whole_word_and_no_line_breaks():
     assert rt.matches(paragraphs, ".*")[0:0] == []                                # a pattern is text, not a regular expression
 
 
-def test_operations_format_a_range_and_a_paragraph_as_one_undo_step_each():
-    doc, slide, box = deck()
-    before = doc.revision
-    doc.apply([{"op": "format_text", "element_id": box, "start": 6, "end": 9, "style": {"bold": True, "color": "#aa0000"}}])
-    doc.apply([{"op": "format_paragraphs", "element_id": box, "paragraphs": [0],
-                "style": {"align": "center", "list": {"kind": "number", "format": "lower-alpha", "level": 1}}}])
-    paragraphs = runs_of(doc, box)
-    assert [(r["text"]) for r in paragraphs[0]["runs"]] == ["Hello ", "big", " world"]
-    assert paragraphs[0]["style"]["list"]["format"] == "lower-alpha"
-    assert doc.revision == before + 2
-    doc.undo()
-    assert "list" not in runs_of(doc, box)[0]["style"]
-    doc.undo()
-    assert [r["text"] for r in runs_of(doc, box)[0]["runs"]] == ["Hello big world"]
-
-
-def test_set_rich_text_replaces_the_paragraphs_and_checks_them():
-    doc, slide, box = deck()
-    doc.apply([{"op": "set_rich_text", "element_id": box, "paragraphs": [
-        para(("Title", {"bold": True, "font_size": 40}), align="center"),
-        para(("one", {}), ("two", {"script": "super"}), list={"kind": "bullet", "marker": "•"})]}])
-    assert len(runs_of(doc, box)) == 2
-    with pytest.raises(ValidationError):
-        doc.apply([{"op": "set_rich_text", "element_id": box, "paragraphs": [para(("x", {"link": "javascript:x"}))]}])
-    with pytest.raises(ValidationError):
-        doc.apply([{"op": "set_rich_text", "element_id": box, "paragraphs": []}])
-    assert len(runs_of(doc, box)) == 2                                           # a refused edit changed nothing
+def test_apply(subtests):
+    with subtests.test("operations format a range and a paragraph as one undo step each"):
+        doc, slide, box = deck()
+        before = doc.revision
+        doc.apply([{"op": "format_text", "element_id": box, "start": 6, "end": 9, "style": {"bold": True, "color": "#aa0000"}}])
+        doc.apply([{"op": "format_paragraphs", "element_id": box, "paragraphs": [0],
+                    "style": {"align": "center", "list": {"kind": "number", "format": "lower-alpha", "level": 1}}}])
+        paragraphs = runs_of(doc, box)
+        assert [(r["text"]) for r in paragraphs[0]["runs"]] == ["Hello ", "big", " world"]
+        assert paragraphs[0]["style"]["list"]["format"] == "lower-alpha"
+        assert doc.revision == before + 2
+        doc.undo()
+        assert "list" not in runs_of(doc, box)[0]["style"]
+        doc.undo()
+        assert [r["text"] for r in runs_of(doc, box)[0]["runs"]] == ["Hello big world"]
+    with subtests.test("set rich text replaces the paragraphs and checks them"):
+        doc, slide, box = deck()
+        doc.apply([{"op": "set_rich_text", "element_id": box, "paragraphs": [
+            para(("Title", {"bold": True, "font_size": 40}), align="center"),
+            para(("one", {}), ("two", {"script": "super"}), list={"kind": "bullet", "marker": "•"})]}])
+        assert len(runs_of(doc, box)) == 2
+        with pytest.raises(ValidationError):
+            doc.apply([{"op": "set_rich_text", "element_id": box, "paragraphs": [para(("x", {"link": "javascript:x"}))]}])
+        with pytest.raises(ValidationError):
+            doc.apply([{"op": "set_rich_text", "element_id": box, "paragraphs": []}])
+        assert len(runs_of(doc, box)) == 2                                           # a refused edit changed nothing
+    with subtests.test("a locked object refuses formatting"):
+        doc, slide, box = deck()
+        doc.apply([{"op": "update_element", "element_id": box, "updates": {"locked": True}}])
+        with pytest.raises(ConflictError):
+            doc.apply([{"op": "format_text", "element_id": box, "start": 0, "end": 3, "style": {"bold": True}}])
+    with subtests.test("rich text survives save and reopen"):
+        doc, slide, box = deck()
+        doc.apply([{"op": "set_rich_text", "element_id": box, "paragraphs": [
+            para(("Link", {"link": "https://example.com/a?b=1", "highlight": "#ffee00"}), direction="rtl", tab_stops=[40, 80])]}])
+        back = SPTDocument.from_bytes(doc.dumps())
+        run = back._data["elements"][box]["payload"]["paragraphs"][0]
+        assert run["runs"][0]["style"]["link"] == "https://example.com/a?b=1" and run["style"]["tab_stops"] == [40, 80]
 
 
 def test_find_and_replace_over_the_slide_and_the_deck_in_one_undo_step():
@@ -134,22 +140,6 @@ def test_find_and_replace_over_the_slide_and_the_deck_in_one_undo_step():
     assert "".join(r["text"] for r in runs_of(doc, two)[0]["runs"]) == "Last year revenue fell"
     with pytest.raises(ValidationError):
         doc.apply([{"op": "find_replace", "scope": "deck", "find": "nothing like it", "replace": "x"}])
-
-
-def test_a_locked_object_refuses_formatting():
-    doc, slide, box = deck()
-    doc.apply([{"op": "update_element", "element_id": box, "updates": {"locked": True}}])
-    with pytest.raises(ConflictError):
-        doc.apply([{"op": "format_text", "element_id": box, "start": 0, "end": 3, "style": {"bold": True}}])
-
-
-def test_rich_text_survives_save_and_reopen():
-    doc, slide, box = deck()
-    doc.apply([{"op": "set_rich_text", "element_id": box, "paragraphs": [
-        para(("Link", {"link": "https://example.com/a?b=1", "highlight": "#ffee00"}), direction="rtl", tab_stops=[40, 80])]}])
-    back = SPTDocument.from_bytes(doc.dumps())
-    run = back._data["elements"][box]["payload"]["paragraphs"][0]
-    assert run["runs"][0]["style"]["link"] == "https://example.com/a?b=1" and run["style"]["tab_stops"] == [40, 80]
 
 
 def test_offline_web_page_carries_every_client_module_it_imports():

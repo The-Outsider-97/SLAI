@@ -86,42 +86,45 @@ def brute_mesh_distance(first: Mesh, second: Mesh) -> float:
 
 # --- triangle kernels against the oracle -------------------------------------------------------------------------------
 
-def test_triangle_kernels_match_the_qp_oracle_on_random_pairs():
-    rng = np.random.default_rng(20261221)
-    a = rng.normal(size=(150, 3, 3)) * rng.choice([0.1, 1.0, 50.0], size=(150, 1, 1))
-    b = a[:, [0, 1, 2]] * 0 + rng.normal(size=(150, 3, 3)) * rng.choice([0.1, 1.0, 50.0], size=(150, 1, 1)) + rng.normal(size=(150, 1, 3))
-    distance = triangle_pairs_distance(a, b)
-    intersects = triangle_pairs_intersect(a, b)
-    for k in range(len(a)):
-        expected = qp_distance(a[k], b[k])
-        scale = max(1.0, float(np.abs(a[k]).max()), float(np.abs(b[k]).max()))
-        assert distance[k] == pytest.approx(expected, abs=1e-6 * scale), k
-        assert bool(intersects[k]) == (expected <= 1e-6 * scale), k
-    assert intersects.any() and not intersects.all(), "the sample must exercise both outcomes"
-
-
-def test_touching_coplanar_and_contained_triangles_are_reported_as_contact():
-    base = np.array([[0, 0, 0], [4, 0, 0], [0, 4, 0]], dtype=float)
-    cases = {
-        "shared vertex": np.array([[0, 0, 0], [-1, -1, 0], [-1, 0, 1]], dtype=float),
-        "shared edge, coplanar": np.array([[0, 0, 0], [4, 0, 0], [2, -3, 0]], dtype=float),
-        "vertex on face": np.array([[1, 1, 0], [1, 1, 3], [2, 1, 3]], dtype=float),
-        "coplanar containment": np.array([[0.5, 0.5, 0], [1.5, 0.5, 0], [0.5, 1.5, 0]], dtype=float),
-        "pierces the face": np.array([[1, 1, -1], [1, 1, 1], [3, 3, 0]], dtype=float),
-    }
-    for name, other in cases.items():
-        assert triangle_pairs_intersect(base[None], other[None])[0], name
-        assert triangle_pairs_distance(base[None], other[None])[0] == 0.0, name
-
-
-def test_separated_triangles_are_not_reported_and_distance_is_exact():
-    base = np.array([[0, 0, 0], [4, 0, 0], [0, 4, 0]], dtype=float)
-    above = base + [0, 0, 0.25]
-    beside = np.array([[5, 0, 0], [6, 0, 0], [5, 1, 0]], dtype=float)
-    assert not triangle_pairs_intersect(base[None], above[None])[0]
-    assert triangle_pairs_distance(base[None], above[None])[0] == pytest.approx(0.25)
-    assert triangle_pairs_distance(base[None], beside[None])[0] == pytest.approx(1.0)
-    assert triangle_pairs_distance(beside[None], base[None])[0] == pytest.approx(1.0)
+def test_triangle_pairs_intersect(subtests):
+    with subtests.test("triangle kernels match the qp oracle on random pairs"):
+        rng = np.random.default_rng(20261221)
+        a = rng.normal(size=(150, 3, 3)) * rng.choice([0.1, 1.0, 50.0], size=(150, 1, 1))
+        b = a[:, [0, 1, 2]] * 0 + rng.normal(size=(150, 3, 3)) * rng.choice([0.1, 1.0, 50.0], size=(150, 1, 1)) + rng.normal(size=(150, 1, 3))
+        distance = triangle_pairs_distance(a, b)
+        intersects = triangle_pairs_intersect(a, b)
+        for k in range(len(a)):
+            expected = qp_distance(a[k], b[k])
+            scale = max(1.0, float(np.abs(a[k]).max()), float(np.abs(b[k]).max()))
+            assert distance[k] == pytest.approx(expected, abs=1e-6 * scale), k
+            assert bool(intersects[k]) == (expected <= 1e-6 * scale), k
+        assert intersects.any() and not intersects.all(), "the sample must exercise both outcomes"
+    with subtests.test("touching coplanar and contained triangles are reported as contact"):
+        base = np.array([[0, 0, 0], [4, 0, 0], [0, 4, 0]], dtype=float)
+        cases = {
+            "shared vertex": np.array([[0, 0, 0], [-1, -1, 0], [-1, 0, 1]], dtype=float),
+            "shared edge, coplanar": np.array([[0, 0, 0], [4, 0, 0], [2, -3, 0]], dtype=float),
+            "vertex on face": np.array([[1, 1, 0], [1, 1, 3], [2, 1, 3]], dtype=float),
+            "coplanar containment": np.array([[0.5, 0.5, 0], [1.5, 0.5, 0], [0.5, 1.5, 0]], dtype=float),
+            "pierces the face": np.array([[1, 1, -1], [1, 1, 1], [3, 3, 0]], dtype=float),
+        }
+        for name, other in cases.items():
+            assert triangle_pairs_intersect(base[None], other[None])[0], name
+            assert triangle_pairs_distance(base[None], other[None])[0] == 0.0, name
+    with subtests.test("separated triangles are not reported and distance is exact"):
+        base = np.array([[0, 0, 0], [4, 0, 0], [0, 4, 0]], dtype=float)
+        above = base + [0, 0, 0.25]
+        beside = np.array([[5, 0, 0], [6, 0, 0], [5, 1, 0]], dtype=float)
+        assert not triangle_pairs_intersect(base[None], above[None])[0]
+        assert triangle_pairs_distance(base[None], above[None])[0] == pytest.approx(0.25)
+        assert triangle_pairs_distance(base[None], beside[None])[0] == pytest.approx(1.0)
+        assert triangle_pairs_distance(beside[None], base[None])[0] == pytest.approx(1.0)
+    with subtests.test("mesh distance equals brute force over all face pairs"):
+        rng = np.random.default_rng(7)
+        for _ in range(6):
+            offset = rng.uniform(2.2, 4.0, size=3) * rng.choice([-1, 1], size=3)
+            a, b = sphere_mesh((0, 0, 0), 5, 8), sphere_mesh(offset, 5, 8, radius=float(rng.uniform(0.5, 1.2)))
+            assert mesh_distance(MeshBVH(a), MeshBVH(b)) == pytest.approx(brute_mesh_distance(a, b), rel=1e-9, abs=1e-12)
 
 
 @settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.too_slow])
@@ -141,15 +144,40 @@ def test_kernel_property_matches_oracle_and_is_symmetric(values):
 
 # --- meshes -----------------------------------------------------------------------------------------------------------
 
-def test_bounding_boxes_that_overlap_without_contact_are_reported_as_apart():
-    engine = CollisionEngine()
-    a, b = sphere_mesh((0, 0, 0)), sphere_mesh((1.5, 1.5, 0))
-    exact = engine.test(a, b)
-    assert exact.collides is False and exact.broad_phase_only is False
-    assert exact.distance == pytest.approx(brute_mesh_distance(a, b), abs=1e-9)
-    assert 0.0 < exact.distance < 0.5
-    conservative = engine.test(a, b, exact=False)
-    assert conservative.broad_phase_only is True and conservative.collides is True  # the old, conservative behaviour
+def test_collision_engine(subtests):
+    with subtests.test("bounding boxes that overlap without contact are reported as apart"):
+        engine = CollisionEngine()
+        a, b = sphere_mesh((0, 0, 0)), sphere_mesh((1.5, 1.5, 0))
+        exact = engine.test(a, b)
+        assert exact.collides is False and exact.broad_phase_only is False
+        assert exact.distance == pytest.approx(brute_mesh_distance(a, b), abs=1e-9)
+        assert 0.0 < exact.distance < 0.5
+        conservative = engine.test(a, b, exact=False)
+        assert conservative.broad_phase_only is True and conservative.collides is True  # the old, conservative behaviour
+    with subtests.test("a mesh inside another is reported as surface contact only"):
+        outer, inner = sphere_mesh((0, 0, 0), 8, 12, radius=3.0), sphere_mesh((0, 0, 0), 5, 8, radius=0.5)
+        result = CollisionEngine().test(outer, inner)
+        assert result.collides is False
+        assert result.details["surface_contact_only"] is True
+        assert result.distance == pytest.approx(2.5, abs=0.2)
+    with subtests.test("bvh is reused per mesh object and results are stable"):
+        mesh = sphere_mesh((0, 0, 0))
+        assert bvh_for(mesh) is bvh_for(mesh)
+        engine = CollisionEngine()
+        first = engine.test(mesh, sphere_mesh((1.2, 0, 0)))
+        second = engine.test(mesh, sphere_mesh((1.2, 0, 0)))
+        assert first.details["intersecting_triangle_pairs"] == second.details["intersecting_triangle_pairs"]
+    with subtests.test("separated boxes report a finite exact distance and survive json"):
+        engine = CollisionEngine()
+        a = OBB(np.zeros(3), np.array([1.0, 1.0, 1.0]), np.eye(3))
+        b = OBB(np.array([4.0, 0, 0]), np.array([1.0, 1.0, 1.0]), np.eye(3))
+        result = engine.test(a, b)
+        assert result.collides is False and result.distance == pytest.approx(2.0)
+        json.dumps({"d": result.distance}, allow_nan=False)
+        rotated = OBB(np.array([4.0, 0, 0]), np.array([1.0, 1.0, 1.0]), rotation_z(np.pi / 4))
+        result = engine.test(a, rotated)
+        assert result.distance == pytest.approx(4.0 - 1.0 - np.sqrt(2.0))
+        assert engine.test(a, OBB(np.array([1.5, 0, 0]), np.array([1.0, 1.0, 1.0]), rotation_z(0.3))).distance == 0.0
 
 
 def test_overlapping_meshes_collide_and_every_reported_pair_really_intersects():
@@ -173,47 +201,21 @@ def test_overlapping_meshes_collide_and_every_reported_pair_really_intersects():
     assert set(pairs) == brute
 
 
-def test_mesh_distance_equals_brute_force_over_all_face_pairs():
-    rng = np.random.default_rng(7)
-    for _ in range(6):
-        offset = rng.uniform(2.2, 4.0, size=3) * rng.choice([-1, 1], size=3)
-        a, b = sphere_mesh((0, 0, 0), 5, 8), sphere_mesh(offset, 5, 8, radius=float(rng.uniform(0.5, 1.2)))
-        assert mesh_distance(MeshBVH(a), MeshBVH(b)) == pytest.approx(brute_mesh_distance(a, b), rel=1e-9, abs=1e-12)
-
-
-def test_face_indices_refer_to_the_mesh_faces_even_when_a_face_is_degenerate():
-    vertices = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0.0], [5, 5, 5], [6, 5, 5], [5, 6, 5]], dtype=float)
-    faces = np.array([[3, 4, 5], [0, 1, 2], [6, 7, 8]])  # row 0 is degenerate: a real triangle sits at row 1
-    mesh = Mesh(vertices, faces)
-    probe = Mesh(np.array([[0.2, 0.2, -1], [0.2, 0.2, 1], [0.6, 0.2, 1.0]]), np.array([[0, 1, 2]]))
-    assert mesh_intersecting_pairs(mesh, probe) == ((1, 0),)
-    assert mesh_broad_phase_pairs(mesh, probe) == ((1, 0),)
-    assert bvh_for(mesh).position_of(1) == 0
-    with pytest.raises(Exception):
-        bvh_for(mesh).position_of(0)
-
-
-def test_mesh_with_no_triangles_is_never_in_contact():
-    empty = Mesh(np.zeros((0, 3)), np.zeros((0, 3), dtype=int))
-    other = sphere_mesh((0, 0, 0))
-    assert bvh_overlapping_pairs(MeshBVH(empty), MeshBVH(other))[0].size == 0
-
-
-def test_a_mesh_inside_another_is_reported_as_surface_contact_only():
-    outer, inner = sphere_mesh((0, 0, 0), 8, 12, radius=3.0), sphere_mesh((0, 0, 0), 5, 8, radius=0.5)
-    result = CollisionEngine().test(outer, inner)
-    assert result.collides is False
-    assert result.details["surface_contact_only"] is True
-    assert result.distance == pytest.approx(2.5, abs=0.2)
-
-
-def test_bvh_is_reused_per_mesh_object_and_results_are_stable():
-    mesh = sphere_mesh((0, 0, 0))
-    assert bvh_for(mesh) is bvh_for(mesh)
-    engine = CollisionEngine()
-    first = engine.test(mesh, sphere_mesh((1.2, 0, 0)))
-    second = engine.test(mesh, sphere_mesh((1.2, 0, 0)))
-    assert first.details["intersecting_triangle_pairs"] == second.details["intersecting_triangle_pairs"]
+def test_mesh(subtests):
+    with subtests.test("face indices refer to the mesh faces even when a face is degenerate"):
+        vertices = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0.0], [5, 5, 5], [6, 5, 5], [5, 6, 5]], dtype=float)
+        faces = np.array([[3, 4, 5], [0, 1, 2], [6, 7, 8]])  # row 0 is degenerate: a real triangle sits at row 1
+        mesh = Mesh(vertices, faces)
+        probe = Mesh(np.array([[0.2, 0.2, -1], [0.2, 0.2, 1], [0.6, 0.2, 1.0]]), np.array([[0, 1, 2]]))
+        assert mesh_intersecting_pairs(mesh, probe) == ((1, 0),)
+        assert mesh_broad_phase_pairs(mesh, probe) == ((1, 0),)
+        assert bvh_for(mesh).position_of(1) == 0
+        with pytest.raises(Exception):
+            bvh_for(mesh).position_of(0)
+    with subtests.test("mesh with no triangles is never in contact"):
+        empty = Mesh(np.zeros((0, 3)), np.zeros((0, 3), dtype=int))
+        other = sphere_mesh((0, 0, 0))
+        assert bvh_overlapping_pairs(MeshBVH(empty), MeshBVH(other))[0].size == 0
 
 
 # --- boxes ------------------------------------------------------------------------------------------------------------
@@ -221,19 +223,6 @@ def test_bvh_is_reused_per_mesh_object_and_results_are_stable():
 def rotation_z(angle: float) -> np.ndarray:
     c, s = np.cos(angle), np.sin(angle)
     return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1.0]])
-
-
-def test_separated_boxes_report_a_finite_exact_distance_and_survive_json():
-    engine = CollisionEngine()
-    a = OBB(np.zeros(3), np.array([1.0, 1.0, 1.0]), np.eye(3))
-    b = OBB(np.array([4.0, 0, 0]), np.array([1.0, 1.0, 1.0]), np.eye(3))
-    result = engine.test(a, b)
-    assert result.collides is False and result.distance == pytest.approx(2.0)
-    json.dumps({"d": result.distance}, allow_nan=False)
-    rotated = OBB(np.array([4.0, 0, 0]), np.array([1.0, 1.0, 1.0]), rotation_z(np.pi / 4))
-    result = engine.test(a, rotated)
-    assert result.distance == pytest.approx(4.0 - 1.0 - np.sqrt(2.0))
-    assert engine.test(a, OBB(np.array([1.5, 0, 0]), np.array([1.0, 1.0, 1.0]), rotation_z(0.3))).distance == 0.0
 
 
 @settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.too_slow])

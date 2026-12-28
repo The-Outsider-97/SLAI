@@ -50,95 +50,90 @@ def records(n: int = 30, seed: int = 1) -> list:
 
 
 class FeatureTests(unittest.TestCase):
-    def test_vector_is_complete_finite_and_deterministic(self):
-        first = extract_features(records(), source_id="s", use_case="training", now=1_700_000_000.0)
-        second = extract_features(records(), source_id="s", use_case="training", now=1_700_000_000.0)
-        self.assertEqual(set(first), set(FEATURES))
-        self.assertTrue(all(isinstance(v, float) and math.isfinite(v) for v in first.values()))
-        self.assertEqual(first, second)
-
-    def test_defects_move_the_matching_features(self):
-        clean = extract_features(records(), source_id="s", use_case="general")
-        dirty_records = records() + records()[:10]
-        for r in dirty_records[:8]:
-            r["value"] = None
-        dirty = extract_features(dirty_records, source_id="s", use_case="general")
-        self.assertNotEqual(clean, dirty)
-
-    def test_empty_and_malformed_input_does_not_raise(self):
-        self.assertEqual(set(extract_features([], source_id="s", use_case="general")), set(FEATURES))
-        self.assertEqual(set(extract_features([{}, None, 5, "x"], source_id=None, use_case="nonsense")), set(FEATURES))
-
-    def test_sampling_is_bounded(self):
-        big = records(5000)
-        started = time.perf_counter()
-        extract_features(big, source_id="s", use_case="general", max_sample_records=128)
-        self.assertLess(time.perf_counter() - started, 2.0)
+    def test_feature(self):
+        with self.subTest("vector is complete finite and deterministic"):
+            first = extract_features(records(), source_id="s", use_case="training", now=1_700_000_000.0)
+            second = extract_features(records(), source_id="s", use_case="training", now=1_700_000_000.0)
+            self.assertEqual(set(first), set(FEATURES))
+            self.assertTrue(all(isinstance(v, float) and math.isfinite(v) for v in first.values()))
+            self.assertEqual(first, second)
+        with self.subTest("defects move the matching features"):
+            clean = extract_features(records(), source_id="s", use_case="general")
+            dirty_records = records() + records()[:10]
+            for r in dirty_records[:8]:
+                r["value"] = None
+            dirty = extract_features(dirty_records, source_id="s", use_case="general")
+            self.assertNotEqual(clean, dirty)
+        with self.subTest("empty and malformed input does not raise"):
+            self.assertEqual(set(extract_features([], source_id="s", use_case="general")), set(FEATURES))
+            self.assertEqual(set(extract_features([{}, None, 5, "x"], source_id=None, use_case="nonsense")), set(FEATURES))
+        with self.subTest("sampling is bounded"):
+            big = records(5000)
+            started = time.perf_counter()
+            extract_features(big, source_id="s", use_case="general", max_sample_records=128)
+            self.assertLess(time.perf_counter() - started, 2.0)
 
 
 class ModelTests(unittest.TestCase):
-    def test_constant_model_scores_and_assesses(self):
-        model = QualityPredictionModel.from_model(mini_model(bias=[0.0] * NT))
-        feats = extract_features(records(), source_id="s", use_case="general")
-        scored = model.score(feats)
-        self.assertEqual(set(scored["probabilities"]), set(TARGETS))
-        self.assertAlmostEqual(scored["probabilities"]["block"], 0.5, places=6)
-        self.assertAlmostEqual(scored["uncertainty"], 0.0, places=9)
-        assessed = model.assess(feats)
-        self.assertIn(assessed["risk_tier"], ("low", "elevated", "high"))
-        self.assertTrue(assessed["advice"]["mandatory_checks_unchanged"])
-
-    def test_tiers_follow_thresholds(self):
-        low_bias = [-6.0] * NT
-        high_bias = [6.0] * NT
-        feats = extract_features(records(), source_id="s", use_case="general")
-        self.assertEqual(QualityPredictionModel.from_model(mini_model(bias=low_bias)).assess(feats)["risk_tier"], "low")
-        self.assertEqual(QualityPredictionModel.from_model(mini_model(bias=high_bias)).assess(feats)["risk_tier"], "high")
-
-    def test_optional_checks_are_only_deprioritised_when_approved_reliable_and_low(self):
-        feats = extract_features(records(), source_id="s", use_case="general")
-        low = [-6.0] * NT
-        experimental = QualityPredictionModel.from_model(mini_model(bias=low)).assess(feats)
-        approved = QualityPredictionModel.from_model(mini_model(promotion="approved", bias=low)).assess(feats)
-        self.assertFalse(experimental["advice"]["deprioritize_optional_checks"])
-        self.assertTrue(approved["advice"]["deprioritize_optional_checks"])
-
-    def test_invalid_checkpoints_are_rejected(self):
-        for mutate in (lambda m: m.update(features=list(reversed(FEATURES))),
-                       lambda m: m.update(targets=TARGETS[:-1]),
-                       lambda m: m["scaler"].update(scale=[0.0] * NF),
-                       lambda m: m["members"][0].update(b2=[0.0]),
-                       lambda m: m.update(promotion="maybe"),
-                       lambda m: m["calibration"].pop()):
-            bad = mini_model()
-            mutate(bad)
-            with self.assertRaises(Exception):
-                QualityPredictionModel.from_model(bad)
-
-    def test_file_roundtrip_and_experimental_gate(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "manifest.json"
-            path.write_text(json.dumps(mini_model()), encoding="utf-8")
-            self.assertEqual(QualityPredictionModel(path, allow_experimental=True).promotion, "experimental")
-            with self.assertRaises(Exception):
-                QualityPredictionModel(path, allow_experimental=False)
+    def test_model(self):
+        with self.subTest("constant model scores and assesses"):
+            model = QualityPredictionModel.from_model(mini_model(bias=[0.0] * NT))
+            feats = extract_features(records(), source_id="s", use_case="general")
+            scored = model.score(feats)
+            self.assertEqual(set(scored["probabilities"]), set(TARGETS))
+            self.assertAlmostEqual(scored["probabilities"]["block"], 0.5, places=6)
+            self.assertAlmostEqual(scored["uncertainty"], 0.0, places=9)
+            assessed = model.assess(feats)
+            self.assertIn(assessed["risk_tier"], ("low", "elevated", "high"))
+            self.assertTrue(assessed["advice"]["mandatory_checks_unchanged"])
+        with self.subTest("tiers follow thresholds"):
+            low_bias = [-6.0] * NT
+            high_bias = [6.0] * NT
+            feats = extract_features(records(), source_id="s", use_case="general")
+            self.assertEqual(QualityPredictionModel.from_model(mini_model(bias=low_bias)).assess(feats)["risk_tier"], "low")
+            self.assertEqual(QualityPredictionModel.from_model(mini_model(bias=high_bias)).assess(feats)["risk_tier"], "high")
+        with self.subTest("optional checks are only deprioritised when approved reliable and low"):
+            feats = extract_features(records(), source_id="s", use_case="general")
+            low = [-6.0] * NT
+            experimental = QualityPredictionModel.from_model(mini_model(bias=low)).assess(feats)
+            approved = QualityPredictionModel.from_model(mini_model(promotion="approved", bias=low)).assess(feats)
+            self.assertFalse(experimental["advice"]["deprioritize_optional_checks"])
+            self.assertTrue(approved["advice"]["deprioritize_optional_checks"])
+        with self.subTest("invalid checkpoints are rejected"):
+            for mutate in (lambda m: m.update(features=list(reversed(FEATURES))),
+                           lambda m: m.update(targets=TARGETS[:-1]),
+                           lambda m: m["scaler"].update(scale=[0.0] * NF),
+                           lambda m: m["members"][0].update(b2=[0.0]),
+                           lambda m: m.update(promotion="maybe"),
+                           lambda m: m["calibration"].pop()):
+                bad = mini_model()
+                mutate(bad)
+                with self.assertRaises(Exception):
+                    QualityPredictionModel.from_model(bad)
+        with self.subTest("file roundtrip and experimental gate"):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "manifest.json"
+                path.write_text(json.dumps(mini_model()), encoding="utf-8")
+                self.assertEqual(QualityPredictionModel(path, allow_experimental=True).promotion, "experimental")
+                with self.assertRaises(Exception):
+                    QualityPredictionModel(path, allow_experimental=False)
 
 
 class LabelTests(unittest.TestCase):
-    def test_labels_follow_verdict_and_checks_that_ran(self):
-        decision = {"verdict": "block", "subsystem_findings": [
-            {"domain": "structural", "check_name": "required_completeness", "verdict": "block"},
-            {"domain": "statistical", "check_name": "duplicates", "verdict": "pass"}]}
-        labels = labels_from_decision(decision)
-        self.assertEqual(labels["block"], 1.0)
-        self.assertEqual(labels["attention"], 1.0)
-        self.assertEqual(labels["required"], 1.0)
-        self.assertEqual(labels["duplicates"], 0.0)
-        self.assertIsNone(labels["drift"])  # no drift check ran: unknown, not "clean"
-
-    def test_pass_has_no_attention(self):
-        labels = labels_from_decision({"verdict": "pass", "subsystem_findings": []})
-        self.assertEqual((labels["block"], labels["attention"]), (0.0, 0.0))
+    def test_label(self):
+        with self.subTest("labels follow verdict and checks that ran"):
+            decision = {"verdict": "block", "subsystem_findings": [
+                {"domain": "structural", "check_name": "required_completeness", "verdict": "block"},
+                {"domain": "statistical", "check_name": "duplicates", "verdict": "pass"}]}
+            labels = labels_from_decision(decision)
+            self.assertEqual(labels["block"], 1.0)
+            self.assertEqual(labels["attention"], 1.0)
+            self.assertEqual(labels["required"], 1.0)
+            self.assertEqual(labels["duplicates"], 0.0)
+            self.assertIsNone(labels["drift"])  # no drift check ran: unknown, not "clean"
+        with self.subTest("pass has no attention"):
+            labels = labels_from_decision({"verdict": "pass", "subsystem_findings": []})
+            self.assertEqual((labels["block"], labels["attention"]), (0.0, 0.0))
 
 
 class PredictorTests(unittest.TestCase):
@@ -199,37 +194,36 @@ class AgentIntegrationTests(unittest.TestCase):
         return dict(records=recs, dataset_id="int", source_id="int", batch_id="int-b0", schema=arch["schema"], label_field="label",
                     use_case="general", provenance=T.make_provenance(rng, "int", {"source_type": "api", "optional_completeness": 1.0, "age_days": 1.0}, time.time(), False))
 
-    def test_collect_mode_attaches_features_and_outcome(self):
-        import train_qp as T
-        rig = T.AgentRig()
-        decision = rig.evaluate(self.batch())
-        prediction = decision["quality_prediction"]
-        self.assertEqual(prediction["feature_schema"], FEATURE_SCHEMA_ID)
-        self.assertEqual(set(prediction["features"]), set(FEATURES))
-        self.assertIn("observed", prediction)
-        row = T.row_from_decision(decision, source_id="int", batch_id="int-b0", order=0, use_case="general", target_source="agent_run")
-        self.assertEqual(len(row["x"]), NF)
-
-    def test_prediction_never_changes_the_verdict(self):
-        import train_qp as T
-        rig = T.AgentRig()
-        with_predictor = rig.evaluate(self.batch(defective=True))
-        rig.agent.quality_predictor = None
-        # A second isolated rig with the predictor removed must reach the same verdict.
-        rig2 = T.AgentRig()
-        rig2.agent.quality_predictor = None
-        without = rig2.evaluate(self.batch(defective=True))
-        self.assertEqual(with_predictor["verdict"], without["verdict"])
-        self.assertNotIn("quality_prediction", without)
-
-    def test_final_decisions_are_persisted_for_retraining(self):
-        import train_qp as T
-        rig = T.AgentRig()
-        rig.evaluate(self.batch())
-        state = rig.memory.export_state()
-        finals = [s for snaps in (state.get("snapshots_by_source") or {}).values() for s in snaps
-                  if (s.get("context") or {}).get("record_type") == FINAL_RECORD_TYPE]
-        self.assertTrue(finals)
+    def test_agent_integration(self):
+        with self.subTest("collect mode attaches features and outcome"):
+            import train_qp as T
+            rig = T.AgentRig()
+            decision = rig.evaluate(self.batch())
+            prediction = decision["quality_prediction"]
+            self.assertEqual(prediction["feature_schema"], FEATURE_SCHEMA_ID)
+            self.assertEqual(set(prediction["features"]), set(FEATURES))
+            self.assertIn("observed", prediction)
+            row = T.row_from_decision(decision, source_id="int", batch_id="int-b0", order=0, use_case="general", target_source="agent_run")
+            self.assertEqual(len(row["x"]), NF)
+        with self.subTest("prediction never changes the verdict"):
+            import train_qp as T
+            rig = T.AgentRig()
+            with_predictor = rig.evaluate(self.batch(defective=True))
+            rig.agent.quality_predictor = None
+            # A second isolated rig with the predictor removed must reach the same verdict.
+            rig2 = T.AgentRig()
+            rig2.agent.quality_predictor = None
+            without = rig2.evaluate(self.batch(defective=True))
+            self.assertEqual(with_predictor["verdict"], without["verdict"])
+            self.assertNotIn("quality_prediction", without)
+        with self.subTest("final decisions are persisted for retraining"):
+            import train_qp as T
+            rig = T.AgentRig()
+            rig.evaluate(self.batch())
+            state = rig.memory.export_state()
+            finals = [s for snaps in (state.get("snapshots_by_source") or {}).values() for s in snaps
+                      if (s.get("context") or {}).get("record_type") == FINAL_RECORD_TYPE]
+            self.assertTrue(finals)
 
 
 if __name__ == "__main__":

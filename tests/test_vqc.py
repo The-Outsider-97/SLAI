@@ -40,30 +40,53 @@ class ClassifierTests(unittest.TestCase):
         weights = np.random.default_rng(0).uniform(-0.3, 0.3, c.weight_shape)
         return c, VQC.training_candidate(c, weights, X), X, y
 
-    def test_batch_route_equals_per_example_forward(self):
-        c, model, X, _ = self.candidate()
-        states = model._encode(X)
-        batch = model._probabilities(states, model.weights)
-        single = np.array([model._probabilities(states[i:i + 1], model.weights)[0] for i in range(len(X))])
-        np.testing.assert_allclose(batch, single, atol=1e-12)
-
-    def test_parameter_shift_gradient_matches_finite_difference(self):
-        _, model, X, y = self.candidate()
-        states = model._encode(X)
-        p = np.clip(model._probabilities(states, model.weights), 1e-7, 1 - 1e-7)
-        gradient = model._gradient(states, (p - y) / (p * (1 - p)))
-        loss = lambda w: VQC.binary_log_loss(model._probabilities(states, w), y)
-        for index in np.ndindex(model.weights.shape):
-            plus, minus = model.weights.copy(), model.weights.copy()
-            plus[index] += 1e-5
-            minus[index] -= 1e-5
-            self.assertAlmostEqual(gradient[index], (loss(plus) - loss(minus)) / 2e-5, places=6)
-
-    def test_fit_improves_loss_and_keeps_best_weights(self):
-        _, model, X, y = self.candidate()
-        stats = model.fit(X, y, epochs=20, learning_rate=0.2, class_weight="balanced")
-        self.assertLess(stats["train_loss"], stats["initial_train_loss"])
-        self.assertEqual(model.training_steps, stats["steps"])
+    def test_classifier(self):
+        with self.subTest("batch route equals per example forward"):
+            c, model, X, _ = self.candidate()
+            states = model._encode(X)
+            batch = model._probabilities(states, model.weights)
+            single = np.array([model._probabilities(states[i:i + 1], model.weights)[0] for i in range(len(X))])
+            np.testing.assert_allclose(batch, single, atol=1e-12)
+        with self.subTest("parameter shift gradient matches finite difference"):
+            _, model, X, y = self.candidate()
+            states = model._encode(X)
+            p = np.clip(model._probabilities(states, model.weights), 1e-7, 1 - 1e-7)
+            gradient = model._gradient(states, (p - y) / (p * (1 - p)))
+            loss = lambda w: VQC.binary_log_loss(model._probabilities(states, w), y)
+            for index in np.ndindex(model.weights.shape):
+                plus, minus = model.weights.copy(), model.weights.copy()
+                plus[index] += 1e-5
+                minus[index] -= 1e-5
+                self.assertAlmostEqual(gradient[index], (loss(plus) - loss(minus)) / 2e-5, places=6)
+        with self.subTest("fit improves loss and keeps best weights"):
+            _, model, X, y = self.candidate()
+            stats = model.fit(X, y, epochs=20, learning_rate=0.2, class_weight="balanced")
+            self.assertLess(stats["train_loss"], stats["initial_train_loss"])
+            self.assertEqual(model.training_steps, stats["steps"])
+        with self.subTest("fit refuses features the readout cannot see"):
+            c = circuit(entanglement="none")
+            X, y = separable()
+            model = VQC.training_candidate(c, np.zeros(c.weight_shape), X)
+            with self.assertRaises(QNNConfigurationError):
+                model.fit(X, y, epochs=2)
+        with self.subTest("constructor rejects non circuits and missing config"):
+            with self.assertRaises(QNNConfigurationError):
+                VQC(8, 128, [], [])
+            c = circuit()
+            with self.assertRaises(QNNConfigurationError):
+                VQC(c, np.zeros(c.weight_shape), [0, 0], [1, 1], config={"vqc": {}})
+        with self.subTest("out of range rows are flagged"):
+            _, model, _, _ = self.candidate()
+            _, outside = model.predict_proba([[0.0, 0.0], [99.0, 0.0]])
+            self.assertEqual(outside.tolist(), [False, True])
+        with self.subTest("save rejects bad path and unserialisable provenance"):
+            _, model, _, _ = self.candidate()
+            with tempfile.TemporaryDirectory() as directory:
+                with self.assertRaises(QNNInputError):
+                    model.save(Path(directory) / "m.bin")
+                with self.assertRaises(QNNInputError):
+                    model.save(Path(directory) / "m.npz", provenance={"bad": object()})
+                self.assertEqual(list(Path(directory).iterdir()), [])  # nothing half-written
 
     def test_failed_fit_restores_weights_and_steps(self):
         _, model, X, y = self.candidate()
@@ -82,13 +105,6 @@ class ClassifierTests(unittest.TestCase):
         np.testing.assert_array_equal(model.weights, before)
         self.assertEqual(model.training_steps, steps)
 
-    def test_fit_refuses_features_the_readout_cannot_see(self):
-        c = circuit(entanglement="none")
-        X, y = separable()
-        model = VQC.training_candidate(c, np.zeros(c.weight_shape), X)
-        with self.assertRaises(QNNConfigurationError):
-            model.fit(X, y, epochs=2)
-
     def test_input_validation_uses_typed_errors(self):
         _, model, X, y = self.candidate()
         with self.assertRaises(QNNDimensionError):
@@ -105,18 +121,6 @@ class ClassifierTests(unittest.TestCase):
             model.fit(X, y, validation_features=X)
         with self.assertRaises(ValueError):  # taxonomy stays ValueError-compatible
             model.predict_proba([[np.nan, 0.0]])
-
-    def test_constructor_rejects_non_circuits_and_missing_config(self):
-        with self.assertRaises(QNNConfigurationError):
-            VQC(8, 128, [], [])
-        c = circuit()
-        with self.assertRaises(QNNConfigurationError):
-            VQC(c, np.zeros(c.weight_shape), [0, 0], [1, 1], config={"vqc": {}})
-
-    def test_out_of_range_rows_are_flagged(self):
-        _, model, _, _ = self.candidate()
-        _, outside = model.predict_proba([[0.0, 0.0], [99.0, 0.0]])
-        self.assertEqual(outside.tolist(), [False, True])
 
     def test_save_load_roundtrip_and_tamper_detection(self):
         c, model, X, y = self.candidate()
@@ -142,15 +146,6 @@ class ClassifierTests(unittest.TestCase):
             path.with_suffix(".json").write_text("{not json", encoding="utf-8")
             with self.assertRaises(QNNCheckpointStateError):
                 VQC.load(c, path)
-
-    def test_save_rejects_bad_path_and_unserialisable_provenance(self):
-        _, model, _, _ = self.candidate()
-        with tempfile.TemporaryDirectory() as directory:
-            with self.assertRaises(QNNInputError):
-                model.save(Path(directory) / "m.bin")
-            with self.assertRaises(QNNInputError):
-                model.save(Path(directory) / "m.npz", provenance={"bad": object()})
-            self.assertEqual(list(Path(directory).iterdir()), [])  # nothing half-written
 
     def test_archive_with_unexpected_members_is_rejected(self):
         c, model, X, y = self.candidate()

@@ -21,22 +21,27 @@ from train_slailm import (
 
 
 class TrainingRecoveryTests(unittest.TestCase):
-    def test_dialogue_selection_does_not_mix_contrastive_loss(self) -> None:
-        metrics = {
-            "aggregate_objective": 6.2,
-            "tasks": {"dialogue": {"objective": 2.1}, "embedding": {"objective": 0.3}},
-        }
-        self.assertEqual(selection_objective(metrics, "dialogue"), 2.1)
-        self.assertEqual(selection_objective(metrics, "embedding"), 0.3)
-        with self.assertRaisesRegex(ValueError, "no examples"):
-            selection_objective(metrics, "translation")
-
-    def test_data_audit_retains_all_seven_lantra_tasks(self) -> None:
-        files = sorted(Path("data/processed/lantra/supervised").glob("*.jsonl"))
-        audit = audit_data(files, require_all_tasks=True)
-        self.assertTrue(audit["fingerprint"])
-        self.assertGreater(audit["records"], 0)
-        self.assertEqual(len({key.split("/")[0] for key in audit["counts"]}), 7)
+    def test_training_recovery(self) -> None:
+        with self.subTest("dialogue selection does not mix contrastive loss"):
+            metrics = {
+                "aggregate_objective": 6.2,
+                "tasks": {"dialogue": {"objective": 2.1}, "embedding": {"objective": 0.3}},
+            }
+            self.assertEqual(selection_objective(metrics, "dialogue"), 2.1)
+            self.assertEqual(selection_objective(metrics, "embedding"), 0.3)
+            with self.assertRaisesRegex(ValueError, "no examples"):
+                selection_objective(metrics, "translation")
+        with self.subTest("data audit retains all seven lantra tasks"):
+            files = sorted(Path("data/processed/lantra/supervised").glob("*.jsonl"))
+            audit = audit_data(files, require_all_tasks=True)
+            self.assertTrue(audit["fingerprint"])
+            self.assertGreater(audit["records"], 0)
+            self.assertEqual(len({key.split("/")[0] for key in audit["counts"]}), 7)
+        with self.subTest("benchmark refuses missing checkpoint"):
+            with tempfile.TemporaryDirectory() as directory:
+                missing = Path(directory) / "missing.pt"
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(main(["--benchmark-checkpoints", str(missing)]), 1)
 
     def test_checkpoint_manifest_and_shape_comparison(self) -> None:
         import torch  # type: ignore
@@ -64,12 +69,6 @@ class TrainingRecoveryTests(unittest.TestCase):
                 self.assertEqual(main(["--inspect-checkpoints", str(small), str(large)]), 0)
             result = json.loads(output.getvalue())
             self.assertEqual(len(result["checkpoints"]), 2)
-
-    def test_benchmark_refuses_missing_checkpoint(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            missing = Path(directory) / "missing.pt"
-            with contextlib.redirect_stderr(io.StringIO()):
-                self.assertEqual(main(["--benchmark-checkpoints", str(missing)]), 1)
 
     def test_language_forward_uses_consistent_boolean_causal_mask(self) -> None:
         import torch  # type: ignore

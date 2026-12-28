@@ -47,17 +47,16 @@ def test_deterministic_for_a_seed_and_different_for_another():
     assert run(seed=3)["result_sha256"] != run(seed=4)["result_sha256"]
 
 
-def test_choice_variables_count_as_different_and_infeasible_problems_say_so():
-    r = OPT.alternatives({"kind": {"kind": "choice", "choices": ["a", "b", "c"]}, "x": {"min": 0, "max": 1}},
-                         lambda p: {"objectives": [p["x"]], "violations": []}, count=3, candidates=60, seed=1, top_fraction=1.0)
-    assert r["status"] == "ok" and len({a["point"]["kind"] for a in r["alternatives"]}) >= 2
-    none = OPT.alternatives(VARS, lambda p: {"objectives": [1.0], "violations": [1.0]}, count=3, candidates=30)
-    assert none["status"] == "infeasible" and none["alternatives"] == []
-
-
-def test_fewer_feasible_designs_than_requested_is_reported_not_padded():
-    r = OPT.alternatives({"n": {"kind": "integer", "min": 1, "max": 3}}, lambda p: {"objectives": [p["n"]], "violations": []}, count=6, candidates=50, seed=0)
-    assert r["status"] == "fewer_than_requested" and len(r["alternatives"]) == 3                 # only three distinct integers exist
+def test_alternatives(subtests):
+    with subtests.test("choice variables count as different and infeasible problems say so"):
+        r = OPT.alternatives({"kind": {"kind": "choice", "choices": ["a", "b", "c"]}, "x": {"min": 0, "max": 1}},
+                             lambda p: {"objectives": [p["x"]], "violations": []}, count=3, candidates=60, seed=1, top_fraction=1.0)
+        assert r["status"] == "ok" and len({a["point"]["kind"] for a in r["alternatives"]}) >= 2
+        none = OPT.alternatives(VARS, lambda p: {"objectives": [1.0], "violations": [1.0]}, count=3, candidates=30)
+        assert none["status"] == "infeasible" and none["alternatives"] == []
+    with subtests.test("fewer feasible designs than requested is reported not padded"):
+        r = OPT.alternatives({"n": {"kind": "integer", "min": 1, "max": 3}}, lambda p: {"objectives": [p["n"]], "violations": []}, count=6, candidates=50, seed=0)
+        assert r["status"] == "fewer_than_requested" and len(r["alternatives"]) == 3                 # only three distinct integers exist
 
 
 def test_a_point_the_model_cannot_build_is_dropped_and_counted():

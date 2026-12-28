@@ -36,17 +36,23 @@ class Store:
 
 
 class LedgerConcurrency(unittest.TestCase):
-    def test_parallel_writes_keep_the_hash_chain_valid_and_lose_nothing(self):
-        import tempfile
+    def test_ledger_concurrency(self):
+        with self.subTest("parallel writes keep the hash chain valid and lose nothing"):
+            import tempfile
 
-        with tempfile.TemporaryDirectory() as tmp:
-            ledger = PrivacyLedger(os.path.join(tmp, "l.db"), tombstone_salt=b"s" * 32)
-            n = 200
-            with ThreadPoolExecutor(16) as ex:
-                list(ex.map(lambda i: ledger.record_consent("t1", f"s{i}", "p", explicit=False, notice_version="v", evidence_ref="e"), range(n)))
-            self.assertEqual(ledger._db.execute("SELECT COUNT(*) FROM ledger_events").fetchone()[0], n)
-            self.assertTrue(ledger.verify_chain())
-            ledger.close()
+            with tempfile.TemporaryDirectory() as tmp:
+                ledger = PrivacyLedger(os.path.join(tmp, "l.db"), tombstone_salt=b"s" * 32)
+                n = 200
+                with ThreadPoolExecutor(16) as ex:
+                    list(ex.map(lambda i: ledger.record_consent("t1", f"s{i}", "p", explicit=False, notice_version="v", evidence_ref="e"), range(n)))
+                self.assertEqual(ledger._db.execute("SELECT COUNT(*) FROM ledger_events").fetchone()[0], n)
+                self.assertTrue(ledger.verify_chain())
+                ledger.close()
+        with self.subTest("duplicate request ids are rejected"):
+            ledger = PrivacyLedger(":memory:", tombstone_salt=b"s" * 32)
+            ledger.request_erasure("r1", "t1", "s1", verification=VER)
+            with self.assertRaises(Exception):
+                ledger.request_erasure("r1", "t1", "s1", verification=VER)
 
     def test_concurrent_erasure_executions_end_completed_exactly_once(self):
         ledger = PrivacyLedger(":memory:", tombstone_salt=b"s" * 32)
@@ -68,12 +74,6 @@ class LedgerConcurrency(unittest.TestCase):
         self.assertEqual(ledger._db.execute("SELECT COUNT(*) FROM ledger_events WHERE kind='erasure_completed'").fetchone()[0], 1)
         self.assertEqual(ledger._db.execute("SELECT attempts FROM erasure_requests WHERE request_id='r1'").fetchone()[0], 1)
         self.assertTrue(ledger.verify_chain())
-
-    def test_duplicate_request_ids_are_rejected(self):
-        ledger = PrivacyLedger(":memory:", tombstone_salt=b"s" * 32)
-        ledger.request_erasure("r1", "t1", "s1", verification=VER)
-        with self.assertRaises(Exception):
-            ledger.request_erasure("r1", "t1", "s1", verification=VER)
 
 
 class AdversarialInput(unittest.TestCase):

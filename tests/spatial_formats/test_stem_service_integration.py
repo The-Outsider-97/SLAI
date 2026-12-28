@@ -56,15 +56,30 @@ def test_stem_registry_rejects_unsupported_unit_without_local_fallback(stem_adap
         stem_adapter.convert_quantity(quantity(1, "in"), "m")
 
 
-def test_stem_dimension_check_uses_real_registry():
-    from src.agents.stem.stem_types import Dimension
-    from src.agents.stem.units.unit_system import UnitSystem
+def test_quantity(subtests):
+    with subtests.test("stem dimension check uses real registry"):
+        from src.agents.stem.stem_types import Dimension
+        from src.agents.stem.units.unit_system import UnitSystem
 
-    service = UnitSystem()
-    service.register_derived("ft", "deliberately non-length unit", Dimension({"T": 1}))
-    adapter = STEMQuantityAdapter(service)
-    with pytest.raises(ValidationError, match="STEM length dimension"):
-        adapter.quantity(1.0, "ft")
+        service = UnitSystem()
+        service.register_derived("ft", "deliberately non-length unit", Dimension({"T": 1}))
+        adapter = STEMQuantityAdapter(service)
+        with pytest.raises(ValidationError, match="STEM length dimension"):
+            adapter.quantity(1.0, "ft")
+    with subtests.test("existing agent free api is unchanged"):
+        assert convert_quantity(quantity(10, "cm"), "mm")["value"] == pytest.approx(100)
+        assert convert_quantity(quantity(1, "m", "area"), "cm")["value"] == pytest.approx(10_000)
+        assert convert_quantity(quantity(1, "m", "volume"), "cm")["value"] == pytest.approx(1_000_000)
+    with subtests.test("bridge requires a real service contract"):
+        with pytest.raises(TypeError, match="STEM unit service"):
+            STEMQuantityAdapter(None)
+    with subtests.test("runtime wires the real stem service"):
+        adapter = build_stem_adapter()
+        from src.agents.stem.units.unit_system import UnitSystem
+
+        assert isinstance(adapter.unit_system, UnitSystem)
+        assert adapter.convert_quantity(adapter.quantity(1, "m", "area"), "cm")["value"] == pytest.approx(10_000)
+        assert build_stem_adapter(adapter.unit_system).unit_system is adapter.unit_system
 
 
 def test_invalid_records_fail_before_calling_stem(stem_adapter):
@@ -76,26 +91,6 @@ def test_invalid_records_fail_before_calling_stem(stem_adapter):
         stem_adapter.quantity(float("nan"), "m")
     with pytest.raises(ValidationError):
         stem_adapter.quantity(1, "seconds")
-
-
-def test_existing_agent_free_api_is_unchanged():
-    assert convert_quantity(quantity(10, "cm"), "mm")["value"] == pytest.approx(100)
-    assert convert_quantity(quantity(1, "m", "area"), "cm")["value"] == pytest.approx(10_000)
-    assert convert_quantity(quantity(1, "m", "volume"), "cm")["value"] == pytest.approx(1_000_000)
-
-
-def test_bridge_requires_a_real_service_contract():
-    with pytest.raises(TypeError, match="STEM unit service"):
-        STEMQuantityAdapter(None)
-
-
-def test_runtime_wires_the_real_stem_service():
-    adapter = build_stem_adapter()
-    from src.agents.stem.units.unit_system import UnitSystem
-
-    assert isinstance(adapter.unit_system, UnitSystem)
-    assert adapter.convert_quantity(adapter.quantity(1, "m", "area"), "cm")["value"] == pytest.approx(10_000)
-    assert build_stem_adapter(adapter.unit_system).unit_system is adapter.unit_system
 
 
 def test_importing_spatial_bridge_does_not_initialize_stem():

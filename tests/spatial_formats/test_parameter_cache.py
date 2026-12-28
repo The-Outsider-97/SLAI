@@ -16,41 +16,34 @@ def fresh(specs, overrides=None):
     return SP.ParameterGraph(copy.deepcopy(specs)).evaluate(overrides)
 
 
-def test_cached_results_equal_uncached_ones_for_many_override_sets():
-    for w in (0.6, 0.75, 0.9, 1.2, 1.8):
-        for f in (0.02, 0.035, 0.08):
-            overrides = {"width": w, "frame": f}
-            assert SP.evaluate_parameters(SPECS, overrides) == fresh(SPECS, overrides)
-            assert SP.evaluate_parameters(SPECS, overrides) == fresh(SPECS, overrides)       # and again, now from the memo
-
-
-def test_a_caller_changing_its_result_cannot_change_what_the_next_caller_gets():
-    first = SP.evaluate_parameters(SPECS, {"width": 1.0})
-    first["clear"] = -1
-    first["pos"].append(99.0)
-    second = SP.evaluate_parameters(SPECS, {"width": 1.0})
-    assert second == fresh(SPECS, {"width": 1.0})
-    assert second["pos"] == [1.0, 2.0, 3.0]
-
-
-def test_different_tables_and_overrides_never_share_an_entry():
-    a = SP.evaluate_parameters(SPECS, {"width": 1.0})
-    changed = copy.deepcopy(SPECS)
-    changed["clear"]["expression"] = "width - frame"
-    b = SP.evaluate_parameters(changed, {"width": 1.0})
-    assert a["clear"] != b["clear"]
-    assert SP.evaluate_parameters(SPECS, {"width": 1.1})["clear"] != a["clear"]
-    assert SP.evaluate_parameters(SPECS, None) == SP.evaluate_parameters(SPECS, {}) == fresh(SPECS)
-
-
-def test_a_failure_is_raised_every_time_and_never_remembered():
-    for _ in range(3):
-        with pytest.raises(ValidationError):
-            SP.evaluate_parameters(SPECS, {"width": 99.0})                                   # above its maximum
-    assert SP.evaluate_parameters(SPECS, {"width": 1.0}) == fresh(SPECS, {"width": 1.0})      # the engine still works after
-
-
-def test_the_memo_is_bounded():
-    for i in range(SP._RESULT_CACHE_SIZE + 50):
-        SP.evaluate_parameters({"x": {"type": "number", "default": 1.0}}, {"x": float(i)})
-    assert len(SP._RESULT_CACHE) <= SP._RESULT_CACHE_SIZE
+def test_evaluate_parameters(subtests):
+    with subtests.test("cached results equal uncached ones for many override sets"):
+        for w in (0.6, 0.75, 0.9, 1.2, 1.8):
+            for f in (0.02, 0.035, 0.08):
+                overrides = {"width": w, "frame": f}
+                assert SP.evaluate_parameters(SPECS, overrides) == fresh(SPECS, overrides)
+                assert SP.evaluate_parameters(SPECS, overrides) == fresh(SPECS, overrides)       # and again, now from the memo
+    with subtests.test("a caller changing its result cannot change what the next caller gets"):
+        first = SP.evaluate_parameters(SPECS, {"width": 1.0})
+        first["clear"] = -1
+        first["pos"].append(99.0)
+        second = SP.evaluate_parameters(SPECS, {"width": 1.0})
+        assert second == fresh(SPECS, {"width": 1.0})
+        assert second["pos"] == [1.0, 2.0, 3.0]
+    with subtests.test("different tables and overrides never share an entry"):
+        a = SP.evaluate_parameters(SPECS, {"width": 1.0})
+        changed = copy.deepcopy(SPECS)
+        changed["clear"]["expression"] = "width - frame"
+        b = SP.evaluate_parameters(changed, {"width": 1.0})
+        assert a["clear"] != b["clear"]
+        assert SP.evaluate_parameters(SPECS, {"width": 1.1})["clear"] != a["clear"]
+        assert SP.evaluate_parameters(SPECS, None) == SP.evaluate_parameters(SPECS, {}) == fresh(SPECS)
+    with subtests.test("a failure is raised every time and never remembered"):
+        for _ in range(3):
+            with pytest.raises(ValidationError):
+                SP.evaluate_parameters(SPECS, {"width": 99.0})                                   # above its maximum
+        assert SP.evaluate_parameters(SPECS, {"width": 1.0}) == fresh(SPECS, {"width": 1.0})      # the engine still works after
+    with subtests.test("the memo is bounded"):
+        for i in range(SP._RESULT_CACHE_SIZE + 50):
+            SP.evaluate_parameters({"x": {"type": "number", "default": 1.0}}, {"x": float(i)})
+        assert len(SP._RESULT_CACHE) <= SP._RESULT_CACHE_SIZE

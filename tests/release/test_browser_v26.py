@@ -30,25 +30,24 @@ def test_the_configured_indicator_template_is_actually_loaded(security: Security
     assert "credential_or_secret_exposure" in names
 
 
-def test_a_missing_template_is_reported_rather_than_silently_ignored() -> None:
-    from src.agents.browser.utils.browser_errors import BrowserConfigurationError
+def test_load_indicator_categories_template(subtests) -> None:
+    with subtests.test("a missing template is reported rather than silently ignored"):
+        from src.agents.browser.utils.browser_errors import BrowserConfigurationError
 
-    with pytest.raises(BrowserConfigurationError):
-        load_indicator_categories({
-            "indicator_template_enabled": True,
-            "indicator_template_path": "does/not/exist/indicators.json",
-            "indicator_template_fail_on_missing": True,
-        })
+        with pytest.raises(BrowserConfigurationError):
+            load_indicator_categories({
+                "indicator_template_enabled": True,
+                "indicator_template_path": "does/not/exist/indicators.json",
+                "indicator_template_fail_on_missing": True,
+            })
+    with subtests.test("required categories are present in the shipped template"):
+        config = get_config_section("security_features")
+        required = set(config.get("indicator_template_required_categories") or [])
+        loaded = {category.name for category in load_indicator_categories(config)}
+        # Required categories are either scanned here or deliberately aliased to the built-in scans.
+        from src.agents.browser.security import TEMPLATE_CATEGORY_ALIASES
 
-
-def test_required_categories_are_present_in_the_shipped_template() -> None:
-    config = get_config_section("security_features")
-    required = set(config.get("indicator_template_required_categories") or [])
-    loaded = {category.name for category in load_indicator_categories(config)}
-    # Required categories are either scanned here or deliberately aliased to the built-in scans.
-    from src.agents.browser.security import TEMPLATE_CATEGORY_ALIASES
-
-    assert required <= (loaded | set(TEMPLATE_CATEGORY_ALIASES))
+        assert required <= (loaded | set(TEMPLATE_CATEGORY_ALIASES))
 
 
 @pytest.mark.parametrize("text", [

@@ -51,39 +51,34 @@ class DisabledPrivacyAgentFailsClosed(unittest.TestCase):
     def decide(self, payload):
         return self.agent._disabled_privacy_decision(payload, request_id=None)
 
-    def test_free_text_is_blocked_not_passed_through(self):
-        out = self.decide({"note": "Jan de Vries, jan@example.nl, BSN 123456782"})
-        self.assertEqual(out["decision"], "BLOCK")
-        self.assertEqual(out["sanitized_payload"], {})
-
-    def test_nested_string_is_blocked(self):
-        self.assertEqual(self.decide({"a": {"b": [1, 2, {"c": "x"}]}})["decision"], "BLOCK")
-
-    def test_bytes_and_unknown_objects_are_blocked(self):
-        self.assertEqual(self.decide({"a": b"raw"})["decision"], "BLOCK")
-        self.assertEqual(self.decide({"a": object()})["decision"], "BLOCK")
-
-    def test_numeric_payload_passes_unchanged(self):
-        payload = {"vector": [1.0, 2.5, 3], "flag": True, "none": None}
-        out = self.decide(payload)
-        self.assertEqual(out["decision"], "ALLOW")
-        self.assertEqual(out["sanitized_payload"], payload)
-
-    def test_depth_and_size_bounds_fail_closed(self):
-        deep: Any = 1
-        for _ in range(12):
-            deep = {"k": deep}
-        self.assertEqual(self.decide(deep)["decision"], "BLOCK")
-        self.assertEqual(self.decide({"v": list(range(5000))})["decision"], "BLOCK")
-
-    def test_report_shape_matches_enabled_path(self):
-        out = self.decide({"x": "y"})
-        for key in ("request_id", "decision", "summary", "sanitized_payload", "decision_sources", "stages"):
-            self.assertIn(key, out)
-
-    def test_source_has_no_unconditional_passthrough(self):
-        text = SOURCE.read_text(encoding="utf-8")
-        self.assertNotIn("passing through without mutation", text)
+    def test_disabled_privacy_agent_fails_closed(self):
+        with self.subTest("free text is blocked not passed through"):
+            out = self.decide({"note": "Jan de Vries, jan@example.nl, BSN 123456782"})
+            self.assertEqual(out["decision"], "BLOCK")
+            self.assertEqual(out["sanitized_payload"], {})
+        with self.subTest("nested string is blocked"):
+            self.assertEqual(self.decide({"a": {"b": [1, 2, {"c": "x"}]}})["decision"], "BLOCK")
+        with self.subTest("bytes and unknown objects are blocked"):
+            self.assertEqual(self.decide({"a": b"raw"})["decision"], "BLOCK")
+            self.assertEqual(self.decide({"a": object()})["decision"], "BLOCK")
+        with self.subTest("numeric payload passes unchanged"):
+            payload = {"vector": [1.0, 2.5, 3], "flag": True, "none": None}
+            out = self.decide(payload)
+            self.assertEqual(out["decision"], "ALLOW")
+            self.assertEqual(out["sanitized_payload"], payload)
+        with self.subTest("depth and size bounds fail closed"):
+            deep: Any = 1
+            for _ in range(12):
+                deep = {"k": deep}
+            self.assertEqual(self.decide(deep)["decision"], "BLOCK")
+            self.assertEqual(self.decide({"v": list(range(5000))})["decision"], "BLOCK")
+        with self.subTest("report shape matches enabled path"):
+            out = self.decide({"x": "y"})
+            for key in ("request_id", "decision", "summary", "sanitized_payload", "decision_sources", "stages"):
+                self.assertIn(key, out)
+        with self.subTest("source has no unconditional passthrough"):
+            text = SOURCE.read_text(encoding="utf-8")
+            self.assertNotIn("passing through without mutation", text)
 
 
 if __name__ == "__main__":

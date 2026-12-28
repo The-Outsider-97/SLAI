@@ -92,55 +92,82 @@ class EvaluationNeverTrains(unittest.TestCase):
         self.assertNotEqual(svc.policy.state_hash, h0)
         with self.assertRaises(ContractError): svc.set_mode("fast")
 
-    def test_episode_keeps_the_mode_it_started_with(self):
-        env = ContextualBandit(); svc = make_service(env)
-        svc.start_episode("a"); svc.decide("a", "a0", env.obs(0))
-        svc.set_mode("evaluate")
-        svc.decide("a", "a1", env.obs(1)); svc.feedback("a", "a0", 1.0)
-        res = svc.end_episode("a", terminal_reward=1.0)
-        self.assertTrue(res.updated)                                            # started in train mode -> trains, whatever happened since
-
-    def test_learning_configured_but_unable_to_persist_fails_visibly(self):
-        with self.assertRaises(ValueError):
-            ExternalLearningConfig(name="x", feature_dim=2, action_dim=2, autosave_every_updates=1).validate()
+    def test_evaluation_never_trains(self):
+        with self.subTest("episode keeps the mode it started with"):
+            env = ContextualBandit(); svc = make_service(env)
+            svc.start_episode("a"); svc.decide("a", "a0", env.obs(0))
+            svc.set_mode("evaluate")
+            svc.decide("a", "a1", env.obs(1)); svc.feedback("a", "a0", 1.0)
+            res = svc.end_episode("a", terminal_reward=1.0)
+            self.assertTrue(res.updated)                                            # started in train mode -> trains, whatever happened since
+        with self.subTest("learning configured but unable to persist fails visibly"):
+            with self.assertRaises(ValueError):
+                ExternalLearningConfig(name="x", feature_dim=2, action_dim=2, autosave_every_updates=1).validate()
 
 
 class LifecycleAndRobustness(unittest.TestCase):
-    def test_duplicate_episode_is_not_learned_twice(self):
-        env = ContextualBandit(); svc = make_service(env)
-        train(svc, env, 1, prefix="x")
-        h = svc.policy.state_hash
-        with self.assertRaises(TransitionRejected) as cm: svc.start_episode("x0")
-        self.assertEqual(cm.exception.code, "duplicate_episode")
-        with self.assertRaises(TransitionRejected): svc.decide("x0", "again", env.obs(0))
-        with self.assertRaises(TransitionRejected): svc.end_episode("x0", terminal_reward=1.0)
-        self.assertEqual(svc.policy.state_hash, h); self.assertEqual(svc.status()["counters"]["rejected:duplicate_episode"], 1)
-
-    def test_invalid_observations_are_rejected_visibly_and_change_nothing(self):
-        env = ContextualBandit(); svc = make_service(env); svc.start_episode("e")
-        h = svc.policy.state_hash
-        for bad in (Observation.make([1.0] * (env.feature_dim + 1)), Observation.make([0.0] * env.feature_dim, prior_logits=[0.0] * (env.A + 1))):
-            with self.assertRaises(ContractError): svc.decide("e", "d", bad)
-        with self.assertRaises(ContractError): Observation.make([float("nan")] * env.feature_dim)
-        with self.assertRaises(ContractError): Observation.make([0.0] * env.feature_dim, action_mask=[False] * env.A)
-        self.assertEqual(svc.store.stats()["counters"].get("decisions_recorded", 0), 0)
-        self.assertEqual(svc.policy.state_hash, h)
-        self.assertGreaterEqual(sum(v for k, v in svc.status()["counters"].items() if k.startswith("decide_rejected")), 2)
-
-    def test_unknown_and_closed_episodes_are_named(self):
-        env = ContextualBandit(); svc = make_service(env)
-        with self.assertRaises(TransitionRejected) as cm: svc.decide("ghost", "d", env.obs(0))
-        self.assertEqual(cm.exception.code, "unknown_episode")
-        with self.assertRaises(TransitionRejected) as cm: svc.feedback("ghost", "d", 1.0)
-        self.assertEqual(cm.exception.code, "unknown_episode")
-
-    def test_aborted_episode_is_never_learned(self):
-        env = ContextualBandit(); svc = make_service(env); svc.start_episode("a")
-        for t in range(5): svc.decide("a", f"a{t}", env.obs(t % env.K)); svc.feedback("a", f"a{t}", 1.0)
-        h = svc.policy.state_hash
-        self.assertTrue(svc.abort_episode("a", "timeout"))
-        self.assertEqual(svc.policy.state_hash, h); self.assertEqual(svc.store.pending_count(), 0)
-        with self.assertRaises(TransitionRejected): svc.end_episode("a", terminal_reward=1.0)
+    def test_lifecycle_and_robustness(self):
+        with self.subTest("duplicate episode is not learned twice"):
+            env = ContextualBandit(); svc = make_service(env)
+            train(svc, env, 1, prefix="x")
+            h = svc.policy.state_hash
+            with self.assertRaises(TransitionRejected) as cm: svc.start_episode("x0")
+            self.assertEqual(cm.exception.code, "duplicate_episode")
+            with self.assertRaises(TransitionRejected): svc.decide("x0", "again", env.obs(0))
+            with self.assertRaises(TransitionRejected): svc.end_episode("x0", terminal_reward=1.0)
+            self.assertEqual(svc.policy.state_hash, h); self.assertEqual(svc.status()["counters"]["rejected:duplicate_episode"], 1)
+        with self.subTest("invalid observations are rejected visibly and change nothing"):
+            env = ContextualBandit(); svc = make_service(env); svc.start_episode("e")
+            h = svc.policy.state_hash
+            for bad in (Observation.make([1.0] * (env.feature_dim + 1)), Observation.make([0.0] * env.feature_dim, prior_logits=[0.0] * (env.A + 1))):
+                with self.assertRaises(ContractError): svc.decide("e", "d", bad)
+            with self.assertRaises(ContractError): Observation.make([float("nan")] * env.feature_dim)
+            with self.assertRaises(ContractError): Observation.make([0.0] * env.feature_dim, action_mask=[False] * env.A)
+            self.assertEqual(svc.store.stats()["counters"].get("decisions_recorded", 0), 0)
+            self.assertEqual(svc.policy.state_hash, h)
+            self.assertGreaterEqual(sum(v for k, v in svc.status()["counters"].items() if k.startswith("decide_rejected")), 2)
+        with self.subTest("unknown and closed episodes are named"):
+            env = ContextualBandit(); svc = make_service(env)
+            with self.assertRaises(TransitionRejected) as cm: svc.decide("ghost", "d", env.obs(0))
+            self.assertEqual(cm.exception.code, "unknown_episode")
+            with self.assertRaises(TransitionRejected) as cm: svc.feedback("ghost", "d", 1.0)
+            self.assertEqual(cm.exception.code, "unknown_episode")
+        with self.subTest("aborted episode is never learned"):
+            env = ContextualBandit(); svc = make_service(env); svc.start_episode("a")
+            for t in range(5): svc.decide("a", f"a{t}", env.obs(t % env.K)); svc.feedback("a", f"a{t}", 1.0)
+            h = svc.policy.state_hash
+            self.assertTrue(svc.abort_episode("a", "timeout"))
+            self.assertEqual(svc.policy.state_hash, h); self.assertEqual(svc.store.pending_count(), 0)
+            with self.assertRaises(TransitionRejected): svc.end_episode("a", terminal_reward=1.0)
+        with self.subTest("delayed feedback arrives after later decisions"):
+            env = ContextualBandit(); svc = make_service(env); svc.start_episode("d")
+            for t in range(3): svc.decide("d", f"d{t}", env.obs(0), sequence=t)
+            svc.feedback("d", "d0", 1.0)                                            # reward for the first decision arrives last
+            res = svc.end_episode("d")
+            self.assertTrue(res.updated)
+        with self.subTest("out of order decisions are ordered at the end"):
+            env = ContextualBandit(); svc = make_service(env); svc.start_episode("o")
+            for t in (2, 0, 1): svc.decide("o", f"o{t}", env.obs(t), sequence=t)
+            rec = svc.store.end_episode("o", retain=False)                          # inspect the finalized record
+            self.assertEqual([t.decision_id for t in rec.transitions], ["o0", "o1", "o2"])
+        with self.subTest("concurrent episodes are isolated and all learn"):
+            env = ContextualBandit(); svc = make_service(env, min_episodes_per_update=1); errors = []
+            def worker(k):
+                try:
+                    rng = np.random.default_rng(k)
+                    for i in range(10): run_bandit_episode(svc, env, f"w{k}-{i}", rng)
+                except Exception as exc:   # noqa: BLE001
+                    errors.append(exc)
+            th = [threading.Thread(target=worker, args=(k,)) for k in range(8)]
+            [t.start() for t in th]; [t.join() for t in th]
+            self.assertEqual(errors, [])
+            self.assertEqual(svc.policy.consumed_episodes, 80); self.assertEqual(svc.policy.consumed_transitions, 80 * env.steps)
+            self.assertEqual(svc.store.live_count(), 0)
+        with self.subTest("flush consumes a partial batch"):
+            env = ContextualBandit(); svc = make_service(env, min_episodes_per_update=5)
+            run_bandit_episode(svc, env, "f1", np.random.default_rng(0))
+            self.assertEqual(svc.policy.training_step, 0)
+            res = svc.flush(); self.assertTrue(res.updated); self.assertEqual(svc.config.min_episodes_per_update, 5)
 
     def test_missing_feedback_is_counted_and_does_not_crash(self):
         env = ContextualBandit(); svc = make_service(env); svc.start_episode("m")
@@ -149,33 +176,6 @@ class LifecycleAndRobustness(unittest.TestCase):
         self.assertFalse(res.updated); self.assertEqual(res.skip_reason, "zero_gradient")
         self.assertEqual(svc.status()["store"]["counters"]["decisions_without_reward_event"], 4)
 
-    def test_delayed_feedback_arrives_after_later_decisions(self):
-        env = ContextualBandit(); svc = make_service(env); svc.start_episode("d")
-        for t in range(3): svc.decide("d", f"d{t}", env.obs(0), sequence=t)
-        svc.feedback("d", "d0", 1.0)                                            # reward for the first decision arrives last
-        res = svc.end_episode("d")
-        self.assertTrue(res.updated)
-
-    def test_out_of_order_decisions_are_ordered_at_the_end(self):
-        env = ContextualBandit(); svc = make_service(env); svc.start_episode("o")
-        for t in (2, 0, 1): svc.decide("o", f"o{t}", env.obs(t), sequence=t)
-        rec = svc.store.end_episode("o", retain=False)                          # inspect the finalized record
-        self.assertEqual([t.decision_id for t in rec.transitions], ["o0", "o1", "o2"])
-
-    def test_concurrent_episodes_are_isolated_and_all_learn(self):
-        env = ContextualBandit(); svc = make_service(env, min_episodes_per_update=1); errors = []
-        def worker(k):
-            try:
-                rng = np.random.default_rng(k)
-                for i in range(10): run_bandit_episode(svc, env, f"w{k}-{i}", rng)
-            except Exception as exc:   # noqa: BLE001
-                errors.append(exc)
-        th = [threading.Thread(target=worker, args=(k,)) for k in range(8)]
-        [t.start() for t in th]; [t.join() for t in th]
-        self.assertEqual(errors, [])
-        self.assertEqual(svc.policy.consumed_episodes, 80); self.assertEqual(svc.policy.consumed_transitions, 80 * env.steps)
-        self.assertEqual(svc.store.live_count(), 0)
-
     def test_batching_defers_the_update_until_enough_episodes(self):
         env = ContextualBandit(); svc = make_service(env, min_episodes_per_update=3)
         rng = np.random.default_rng(0)
@@ -183,12 +183,6 @@ class LifecycleAndRobustness(unittest.TestCase):
         self.assertEqual((r1.skip_reason, r2.skip_reason, svc.policy.training_step), ("insufficient_batch", "insufficient_batch", 0))
         r3 = run_bandit_episode(svc, env, "b3", rng)[2]
         self.assertTrue(r3.updated); self.assertEqual(r3.episodes, 3)
-
-    def test_flush_consumes_a_partial_batch(self):
-        env = ContextualBandit(); svc = make_service(env, min_episodes_per_update=5)
-        run_bandit_episode(svc, env, "f1", np.random.default_rng(0))
-        self.assertEqual(svc.policy.training_step, 0)
-        res = svc.flush(); self.assertTrue(res.updated); self.assertEqual(svc.config.min_episodes_per_update, 5)
 
     def test_update_error_is_surfaced_and_data_is_kept(self):
         env = ContextualBandit(); svc = make_service(env)
@@ -215,21 +209,21 @@ class LifecycleAndRobustness(unittest.TestCase):
         d = svc.decide("g2", "x", env.obs(0)); svc.executed("g2", "x", d.action.index); svc.feedback("g2", "x", 1.0)
         self.assertTrue(svc.end_episode("g2").updated)
 
-    def test_decisions_carry_policy_identity_and_never_claim_to_be_fallback(self):
-        env = ContextualBandit(); svc = make_service(env); svc.start_episode("p")
-        d = svc.decide("p", "p0", env.obs(0))
-        self.assertEqual(d.action.source, "learned"); self.assertEqual(d.policy["policy_id"], svc.policy.policy_id)
-        self.assertEqual(d.policy["training_step"], 0); self.assertEqual(d.policy["mode"], "train")
-        self.assertAlmostEqual(sum(d.action.probabilities), 1.0); self.assertEqual(d.action.probability, d.action.probabilities[d.action.index])
-
-    def test_inference_output_changes_after_an_update(self):
-        env = ContextualBandit(); svc = make_service(env)
-        suite = [env.obs(c) for c in range(env.K)]
-        before = [svc.policy.probabilities(o).copy() for o in suite]
-        train(svc, env, 30)
-        after = [svc.policy.probabilities(o) for o in suite]
-        self.assertTrue(any(not np.allclose(a, b) for a, b in zip(before, after)))
-        self.assertGreater(np.mean([after[c][env.best(c)] for c in range(env.K)]), np.mean([before[c][env.best(c)] for c in range(env.K)]) + 0.1)
+    def test_lifecycle_and_robustness_2(self):
+        with self.subTest("decisions carry policy identity and never claim to be fallback"):
+            env = ContextualBandit(); svc = make_service(env); svc.start_episode("p")
+            d = svc.decide("p", "p0", env.obs(0))
+            self.assertEqual(d.action.source, "learned"); self.assertEqual(d.policy["policy_id"], svc.policy.policy_id)
+            self.assertEqual(d.policy["training_step"], 0); self.assertEqual(d.policy["mode"], "train")
+            self.assertAlmostEqual(sum(d.action.probabilities), 1.0); self.assertEqual(d.action.probability, d.action.probabilities[d.action.index])
+        with self.subTest("inference output changes after an update"):
+            env = ContextualBandit(); svc = make_service(env)
+            suite = [env.obs(c) for c in range(env.K)]
+            before = [svc.policy.probabilities(o).copy() for o in suite]
+            train(svc, env, 30)
+            after = [svc.policy.probabilities(o) for o in suite]
+            self.assertTrue(any(not np.allclose(a, b) for a, b in zip(before, after)))
+            self.assertGreater(np.mean([after[c][env.best(c)] for c in range(env.K)]), np.mean([before[c][env.best(c)] for c in range(env.K)]) + 0.1)
 
 
 class RewardReport(unittest.TestCase):

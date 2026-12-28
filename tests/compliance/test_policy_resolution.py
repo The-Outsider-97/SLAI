@@ -21,57 +21,67 @@ def rr(rid, decision, reason="r", **kw):
 
 
 class ResolutionUnitTests(unittest.TestCase):
-    def test_every_rule_id_emitted_by_production_code_has_a_registered_basis(self):
-        emitted = set()
-        for path in GOV_DIR.glob("*.py"):
-            text = path.read_text(encoding="utf-8")
-            emitted |= set(re.findall(r"(?:_r|RuleResult)\(\s*[\"'](GOV-[A-Z0-9-]+)[\"']", text))
-        self.assertTrue(emitted, "scan found nothing: the scan itself is broken")
-        self.assertEqual(sorted(emitted - set(BASES)), [], "rule ids without a registered legal basis")
-
-    def test_every_basis_cites_at_least_one_instrument_and_a_known_applicability(self):
-        for b in BASES.values():
-            self.assertTrue(b.instruments, b.rule_id)
-            self.assertIn(b.applies_when, PR._APPLICABLE, b.rule_id)
-
-    def test_prohibition_outranks_a_permission_and_the_overruled_permission_is_recorded(self):
-        out = resolve(Decision.BLOCK, [
-            rr("GOV-LAW-04", Decision.ALLOW_WITH_CONTROLS, "adequate"),
-            rr("GOV-AI5-03", Decision.BLOCK, "prohibited"),
-            rr("GOV-CAP-13", Decision.BLOCK, "capability_not_registered"),
-        ])
-        self.assertEqual(out.kind, ResolutionKind.DENY)
-        self.assertEqual(out.governing[0], "GOV-AI5-03")  # stratum 0 leads the same-severity tie
-        self.assertEqual(out.stratum, 0)
-        self.assertEqual([c.permitting_rule for c in out.conflicts], ["GOV-LAW-04"])
-        self.assertEqual(out.conflicts[0].governs, "GOV-AI5-03")
-
-    def test_resolution_is_independent_of_rule_order(self):
-        results = [
-            rr("GOV-TRF-09", Decision.BLOCK, "no_transfer_mechanism_for:US"),
-            rr("GOV-LAW-04", Decision.BLOCK, "no_registered_processing_activity"),
-            rr("GOV-ID-01", Decision.ALLOW_WITH_CONTROLS, "ok"),
-            rr("GOV-CAP-13", Decision.BLOCK, "x"),
-            rr("GOV-AI5-03", Decision.BLOCK, "p"),
-        ]
-        base = resolve(Decision.BLOCK, results, _FACTS_PERSONAL).to_dict()
-        rng = random.Random(7)
-        for _ in range(50):
-            shuffled = results[:]
-            rng.shuffle(shuffled)
-            self.assertEqual(resolve(Decision.BLOCK, shuffled, _FACTS_PERSONAL).to_dict(), base)
-
-    def test_resolver_can_only_tighten_never_relax(self):
-        rng = random.Random(11)
-        ids = list(BASES)
-        decisions = list(Decision)
-        for _ in range(300):
-            rs = [rr(rng.choice(ids), rng.choice(decisions), f"r{i}") for i in range(rng.randint(0, 6))]
-            top = max((r.decision for r in rs), key=lambda d: d.severity, default=Decision.ALLOW)
-            claimed = rng.choice(decisions)  # an engine bug could claim anything
-            out = resolve(claimed, rs)
-            self.assertGreaterEqual(out.decision.severity, top.severity)
-            self.assertGreaterEqual(out.decision.severity, claimed.severity)
+    def test_resolution_unit(self):
+        with self.subTest("every rule id emitted by production code has a registered basis"):
+            emitted = set()
+            for path in GOV_DIR.glob("*.py"):
+                text = path.read_text(encoding="utf-8")
+                emitted |= set(re.findall(r"(?:_r|RuleResult)\(\s*[\"'](GOV-[A-Z0-9-]+)[\"']", text))
+            self.assertTrue(emitted, "scan found nothing: the scan itself is broken")
+            self.assertEqual(sorted(emitted - set(BASES)), [], "rule ids without a registered legal basis")
+        with self.subTest("every basis cites at least one instrument and a known applicability"):
+            for b in BASES.values():
+                self.assertTrue(b.instruments, b.rule_id)
+                self.assertIn(b.applies_when, PR._APPLICABLE, b.rule_id)
+        with self.subTest("prohibition outranks a permission and the overruled permission is recorded"):
+            out = resolve(Decision.BLOCK, [
+                rr("GOV-LAW-04", Decision.ALLOW_WITH_CONTROLS, "adequate"),
+                rr("GOV-AI5-03", Decision.BLOCK, "prohibited"),
+                rr("GOV-CAP-13", Decision.BLOCK, "capability_not_registered"),
+            ])
+            self.assertEqual(out.kind, ResolutionKind.DENY)
+            self.assertEqual(out.governing[0], "GOV-AI5-03")  # stratum 0 leads the same-severity tie
+            self.assertEqual(out.stratum, 0)
+            self.assertEqual([c.permitting_rule for c in out.conflicts], ["GOV-LAW-04"])
+            self.assertEqual(out.conflicts[0].governs, "GOV-AI5-03")
+        with self.subTest("resolution is independent of rule order"):
+            results = [
+                rr("GOV-TRF-09", Decision.BLOCK, "no_transfer_mechanism_for:US"),
+                rr("GOV-LAW-04", Decision.BLOCK, "no_registered_processing_activity"),
+                rr("GOV-ID-01", Decision.ALLOW_WITH_CONTROLS, "ok"),
+                rr("GOV-CAP-13", Decision.BLOCK, "x"),
+                rr("GOV-AI5-03", Decision.BLOCK, "p"),
+            ]
+            base = resolve(Decision.BLOCK, results, _FACTS_PERSONAL).to_dict()
+            rng = random.Random(7)
+            for _ in range(50):
+                shuffled = results[:]
+                rng.shuffle(shuffled)
+                self.assertEqual(resolve(Decision.BLOCK, shuffled, _FACTS_PERSONAL).to_dict(), base)
+        with self.subTest("resolver can only tighten never relax"):
+            rng = random.Random(11)
+            ids = list(BASES)
+            decisions = list(Decision)
+            for _ in range(300):
+                rs = [rr(rng.choice(ids), rng.choice(decisions), f"r{i}") for i in range(rng.randint(0, 6))]
+                top = max((r.decision for r in rs), key=lambda d: d.severity, default=Decision.ALLOW)
+                claimed = rng.choice(decisions)  # an engine bug could claim anything
+                out = resolve(claimed, rs)
+                self.assertGreaterEqual(out.decision.severity, top.severity)
+                self.assertGreaterEqual(out.decision.severity, claimed.severity)
+        with self.subTest("unregistered rule still restricts and is reported"):
+            out = resolve(Decision.BLOCK, [rr("DEPLOY-X-1", Decision.BLOCK, "site_policy")])
+            self.assertEqual(out.decision, Decision.BLOCK)
+            self.assertEqual(out.unregistered_rules, ("DEPLOY-X-1",))
+            self.assertEqual(out.stratum, int(PR.Stratum.EXTENSION))
+        with self.subTest("a rule that does not apply is flagged but never relaxes"):
+            out = resolve(Decision.BLOCK, [rr("GOV-LAW-04", Decision.BLOCK, "no_registered_processing_activity")], _FACTS_NONE)
+            self.assertIn("GOV-LAW-04:not_applicable_but_emitted:personal_data", out.applicability_anomalies)
+            self.assertEqual(out.decision, Decision.BLOCK)
+        with self.subTest("steps come from the governing rules only"):
+            out = resolve(Decision.BLOCK, [rr("GOV-LAW-04", Decision.BLOCK), rr("GOV-ID-01", Decision.ALLOW_WITH_CONTROLS)])
+            self.assertTrue(any("processing activity" in s for s in out.steps))
+            self.assertFalse(any("identity token" in s for s in out.steps))
 
     def test_kinds(self):
         cases = [
@@ -89,22 +99,6 @@ class ResolutionUnitTests(unittest.TestCase):
         for decision, results, kind in cases:
             with self.subTest(kind=kind, reasons=[r.reason for r in results]):
                 self.assertEqual(resolve(decision, results).kind, kind)
-
-    def test_unregistered_rule_still_restricts_and_is_reported(self):
-        out = resolve(Decision.BLOCK, [rr("DEPLOY-X-1", Decision.BLOCK, "site_policy")])
-        self.assertEqual(out.decision, Decision.BLOCK)
-        self.assertEqual(out.unregistered_rules, ("DEPLOY-X-1",))
-        self.assertEqual(out.stratum, int(PR.Stratum.EXTENSION))
-
-    def test_a_rule_that_does_not_apply_is_flagged_but_never_relaxes(self):
-        out = resolve(Decision.BLOCK, [rr("GOV-LAW-04", Decision.BLOCK, "no_registered_processing_activity")], _FACTS_NONE)
-        self.assertIn("GOV-LAW-04:not_applicable_but_emitted:personal_data", out.applicability_anomalies)
-        self.assertEqual(out.decision, Decision.BLOCK)
-
-    def test_steps_come_from_the_governing_rules_only(self):
-        out = resolve(Decision.BLOCK, [rr("GOV-LAW-04", Decision.BLOCK), rr("GOV-ID-01", Decision.ALLOW_WITH_CONTROLS)])
-        self.assertTrue(any("processing activity" in s for s in out.steps))
-        self.assertFalse(any("identity token" in s for s in out.steps))
 
     def test_cumulative_instruments_are_all_named(self):
         out = resolve(Decision.BLOCK, [rr("GOV-CON-07", Decision.BLOCK, "child_consent_without_parental_authorisation")])

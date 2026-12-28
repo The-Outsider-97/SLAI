@@ -124,12 +124,21 @@ def test_formula_like_text_stays_text(cell):
     assert doc.dataset(key)["rows"] == [[cell]]
 
 
-def test_duplicate_headers_and_ragged_rows_are_named():
-    dup = [{"key": "a", "name": "Total", "type": "number"}, {"key": "b", "name": "total ", "type": "number"}]
-    with pytest.raises(ValidationError, match="Two columns"):
-        D.validate_dataset({"name": "d", "columns": dup, "rows": []})
-    with pytest.raises(ValidationError, match="Row 2"):
-        D.validate_dataset({"name": "d", "columns": COLS, "rows": [ROWS[0], ["x"]]})
+def test_validate_dataset(subtests):
+    with subtests.test("duplicate headers and ragged rows are named"):
+        dup = [{"key": "a", "name": "Total", "type": "number"}, {"key": "b", "name": "total ", "type": "number"}]
+        with pytest.raises(ValidationError, match="Two columns"):
+            D.validate_dataset({"name": "d", "columns": dup, "rows": []})
+        with pytest.raises(ValidationError, match="Row 2"):
+            D.validate_dataset({"name": "d", "columns": COLS, "rows": [ROWS[0], ["x"]]})
+    with subtests.test("calculated columns and unit safety"):
+        calc = [{"key": "margin", "name": "Margin", "unit": "EUR", "op": "subtract", "args": ["revenue", "cost"]},
+                {"key": "ratio", "name": "Ratio", "op": "divide", "args": ["margin", "revenue"]}]
+        columns, rows = D.resolved(D.validate_dataset(dataset([["N", 100.0, 75.0], ["S", 0.0, 0.0], ["E", None, 1.0]], calculated=calc)))
+        assert [r[3:] for r in rows] == [[25.0, 0.25], [0.0, None], [None, None]]
+        mixed = [COLS[1], {"key": "kg", "name": "Mass", "type": "number", "unit": "kg"}]
+        with pytest.raises(ValidationError, match="Convert the units"):
+            D.validate_dataset({"name": "m", "columns": mixed, "rows": [], "calculated": [{"key": "bad", "name": "Bad", "op": "add", "args": ["revenue", "kg"]}]})
 
 
 @pytest.mark.parametrize("missing,expected", [("skip", (["B"], [2.0])), ("zero", (["A", "B"], [0, 2.0]))])
@@ -145,16 +154,6 @@ def test_missing_values_follow_the_binding(missing, expected):
     doc.apply([{"op": "put_dataset", "dataset": data}, {"op": "bind_dataset", "element_id": chart, "binding": {**binding, "missing": missing}}])
     payload = payloads(doc, slide)[chart]
     assert (payload["categories"], payload["series"][0]["values"]) == expected
-
-
-def test_calculated_columns_and_unit_safety():
-    calc = [{"key": "margin", "name": "Margin", "unit": "EUR", "op": "subtract", "args": ["revenue", "cost"]},
-            {"key": "ratio", "name": "Ratio", "op": "divide", "args": ["margin", "revenue"]}]
-    columns, rows = D.resolved(D.validate_dataset(dataset([["N", 100.0, 75.0], ["S", 0.0, 0.0], ["E", None, 1.0]], calculated=calc)))
-    assert [r[3:] for r in rows] == [[25.0, 0.25], [0.0, None], [None, None]]
-    mixed = [COLS[1], {"key": "kg", "name": "Mass", "type": "number", "unit": "kg"}]
-    with pytest.raises(ValidationError, match="Convert the units"):
-        D.validate_dataset({"name": "m", "columns": mixed, "rows": [], "calculated": [{"key": "bad", "name": "Bad", "op": "add", "args": ["revenue", "kg"]}]})
 
 
 @pytest.mark.parametrize("values,how,expected", [

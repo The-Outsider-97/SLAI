@@ -56,26 +56,44 @@ def test_mesh_uvs_are_validated_and_survive_copies():
             validate_geometry({"kind": "mesh", **TRIANGLE, "uvs": bad})
 
 
-def test_primitives_tessellate_with_uvs_in_the_unit_square():
-    d = fresh()
-    for oid in (d.add_box(width=1, depth=2, height=3), d.add_cylinder(1, 2), d.add_sphere(1)):
-        plain = d.tessellate(oid)
-        mapped = d.tessellate(oid, uvs=True)
-        assert "uvs" not in plain
-        assert len(mapped["uvs"]) == len(mapped["vertices"])
-        flat = [c for uv in mapped["uvs"] for c in uv]
-        assert 0.0 <= min(flat) and max(flat) <= 1.0
-    box = d.tessellate(d.query_ids(type_name="box")[0], uvs=True)
-    assert len(box["vertices"]) == 24 and len(box["faces"]) == 12              # every face is its own unit square
-
-
-def test_tessellation_with_uvs_keeps_the_same_surface():
-    d = fresh()
-    sphere = d.add_sphere(2)
-    a, b = d.tessellate(sphere), d.tessellate(sphere, uvs=True)
-    from src.utils.spatial_formats.sgeo.analysis import analyze_mesh
-    area_a, area_b = analyze_mesh(a).surface_area, analyze_mesh(b).surface_area
-    assert area_a == pytest.approx(area_b, rel=1e-9)
+def test_add_box(subtests):
+    with subtests.test("primitives tessellate with uvs in the unit square"):
+        d = fresh()
+        for oid in (d.add_box(width=1, depth=2, height=3), d.add_cylinder(1, 2), d.add_sphere(1)):
+            plain = d.tessellate(oid)
+            mapped = d.tessellate(oid, uvs=True)
+            assert "uvs" not in plain
+            assert len(mapped["uvs"]) == len(mapped["vertices"])
+            flat = [c for uv in mapped["uvs"] for c in uv]
+            assert 0.0 <= min(flat) and max(flat) <= 1.0
+        box = d.tessellate(d.query_ids(type_name="box")[0], uvs=True)
+        assert len(box["vertices"]) == 24 and len(box["faces"]) == 12              # every face is its own unit square
+    with subtests.test("tessellation with uvs keeps the same surface"):
+        d = fresh()
+        sphere = d.add_sphere(2)
+        a, b = d.tessellate(sphere), d.tessellate(sphere, uvs=True)
+        from src.utils.spatial_formats.sgeo.analysis import analyze_mesh
+        area_a, area_b = analyze_mesh(a).surface_area, analyze_mesh(b).surface_area
+        assert area_a == pytest.approx(area_b, rel=1e-9)
+    with subtests.test("batched operations roll back together"):
+        d = fresh()
+        mat = d.add_material("m")
+        box = d.add_box(width=1, depth=1, height=1)
+        before = d.content_digest()
+        with pytest.raises(SpatialFormatError):
+            d.apply([{"op": "set_material", "id": box, "value": mat},
+                     {"op": "remove_material", "id": mat}])                      # second step is refused
+        assert d.content_digest() == before and d.material_of(box) is None
+    with subtests.test("geometry kind checks reject material on nothing"):
+        d = fresh()
+        mat = d.add_material("m")
+        with pytest.raises(ValidationError):
+            d.add_group("g", material=mat)
+        with pytest.raises(ReferenceError):
+            d.add_box(width=1, depth=1, height=1, material=MISSING)
+        assert len(d) == 0
+        with pytest.raises(GeometryValidationError):
+            d.add_mesh(**TRIANGLE, uvs=[(0, 0)])
 
 
 # --------------------------------------------------------------------------- images
@@ -115,16 +133,41 @@ def test_image_file_helpers_round_trip(tmp_path):
 
 
 # --------------------------------------------------------------------------- materials
-def test_material_defaults_and_resolution():
-    d = fresh()
-    plain = d.add_material("plain")
-    stored = d.get_material(plain)
-    assert stored["base_color"] == [0.8, 0.8, 0.8, 1.0] and stored["alpha_mode"] == "opaque"
-    assert "alpha_cutoff" not in stored or stored["alpha_cutoff"] == DEFAULT_MATERIAL["alpha_cutoff"]
-    sparse = {"id": plain, "name": "x"}
-    full = resolve_material(sparse)
-    for key in DEFAULT_MATERIAL:
-        assert key in full
+def test_add_material(subtests):
+    with subtests.test("material defaults and resolution"):
+        d = fresh()
+        plain = d.add_material("plain")
+        stored = d.get_material(plain)
+        assert stored["base_color"] == [0.8, 0.8, 0.8, 1.0] and stored["alpha_mode"] == "opaque"
+        assert "alpha_cutoff" not in stored or stored["alpha_cutoff"] == DEFAULT_MATERIAL["alpha_cutoff"]
+        sparse = {"id": plain, "name": "x"}
+        full = resolve_material(sparse)
+        for key in DEFAULT_MATERIAL:
+            assert key in full
+    with subtests.test("image in use cannot be removed"):
+        d = fresh()
+        image = d.add_image(png())
+        mat = d.add_material("m", textures={"base_color": {"image": image}})
+        assert d.images()[0]["use_count"] == 1
+        with pytest.raises(ValidationError):
+            d.remove_image(image)
+        d.clear_texture(mat, "base_color")
+        d.remove_image(image)
+        assert d.images() == []
+        with pytest.raises(ReferenceError):
+            d.image_bytes(image)
+    with subtests.test("material report advisories"):
+        d = fresh()
+        image = d.add_image(png())
+        mat = d.add_material("textured", textures={"base_color": {"image": image}})
+        d.add_material("idle")
+        d.add_mesh(**TRIANGLE, material=mat, name="no-uvs")
+        report = d.validate()
+        assert report.ok
+        codes = {i.code for i in report.issues}
+        assert {"material.unused", "material.no_uvs"} <= codes
+        d.add_image(png(color=(5, 5, 5)))
+        assert "image.unused" in {i.code for i in d.validate().issues}
 
 
 @pytest.mark.parametrize("fields", [
@@ -187,20 +230,6 @@ def test_material_assignment_rules():
     assert d.materials() == []
 
 
-def test_image_in_use_cannot_be_removed():
-    d = fresh()
-    image = d.add_image(png())
-    mat = d.add_material("m", textures={"base_color": {"image": image}})
-    assert d.images()[0]["use_count"] == 1
-    with pytest.raises(ValidationError):
-        d.remove_image(image)
-    d.clear_texture(mat, "base_color")
-    d.remove_image(image)
-    assert d.images() == []
-    with pytest.raises(ReferenceError):
-        d.image_bytes(image)
-
-
 def test_material_edits_are_atomic_and_revisioned():
     d = fresh()
     mat = d.add_material("m", roughness=0.1)
@@ -218,17 +247,6 @@ def test_material_edits_are_atomic_and_revisioned():
     assert d.revision == revision and d.get_material(mat)["roughness"] == 0.9
     d.update_material(mat, alpha_mode="opaque")
     assert "alpha_cutoff" not in d.get_material(mat)
-
-
-def test_batched_operations_roll_back_together():
-    d = fresh()
-    mat = d.add_material("m")
-    box = d.add_box(width=1, depth=1, height=1)
-    before = d.content_digest()
-    with pytest.raises(SpatialFormatError):
-        d.apply([{"op": "set_material", "id": box, "value": mat},
-                 {"op": "remove_material", "id": mat}])                      # second step is refused
-    assert d.content_digest() == before and d.material_of(box) is None
 
 
 # --------------------------------------------------------------------------- container round trip
@@ -318,29 +336,3 @@ def test_a_missing_or_extra_texture_member_is_rejected(tmp_path):
         z.writestr("textures/sha256-" + "0" * 64 + ".png", png())
     with pytest.raises(SpatialFormatError):
         SGEODocument.open(tmp_path / "extra.sgeo").close()
-
-
-def test_material_report_advisories():
-    d = fresh()
-    image = d.add_image(png())
-    mat = d.add_material("textured", textures={"base_color": {"image": image}})
-    d.add_material("idle")
-    d.add_mesh(**TRIANGLE, material=mat, name="no-uvs")
-    report = d.validate()
-    assert report.ok
-    codes = {i.code for i in report.issues}
-    assert {"material.unused", "material.no_uvs"} <= codes
-    d.add_image(png(color=(5, 5, 5)))
-    assert "image.unused" in {i.code for i in d.validate().issues}
-
-
-def test_geometry_kind_checks_reject_material_on_nothing():
-    d = fresh()
-    mat = d.add_material("m")
-    with pytest.raises(ValidationError):
-        d.add_group("g", material=mat)
-    with pytest.raises(ReferenceError):
-        d.add_box(width=1, depth=1, height=1, material=MISSING)
-    assert len(d) == 0
-    with pytest.raises(GeometryValidationError):
-        d.add_mesh(**TRIANGLE, uvs=[(0, 0)])

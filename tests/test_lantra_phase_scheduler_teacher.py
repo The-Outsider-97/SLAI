@@ -30,29 +30,27 @@ def dataset(train=(), validation=(), test=()):
 
 
 class HeldOutTeacherTests(unittest.TestCase):
-    def test_held_out_teacher_examples_with_sources_are_routed_to_phase_3(self) -> None:
-        plan = sched.partition_lantra_dataset(dataset(
-            train=[teacher("t", ["d1"])], validation=[teacher("v", ["d2"])], test=[teacher("x", ["d3"])],
-        ))
-        self.assertEqual((len(plan.phase_3.train), len(plan.phase_3.validation), len(plan.phase_3.test)), (1, 1, 1))
-
-    def test_held_out_teacher_example_without_sources_is_rejected(self) -> None:
-        with self.assertRaises(sched.LantraPhaseScheduleError):
-            sched.partition_lantra_dataset(dataset(validation=[teacher("v", None)]))
-
-    def test_leakage_gate_covers_teacher_examples(self) -> None:
-        plan = sched.partition_lantra_dataset(dataset(
-            train=[teacher("t", ["d1"])], validation=[teacher("v", ["d2"])],
-        ))
-        report = sched.validate_curriculum_source_splits(plan, {"d1": "train", "d2": "validation"})
-        self.assertEqual(report["checked_references"], 2)
-        with self.assertRaises(sched.LantraPhaseScheduleError):  # d2 is a training document in the raw corpus
-            sched.validate_curriculum_source_splits(plan, {"d1": "train", "d2": "train"})
-
-    def test_conversational_teacher_data_without_sources_is_not_a_leakage_error(self) -> None:
-        plan = sched.partition_lantra_dataset(dataset(train=[teacher("dlg", None)]))
-        report = sched.validate_curriculum_source_splits(plan, {"d1": "train"})
-        self.assertEqual(report["checked_references"], 0)
+    def test_held_out_teacher(self) -> None:
+        with self.subTest("held out teacher examples with sources are routed to phase 3"):
+            plan = sched.partition_lantra_dataset(dataset(
+                train=[teacher("t", ["d1"])], validation=[teacher("v", ["d2"])], test=[teacher("x", ["d3"])],
+            ))
+            self.assertEqual((len(plan.phase_3.train), len(plan.phase_3.validation), len(plan.phase_3.test)), (1, 1, 1))
+        with self.subTest("held out teacher example without sources is rejected"):
+            with self.assertRaises(sched.LantraPhaseScheduleError):
+                sched.partition_lantra_dataset(dataset(validation=[teacher("v", None)]))
+        with self.subTest("leakage gate covers teacher examples"):
+            plan = sched.partition_lantra_dataset(dataset(
+                train=[teacher("t", ["d1"])], validation=[teacher("v", ["d2"])],
+            ))
+            report = sched.validate_curriculum_source_splits(plan, {"d1": "train", "d2": "validation"})
+            self.assertEqual(report["checked_references"], 2)
+            with self.assertRaises(sched.LantraPhaseScheduleError):  # d2 is a training document in the raw corpus
+                sched.validate_curriculum_source_splits(plan, {"d1": "train", "d2": "train"})
+        with self.subTest("conversational teacher data without sources is not a leakage error"):
+            plan = sched.partition_lantra_dataset(dataset(train=[teacher("dlg", None)]))
+            report = sched.validate_curriculum_source_splits(plan, {"d1": "train"})
+            self.assertEqual(report["checked_references"], 0)
 
 
 if __name__ == "__main__":

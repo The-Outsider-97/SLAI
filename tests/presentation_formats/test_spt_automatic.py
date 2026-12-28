@@ -115,17 +115,29 @@ def test_required_feature_and_atomic_validation(monkeypatch):
         assert doc.dumps() == raw
 
 
-def test_failed_entry_is_atomic_and_presenter_only():
-    doc, first, _, ids, owner = make_deck()
-    doc.apply([dict(op="set_object_action", element_id=owner, action=dict(kind="sequence", trigger="slide_enter",
-        steps=[dict(op="set", variable=ids["Entry"], value={"literal": 1}),
-               dict(op="set", variable=ids["Cue"], value={"literal": 21})]))])
-    show = doc.start_show(clock=lambda: 0.0)
-    frame = show.frame(presenter=True)
-    assert all(value == 0 for value in frame["session_values"].values())
-    assert "outside its bounds" in frame["interaction_error"]
-    assert "interaction_error" not in show.frame()
-    show.control("jump", target=doc.query_slides()[1]["id"])
+def test_frame(subtests):
+    with subtests.test("failed entry is atomic and presenter only"):
+        doc, first, _, ids, owner = make_deck()
+        doc.apply([dict(op="set_object_action", element_id=owner, action=dict(kind="sequence", trigger="slide_enter",
+            steps=[dict(op="set", variable=ids["Entry"], value={"literal": 1}),
+                   dict(op="set", variable=ids["Cue"], value={"literal": 21})]))])
+        show = doc.start_show(clock=lambda: 0.0)
+        frame = show.frame(presenter=True)
+        assert all(value == 0 for value in frame["session_values"].values())
+        assert "outside its bounds" in frame["interaction_error"]
+        assert "interaction_error" not in show.frame()
+        show.control("jump", target=doc.query_slides()[1]["id"])
+    with subtests.test("pending cue invalidates stale control"):
+        doc, first, _, ids, _ = make_deck()
+        now = [0.0]
+        show = doc.start_show(clock=lambda: now[0], reduced_motion=False)
+        show.control("next")
+        old = show.sequence
+        now[0] = 1.0
+        with pytest.raises(ConflictError):
+            show.control("next", expected_sequence=old)
+        assert show.slide_id == first
+        assert show.frame(presenter=True)["session_values"][ids["Cue"]] == 1
 
 def test_automatic_export_losses():
     doc, first, _, _, _ = make_deck()
@@ -133,16 +145,3 @@ def test_automatic_export_losses():
     _, pptx = doc.to_pptx()
     assert any(f.feature == "automatic-interaction" for f in svg.findings)
     assert sum(f.feature == "automatic-interaction" for f in pptx.findings) == 4
-
-
-def test_pending_cue_invalidates_stale_control():
-    doc, first, _, ids, _ = make_deck()
-    now = [0.0]
-    show = doc.start_show(clock=lambda: now[0], reduced_motion=False)
-    show.control("next")
-    old = show.sequence
-    now[0] = 1.0
-    with pytest.raises(ConflictError):
-        show.control("next", expected_sequence=old)
-    assert show.slide_id == first
-    assert show.frame(presenter=True)["session_values"][ids["Cue"]] == 1

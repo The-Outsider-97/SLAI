@@ -197,13 +197,22 @@ def test_real_v02_archive_opens_and_resaves_to_v03(factory, cls):
     assert upgraded.as_dict() == migrated.as_dict()
 
 
-def test_invalid_reordering_is_rejected_without_untyped_errors():
-    doc, first, _ = _scene()
-    mid = doc.add_modifier(first)
-    before = doc.dumps()
-    with pytest.raises(ValidationError):
-        doc.reorder_modifiers([{"id": mid}])
-    assert doc.dumps() == before
+def test_add_modifier_invalid(subtests):
+    with subtests.test("invalid reordering is rejected without untyped errors"):
+        doc, first, _ = _scene()
+        mid = doc.add_modifier(first)
+        before = doc.dumps()
+        with pytest.raises(ValidationError):
+            doc.reorder_modifiers([{"id": mid}])
+        assert doc.dumps() == before
+    with subtests.test("invalid policy is atomic"):
+        doc, item, _ = _scene()
+        before = doc.dumps()
+        with pytest.raises(ValidationError, match="max_error"):
+            doc.add_modifier(item, evaluation_policy={"mode": "bounded_approximation"})
+        with pytest.raises(ValidationError):
+            doc.add_modifier(item, evaluation_policy={"mode": "exact", "absolute": float("nan")})
+        assert doc.dumps() == before
 
 
 @pytest.mark.parametrize("factory,cls", [(_scene, SGEODocument), (_drawing, SDRWDocument)])
@@ -217,16 +226,6 @@ def test_read_only_documents_can_inspect_but_not_edit_modifiers(factory, cls):
         read_only.add_modifier(first)
     with pytest.raises(ReadOnlyDocumentError):
         read_only.remove_modifier(mid)
-
-
-def test_invalid_policy_is_atomic():
-    doc, item, _ = _scene()
-    before = doc.dumps()
-    with pytest.raises(ValidationError, match="max_error"):
-        doc.add_modifier(item, evaluation_policy={"mode": "bounded_approximation"})
-    with pytest.raises(ValidationError):
-        doc.add_modifier(item, evaluation_policy={"mode": "exact", "absolute": float("nan")})
-    assert doc.dumps() == before
 
 
 @pytest.mark.parametrize("factory", [_scene, _drawing])

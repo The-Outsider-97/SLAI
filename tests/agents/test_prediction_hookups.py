@@ -231,32 +231,32 @@ class ControlHookupTests(unittest.TestCase):
                                               steps=20, step=0.1, model="naive"))
         return predictor.get_prediction(T, {"forecast_id": result["forecast_id"]}), clock
 
-    def test_a_forecast_becomes_a_reference_that_control_tracks(self):
-        view, _ = self.forecast()
-        reference = reference_from_forecast(view, origin_time=0.0, initial=[1.0], units=["K"], frame="plant",
-                                            kind="states")
-        track = reference["trajectory"]
-        self.assertEqual(len(track["times"]), 21)
-        self.assertAlmostEqual(track["times"][-1], 2.0, places=4)
-        plant = {**SCALAR_STABLE, "frame": "plant"}
-        control = engine_with(plant)
-        session = open_session(control, plant, LQR1)
-        proposal = control.track_trajectory("t1", {"session_id": session, "observation": observation(1, [0.8]), "trajectory": track})
-        self.assertEqual(proposal["status"], "proposed", proposal)
-
-    def test_unusable_mismatched_or_non_value_forecasts_are_refused(self):
-        view, clock = self.forecast()
-        common = {"origin_time": 0.0, "initial": [1.0], "units": ["K"], "frame": "plant"}
-        limited = {**view, "prediction": {**view["prediction"], "status": "limited"}}
-        with self.assertRaisesRegex(ReferenceUnavailable, "status_not_accepted"):
-            reference_from_forecast(limited, **common)
-        with self.assertRaises(ControlValidationError):
-            reference_from_forecast(view, **{**common, "units": ["W"]})
-        with self.assertRaisesRegex(ReferenceUnavailable, "not_usable"):
-            reference_from_forecast({**view, "usable": False}, **common)
-        scenario = {**view, "prediction": {**view["prediction"], "result_kind": "scenario_trajectory"}}
-        with self.assertRaisesRegex(ReferenceUnavailable, "not_a_value_trajectory"):
-            reference_from_forecast(scenario, **common)
+    def test_control_hookup(self):
+        with self.subTest("a forecast becomes a reference that control tracks"):
+            view, _ = self.forecast()
+            reference = reference_from_forecast(view, origin_time=0.0, initial=[1.0], units=["K"], frame="plant",
+                                                kind="states")
+            track = reference["trajectory"]
+            self.assertEqual(len(track["times"]), 21)
+            self.assertAlmostEqual(track["times"][-1], 2.0, places=4)
+            plant = {**SCALAR_STABLE, "frame": "plant"}
+            control = engine_with(plant)
+            session = open_session(control, plant, LQR1)
+            proposal = control.track_trajectory("t1", {"session_id": session, "observation": observation(1, [0.8]), "trajectory": track})
+            self.assertEqual(proposal["status"], "proposed", proposal)
+        with self.subTest("unusable mismatched or non value forecasts are refused"):
+            view, clock = self.forecast()
+            common = {"origin_time": 0.0, "initial": [1.0], "units": ["K"], "frame": "plant"}
+            limited = {**view, "prediction": {**view["prediction"], "status": "limited"}}
+            with self.assertRaisesRegex(ReferenceUnavailable, "status_not_accepted"):
+                reference_from_forecast(limited, **common)
+            with self.assertRaises(ControlValidationError):
+                reference_from_forecast(view, **{**common, "units": ["W"]})
+            with self.assertRaisesRegex(ReferenceUnavailable, "not_usable"):
+                reference_from_forecast({**view, "usable": False}, **common)
+            scenario = {**view, "prediction": {**view["prediction"], "result_kind": "scenario_trajectory"}}
+            with self.assertRaisesRegex(ReferenceUnavailable, "not_a_value_trajectory"):
+                reference_from_forecast(scenario, **common)
 
 
 if __name__ == "__main__":

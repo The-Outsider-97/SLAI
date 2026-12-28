@@ -331,9 +331,24 @@ class ValidationTests(unittest.TestCase):
         sd.validate_sldc(types.MappingProxyType(sample_document()))
         sd.validate_sldc(sd.new_document("Empty"))
 
-    def test_unhashable_block_type_is_a_validation_error_not_typeerror(self) -> None:
-        for bad in ([], {}, None, 3):
-            self.check_rejects(blocks=[{"id": "b1", "type": bad, "text": "x"}])
+    def test_validation(self) -> None:
+        with self.subTest("unhashable block type is a validation error not typeerror"):
+            for bad in ([], {}, None, 3):
+                self.check_rejects(blocks=[{"id": "b1", "type": bad, "text": "x"}])
+        with self.subTest("non json values are rejected instead of silently changed"):
+            self.check_rejects(metadata={1: "int key"})
+            self.check_rejects(metadata={"nan": float("nan")})
+            self.check_rejects(metadata={"inf": float("inf")})
+            self.check_rejects(metadata={"tuple": (1, 2)})
+            self.check_rejects(metadata={"set": {1}})
+            self.check_rejects(metadata={"bytes": b"x"})
+            self.check_rejects(title="lone surrogate \ud800")
+        with self.subTest("extract text joins blocks with blank lines"):
+            document = sd.new_document("T", [sd.make_block("paragraph", "one"),
+                                             sd.make_block("quote", "two")])
+            self.assertEqual(sd.extract_text(document), "one\n\ntwo")
+            with self.assertRaises(sd.SLDCValidationError):
+                sd.extract_text({"id": "x"})
 
     def test_structural_errors_are_rejected(self) -> None:
         good = {"id": "b1", "type": "paragraph", "text": "x"}
@@ -351,15 +366,6 @@ class ValidationTests(unittest.TestCase):
         self.check_rejects(provenance=["x"])
         self.check_rejects(extra_key=1)
 
-    def test_non_json_values_are_rejected_instead_of_silently_changed(self) -> None:
-        self.check_rejects(metadata={1: "int key"})
-        self.check_rejects(metadata={"nan": float("nan")})
-        self.check_rejects(metadata={"inf": float("inf")})
-        self.check_rejects(metadata={"tuple": (1, 2)})
-        self.check_rejects(metadata={"set": {1}})
-        self.check_rejects(metadata={"bytes": b"x"})
-        self.check_rejects(title="lone surrogate \ud800")
-
     def test_too_many_blocks_and_too_much_text(self) -> None:
         blocks = [{"id": f"b{i}", "type": "paragraph", "text": ""}
                   for i in range(sd.MAX_BLOCKS + 1)]
@@ -367,21 +373,32 @@ class ValidationTests(unittest.TestCase):
         with mock.patch.object(sd, "MAX_TEXT_CHARS", 10):
             self.check_rejects(blocks=[{"id": "b1", "type": "paragraph", "text": "x" * 11}])
 
-    def test_extract_text_joins_blocks_with_blank_lines(self) -> None:
-        document = sd.new_document("T", [sd.make_block("paragraph", "one"),
-                                         sd.make_block("quote", "two")])
-        self.assertEqual(sd.extract_text(document), "one\n\ntwo")
-        with self.assertRaises(sd.SLDCValidationError):
-            sd.extract_text({"id": "x"})
-
 
 class TextConversionTests(unittest.TestCase):
-    def test_plain_text_paragraphs_and_line_endings(self) -> None:
-        blocks = sd.blocks_from_text("First line\r\nsecond line\r\n\r\n\r\n  Next para  \n\n\n")
-        self.assertEqual([b["text"] for b in blocks], ["First line\nsecond line", "Next para"])
-        self.assertEqual([b["id"] for b in blocks], ["b00001", "b00002"])
-        self.assertEqual(sd.blocks_from_text(""), [])
-        self.assertEqual(sd.blocks_from_text("   \n\n  "), [])
+    def test_text_conversion(self) -> None:
+        with self.subTest("plain text paragraphs and line endings"):
+            blocks = sd.blocks_from_text("First line\r\nsecond line\r\n\r\n\r\n  Next para  \n\n\n")
+            self.assertEqual([b["text"] for b in blocks], ["First line\nsecond line", "Next para"])
+            self.assertEqual([b["id"] for b in blocks], ["b00001", "b00002"])
+            self.assertEqual(sd.blocks_from_text(""), [])
+            self.assertEqual(sd.blocks_from_text("   \n\n  "), [])
+        with self.subTest("hash in text is not a heading and c sharp survives"):
+            blocks = sd.blocks_from_text("#hashtag\n\n# C#\n", markdown=True)
+            self.assertEqual([(b["type"], b["text"]) for b in blocks],
+                             [("paragraph", "#hashtag"), ("heading", "C#")])
+        with self.subTest("id prefix is validated"):
+            with self.assertRaises(sd.SLDCValidationError):
+                sd.blocks_from_text("x", id_prefix="bad prefix")
+            with self.assertRaises(sd.SLDCValidationError):
+                sd.blocks_from_text(b"bytes")  # type: ignore[arg-type]
+        with self.subTest("new document assigns ids without clashing"):
+            document = sd.new_document("T", [
+                sd.make_block("paragraph", "a", block_id="b00001"),
+                sd.make_block("paragraph", "b"),
+                sd.make_block("paragraph", "c"),
+            ])
+            self.assertEqual([b["id"] for b in document["blocks"]], ["b00001", "b00002", "b00003"])
+            sd.validate_sldc(document)
 
     def test_markdown_blocks(self) -> None:
         markdown = (
@@ -406,11 +423,6 @@ class TextConversionTests(unittest.TestCase):
         self.assertTrue(all(b["source_ref"] == "notes.md" for b in blocks))
         sd.validate_sldc(sd.new_document("T", blocks))
 
-    def test_hash_in_text_is_not_a_heading_and_c_sharp_survives(self) -> None:
-        blocks = sd.blocks_from_text("#hashtag\n\n# C#\n", markdown=True)
-        self.assertEqual([(b["type"], b["text"]) for b in blocks],
-                         [("paragraph", "#hashtag"), ("heading", "C#")])
-
     def test_markdown_round_trip_keeps_types_and_text(self) -> None:
         source = ("# Head\n\nPara text\n\n- one\n- two\n  - deep\n\n> quote\n\n"
                   "````\nfence ``` inside\n````\n")
@@ -420,21 +432,6 @@ class TextConversionTests(unittest.TestCase):
         project = lambda doc: [(b["type"], b["text"]) for b in doc["blocks"]]  # noqa: E731
         self.assertEqual(project(first), project(second))
         self.assertIn("````", rendered)
-
-    def test_id_prefix_is_validated(self) -> None:
-        with self.assertRaises(sd.SLDCValidationError):
-            sd.blocks_from_text("x", id_prefix="bad prefix")
-        with self.assertRaises(sd.SLDCValidationError):
-            sd.blocks_from_text(b"bytes")  # type: ignore[arg-type]
-
-    def test_new_document_assigns_ids_without_clashing(self) -> None:
-        document = sd.new_document("T", [
-            sd.make_block("paragraph", "a", block_id="b00001"),
-            sd.make_block("paragraph", "b"),
-            sd.make_block("paragraph", "c"),
-        ])
-        self.assertEqual([b["id"] for b in document["blocks"]], ["b00001", "b00002", "b00003"])
-        sd.validate_sldc(document)
 
 
 class ReaderBridgeTests(unittest.TestCase):
@@ -452,94 +449,89 @@ class ReaderBridgeTests(unittest.TestCase):
         result.update(overrides)
         return result
 
-    def test_bridge_builds_valid_document_with_provenance_and_no_local_path(self) -> None:
-        document = sd.document_from_reader_result(self.reader_result())
-        sd.validate_sldc(document)
-        self.assertEqual(document["title"], "report")
-        self.assertEqual(document["blocks"][0]["type"], "heading")  # .md auto-detected
-        self.assertEqual(document["blocks"][0]["source_ref"], "report.md")
-        entry = document["provenance"][0]
-        self.assertEqual(entry["activity"], "reader.parse")
-        self.assertEqual((entry["raw_sha256"], entry["content_sha256"]), (self.RAW, self.CONTENT))
-        self.assertEqual(entry["warning_count"], 2)
-        self.assertNotIn("secret", sd._canonical_json(document).decode("utf-8"))
-        sd.loads_sldc(sd.dumps_sldc(document))
-
-    def test_bridge_handles_windows_source_without_filename_and_plain_text(self) -> None:
-        result = self.reader_result(filename=None, stem=None, extension=None,
-                                    content_type="text/plain", content="Just text.")
-        document = sd.document_from_reader_result(result, title="Custom")
-        self.assertEqual(document["title"], "Custom")
-        self.assertEqual(document["blocks"][0]["source_ref"], "report.md")
-        self.assertEqual(document["blocks"][0]["type"], "paragraph")
-
-    def test_bridge_ignores_malformed_digests_and_rejects_bad_results(self) -> None:
-        result = self.reader_result(metadata={"sha256": "not-a-digest"})
-        entry = sd.document_from_reader_result(result)["provenance"][0]
-        self.assertNotIn("raw_sha256", entry)
-        for bad in (None, {}, {"content": 5}, "text"):
-            with self.assertRaises(sd.SLDCValidationError):
-                sd.document_from_reader_result(bad)  # type: ignore[arg-type]
+    def test_reader_bridge(self) -> None:
+        with self.subTest("bridge builds valid document with provenance and no local path"):
+            document = sd.document_from_reader_result(self.reader_result())
+            sd.validate_sldc(document)
+            self.assertEqual(document["title"], "report")
+            self.assertEqual(document["blocks"][0]["type"], "heading")  # .md auto-detected
+            self.assertEqual(document["blocks"][0]["source_ref"], "report.md")
+            entry = document["provenance"][0]
+            self.assertEqual(entry["activity"], "reader.parse")
+            self.assertEqual((entry["raw_sha256"], entry["content_sha256"]), (self.RAW, self.CONTENT))
+            self.assertEqual(entry["warning_count"], 2)
+            self.assertNotIn("secret", sd._canonical_json(document).decode("utf-8"))
+            sd.loads_sldc(sd.dumps_sldc(document))
+        with self.subTest("bridge handles windows source without filename and plain text"):
+            result = self.reader_result(filename=None, stem=None, extension=None,
+                                        content_type="text/plain", content="Just text.")
+            document = sd.document_from_reader_result(result, title="Custom")
+            self.assertEqual(document["title"], "Custom")
+            self.assertEqual(document["blocks"][0]["source_ref"], "report.md")
+            self.assertEqual(document["blocks"][0]["type"], "paragraph")
+        with self.subTest("bridge ignores malformed digests and rejects bad results"):
+            result = self.reader_result(metadata={"sha256": "not-a-digest"})
+            entry = sd.document_from_reader_result(result)["provenance"][0]
+            self.assertNotIn("raw_sha256", entry)
+            for bad in (None, {}, {"content": 5}, "text"):
+                with self.assertRaises(sd.SLDCValidationError):
+                    sd.document_from_reader_result(bad)  # type: ignore[arg-type]
 
 
 class SlaiHelperTests(unittest.TestCase):
-    def test_digests(self) -> None:
-        document = sample_document()
-        self.assertEqual(sd.document_digest(document), sd.document_digest(sample_document()))
-        self.assertNotEqual(sd.document_digest(document),
-                            sd.document_digest(sample_document(title="Other")))
-        first = {"id": "a", "type": "paragraph", "text": "same"}
-        moved = {"id": "z", "type": "paragraph", "text": "same", "source_ref": "elsewhere"}
-        self.assertEqual(sd.block_digest(first), sd.block_digest(moved))
-        self.assertNotEqual(sd.block_digest(first), sd.block_digest({**first, "type": "quote"}))
-
-    def test_block_index_resolves_citations(self) -> None:
-        document = sample_document()
-        index = sd.block_index(document)
-        self.assertEqual(index["b00002"]["type"], "paragraph")
-        self.assertEqual(list(index), [b["id"] for b in document["blocks"]])
-
-    def test_chunks_respect_limit_keep_block_ids_and_lose_no_text(self) -> None:
-        blocks = [sd.make_block("paragraph", f"Block {i} " + "word " * (i % 7)) for i in range(60)]
-        document = sd.new_document("Chunky", blocks)
-        chunks = sd.chunk_document(document, max_chars=120)
-        self.assertGreater(len(chunks), 5)
-        self.assertEqual([c["index"] for c in chunks], list(range(len(chunks))))
-        self.assertTrue(all(0 < len(c["text"]) <= 120 and not c["partial"] for c in chunks))
-        flattened = [bid for c in chunks for bid in c["block_ids"]]
-        self.assertEqual(flattened, [b["id"] for b in document["blocks"]])
-        self.assertEqual("\n\n".join(c["text"] for c in chunks).split(),
-                         sd.extract_text(document).split())
-
-    def test_oversized_block_is_split_at_whitespace_and_flagged_partial(self) -> None:
-        text = " ".join(f"w{i:03d}" for i in range(200))
-        document = sd.new_document("Long", [sd.make_block("paragraph", "intro"),
-                                             sd.make_block("paragraph", text)])
-        chunks = sd.chunk_document(document, max_chars=100)
-        self.assertEqual(chunks[0]["block_ids"], ["b00001"])
-        pieces = [c for c in chunks if c["partial"]]
-        self.assertTrue(pieces and all(c["block_ids"] == ["b00002"] for c in pieces))
-        self.assertTrue(all(len(c["text"]) <= 100 for c in chunks))
-        self.assertEqual(" ".join(c["text"] for c in pieces).split(), text.split())
-        solid = sd.new_document("Hard", [sd.make_block("paragraph", "x" * 25)])
-        hard = sd.chunk_document(solid, 10)
-        self.assertEqual([len(c["text"]) for c in hard], [10, 10, 5])
-
-    def test_chunk_arguments_are_checked(self) -> None:
-        document = sd.new_document("T", [sd.make_block("paragraph", "x")])
-        for bad in (0, -1, 1.5, True):
-            with self.assertRaises(ValueError):
-                sd.chunk_document(document, bad)  # type: ignore[arg-type]
-        self.assertEqual(sd.chunk_document(sd.new_document("Empty")), [])
-
-    def test_to_markdown_of_empty_document_and_odd_attributes(self) -> None:
-        self.assertEqual(sd.to_markdown(sd.new_document("Empty")), "")
-        document = sd.new_document("T", [
-            sd.make_block("heading", "No level"),
-            sd.make_block("heading", "Bad level", attributes={"level": 99}),
-            sd.make_block("code", "x", attributes={"language": "has space"}),
-        ])
-        self.assertEqual(sd.to_markdown(document), "# No level\n\n# Bad level\n\n```\nx\n```\n")
+    def test_slai_helper(self) -> None:
+        with self.subTest("digests"):
+            document = sample_document()
+            self.assertEqual(sd.document_digest(document), sd.document_digest(sample_document()))
+            self.assertNotEqual(sd.document_digest(document),
+                                sd.document_digest(sample_document(title="Other")))
+            first = {"id": "a", "type": "paragraph", "text": "same"}
+            moved = {"id": "z", "type": "paragraph", "text": "same", "source_ref": "elsewhere"}
+            self.assertEqual(sd.block_digest(first), sd.block_digest(moved))
+            self.assertNotEqual(sd.block_digest(first), sd.block_digest({**first, "type": "quote"}))
+        with self.subTest("block index resolves citations"):
+            document = sample_document()
+            index = sd.block_index(document)
+            self.assertEqual(index["b00002"]["type"], "paragraph")
+            self.assertEqual(list(index), [b["id"] for b in document["blocks"]])
+        with self.subTest("chunks respect limit keep block ids and lose no text"):
+            blocks = [sd.make_block("paragraph", f"Block {i} " + "word " * (i % 7)) for i in range(60)]
+            document = sd.new_document("Chunky", blocks)
+            chunks = sd.chunk_document(document, max_chars=120)
+            self.assertGreater(len(chunks), 5)
+            self.assertEqual([c["index"] for c in chunks], list(range(len(chunks))))
+            self.assertTrue(all(0 < len(c["text"]) <= 120 and not c["partial"] for c in chunks))
+            flattened = [bid for c in chunks for bid in c["block_ids"]]
+            self.assertEqual(flattened, [b["id"] for b in document["blocks"]])
+            self.assertEqual("\n\n".join(c["text"] for c in chunks).split(),
+                             sd.extract_text(document).split())
+        with self.subTest("oversized block is split at whitespace and flagged partial"):
+            text = " ".join(f"w{i:03d}" for i in range(200))
+            document = sd.new_document("Long", [sd.make_block("paragraph", "intro"),
+                                                 sd.make_block("paragraph", text)])
+            chunks = sd.chunk_document(document, max_chars=100)
+            self.assertEqual(chunks[0]["block_ids"], ["b00001"])
+            pieces = [c for c in chunks if c["partial"]]
+            self.assertTrue(pieces and all(c["block_ids"] == ["b00002"] for c in pieces))
+            self.assertTrue(all(len(c["text"]) <= 100 for c in chunks))
+            self.assertEqual(" ".join(c["text"] for c in pieces).split(), text.split())
+            solid = sd.new_document("Hard", [sd.make_block("paragraph", "x" * 25)])
+            hard = sd.chunk_document(solid, 10)
+            self.assertEqual([len(c["text"]) for c in hard], [10, 10, 5])
+        with self.subTest("chunk arguments are checked"):
+            document = sd.new_document("T", [sd.make_block("paragraph", "x")])
+            for bad in (0, -1, 1.5, True):
+                with self.assertRaises(ValueError):
+                    sd.chunk_document(document, bad)  # type: ignore[arg-type]
+            self.assertEqual(sd.chunk_document(sd.new_document("Empty")), [])
+        with self.subTest("to markdown of empty document and odd attributes"):
+            self.assertEqual(sd.to_markdown(sd.new_document("Empty")), "")
+            document = sd.new_document("T", [
+                sd.make_block("heading", "No level"),
+                sd.make_block("heading", "Bad level", attributes={"level": 99}),
+                sd.make_block("code", "x", attributes={"language": "has space"}),
+            ])
+            self.assertEqual(sd.to_markdown(document), "# No level\n\n# Bad level\n\n```\nx\n```\n")
 
 
 class AuditRegressionTests(_TempDirTestCase):
@@ -938,16 +930,75 @@ class PublishingValidationTests(unittest.TestCase):
         rows = [[{"text": "a", "rowspan": 2}, {"text": "b"}], [{"text": "c"}]]
         sd.validate_package(sd.new_package("T", [sd.make_table(rows, columns=2)]))
 
-    def test_figures_need_alt_text_or_an_explicit_decorative_flag(self) -> None:
-        asset = sd.make_asset(PNG_1X1, asset_id="i")
-        ok = sd.new_package("T", [sd.make_figure("i", "A chart")], assets=[asset])
-        sd.validate_package(ok)
-        sd.validate_package(sd.new_package(
-            "T", [sd.make_figure("i", "", decorative=True)], assets=[asset]))
-        for alt, decorative in (("", False), ("text", True), ("   ", False)):
-            with self.subTest(alt=alt, decorative=decorative), self.assertRaises(sd.SLDCValidationError):
-                sd.validate_package(sd.new_package(
-                    "T", [sd.make_figure("i", alt, decorative=decorative)], assets=[asset]))
+    def test_publishing_validation(self) -> None:
+        with self.subTest("figures need alt text or an explicit decorative flag"):
+            asset = sd.make_asset(PNG_1X1, asset_id="i")
+            ok = sd.new_package("T", [sd.make_figure("i", "A chart")], assets=[asset])
+            sd.validate_package(ok)
+            sd.validate_package(sd.new_package(
+                "T", [sd.make_figure("i", "", decorative=True)], assets=[asset]))
+            for alt, decorative in (("", False), ("text", True), ("   ", False)):
+                with self.subTest(alt=alt, decorative=decorative), self.assertRaises(sd.SLDCValidationError):
+                    sd.validate_package(sd.new_package(
+                        "T", [sd.make_figure("i", alt, decorative=decorative)], assets=[asset]))
+        with self.subTest("asset media type must match the bytes"):
+            package = sd.new_package("T", [sd.make_figure("i", "x")])
+            package.assets["i"] = sd.Asset("i", "image/jpeg", PNG_1X1)
+            with self.assertRaisesRegex(sd.SLDCValidationError, "declared"):
+                sd.validate_package(package)
+        with self.subTest("total image budgets"):
+            blocks = [sd.make_figure(f"i{n}", "x") for n in range(5)]
+            assets = [sd.Asset(f"i{n}", "image/png", png_header(16_000, 4_000)) for n in range(5)]
+            package = sd.new_package("T", blocks, assets=assets)
+            with self.assertRaisesRegex(sd.SLDCValidationError, "pixel budget"):
+                sd.validate_package(package)
+        with self.subTest("sections are contiguous and in order"):
+            blocks = [sd.make_block("paragraph", "a", section="s1"),
+                      sd.make_block("paragraph", "b", section="s2"),
+                      sd.make_block("paragraph", "c", section="s1")]
+            package = sd.new_package("T", blocks, sections=[{"id": "s1"}, {"id": "s2"}])
+            with self.assertRaisesRegex(sd.SLDCValidationError, "earlier section"):
+                sd.validate_package(package)
+        with self.subTest("publication metadata"):
+            bad = [{"authors": "me"}, {"published": "tomorrow"}, {"published": "2026-02-31"},
+                   {"identifier": {"scheme": "ISBN", "value": "x"}}, {"cover_asset": "missing"},
+                   {"keywords": ["x"] * 99}, {"unknown": 1}]
+            for publication in bad:
+                with self.subTest(publication=publication), self.assertRaises(sd.SLDCValidationError):
+                    sd.validate_package(sd.new_package("T", [], publication=publication))
+        with self.subTest("extensions are namespaced and inert"):
+            package = small_package()
+            package.document["extensions"] = {"acme.flow": {"x": [1, 2]}}
+            package.document["blocks"][0]["extensions"] = {"acme.note": "hi"}
+            sd.validate_package(package)
+            self.assertEqual(sd.loads_package(sd.dumps_package(package)).document["extensions"],
+                             {"acme.flow": {"x": [1, 2]}})
+            for key in ("flow", "ACME.x", "acme.", ".x", "a b.c"):
+                package.document["extensions"] = {key: 1}
+                with self.subTest(key=key), self.assertRaises(sd.SLDCValidationError):
+                    sd.validate_package(package)
+        with self.subTest("unknown keys and types are rejected not ignored"):
+            for mutate in (lambda d: d.update(script="x"), lambda d: d["blocks"][0].update(onload="x"),
+                           lambda d: d["blocks"][0].update(type="iframe"),
+                           lambda d: d["blocks"][0].update(annotations=[]),
+                           lambda d: d.update(schema="slai.sldc/2"),
+                           lambda d: d["blocks"][0].update(attributes={"level": 1}),
+                           lambda d: d["blocks"][0].update(id=" bad id")):
+                package = small_package()
+                with self.subTest(), self.assertRaises(sd.SLDCValidationError):
+                    mutate(package.document)
+                    sd.validate_package(package)
+        with self.subTest("attribute rules"):
+            for block in (sd.make_block("heading", "x", attributes={"level": 9}),
+                          sd.make_block("paragraph", "x", attributes={"level": 1}),
+                          sd.make_block("code", "x", attributes={"language": "py thon"}),
+                          sd.make_block("list_item", "x", attributes={"depth": -1}),
+                          sd.make_block("paragraph", "x", attributes={"align": "middle"}),
+                          sd.make_block("paragraph", "x", attributes={"page_break_before": "yes"})):
+                with self.subTest(block=block), self.assertRaises(sd.SLDCValidationError):
+                    sd.validate_package(sd.new_package("T", [block]))
+            sd.validate_package(sd.new_package("T", [
+                sd.make_block("paragraph", "x", attributes={"align": "center", "page_break_before": True})]))
 
     def test_images_are_checked_by_header_and_never_decoded(self) -> None:
         svg = b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>"
@@ -964,19 +1015,6 @@ class PublishingValidationTests(unittest.TestCase):
         self.assertEqual(sd.make_asset(gif).media_type, "image/gif")
         webp = b"RIFF" + b"\x00" * 4 + b"WEBPVP8L" + b"\x00" * 4 + b"\x2f" + struct.pack("<I", 9 | (4 << 14)) + b"\x00" * 6
         self.assertEqual(sd.make_asset(webp).media_type, "image/webp")
-
-    def test_asset_media_type_must_match_the_bytes(self) -> None:
-        package = sd.new_package("T", [sd.make_figure("i", "x")])
-        package.assets["i"] = sd.Asset("i", "image/jpeg", PNG_1X1)
-        with self.assertRaisesRegex(sd.SLDCValidationError, "declared"):
-            sd.validate_package(package)
-
-    def test_total_image_budgets(self) -> None:
-        blocks = [sd.make_figure(f"i{n}", "x") for n in range(5)]
-        assets = [sd.Asset(f"i{n}", "image/png", png_header(16_000, 4_000)) for n in range(5)]
-        package = sd.new_package("T", blocks, assets=assets)
-        with self.assertRaisesRegex(sd.SLDCValidationError, "pixel budget"):
-            sd.validate_package(package)
 
     def test_spans(self) -> None:
         def span(package, **changes):
@@ -1057,14 +1095,6 @@ class PublishingValidationTests(unittest.TestCase):
         sd.validate_package(sd.new_package(
             "T", [], sections=[{"id": "a", "footer": {"left": "{{literal}} {page}"}}]))
 
-    def test_sections_are_contiguous_and_in_order(self) -> None:
-        blocks = [sd.make_block("paragraph", "a", section="s1"),
-                  sd.make_block("paragraph", "b", section="s2"),
-                  sd.make_block("paragraph", "c", section="s1")]
-        package = sd.new_package("T", blocks, sections=[{"id": "s1"}, {"id": "s2"}])
-        with self.assertRaisesRegex(sd.SLDCValidationError, "earlier section"):
-            sd.validate_package(package)
-
     def test_references(self) -> None:
         bad = [{"id": "r", "kind": "citation"},
                {"id": "r", "kind": "citation", "title": "T", "doi": "not-a-doi"},
@@ -1080,14 +1110,6 @@ class PublishingValidationTests(unittest.TestCase):
         with self.assertRaises(sd.SLDCValidationError):
             sd.validate_package(sd.new_package("T", [], references=[
                 {"id": "r", "kind": "footnote", "text": "a"}, {"id": "r", "kind": "footnote", "text": "b"}]))
-
-    def test_publication_metadata(self) -> None:
-        bad = [{"authors": "me"}, {"published": "tomorrow"}, {"published": "2026-02-31"},
-               {"identifier": {"scheme": "ISBN", "value": "x"}}, {"cover_asset": "missing"},
-               {"keywords": ["x"] * 99}, {"unknown": 1}]
-        for publication in bad:
-            with self.subTest(publication=publication), self.assertRaises(sd.SLDCValidationError):
-                sd.validate_package(sd.new_package("T", [], publication=publication))
 
     def test_embeds_are_declarative_records(self) -> None:
         def embed(**changes):
@@ -1105,42 +1127,6 @@ class PublishingValidationTests(unittest.TestCase):
                 sd.validate_package(embed(**changes))
         with self.assertRaises(sd.SLDCValidationError):  # An embed block must point at a record.
             sd.validate_package(sd.new_package("T", [sd.make_block("embed", "", embed="nope")]))
-
-    def test_extensions_are_namespaced_and_inert(self) -> None:
-        package = small_package()
-        package.document["extensions"] = {"acme.flow": {"x": [1, 2]}}
-        package.document["blocks"][0]["extensions"] = {"acme.note": "hi"}
-        sd.validate_package(package)
-        self.assertEqual(sd.loads_package(sd.dumps_package(package)).document["extensions"],
-                         {"acme.flow": {"x": [1, 2]}})
-        for key in ("flow", "ACME.x", "acme.", ".x", "a b.c"):
-            package.document["extensions"] = {key: 1}
-            with self.subTest(key=key), self.assertRaises(sd.SLDCValidationError):
-                sd.validate_package(package)
-
-    def test_unknown_keys_and_types_are_rejected_not_ignored(self) -> None:
-        for mutate in (lambda d: d.update(script="x"), lambda d: d["blocks"][0].update(onload="x"),
-                       lambda d: d["blocks"][0].update(type="iframe"),
-                       lambda d: d["blocks"][0].update(annotations=[]),
-                       lambda d: d.update(schema="slai.sldc/2"),
-                       lambda d: d["blocks"][0].update(attributes={"level": 1}),
-                       lambda d: d["blocks"][0].update(id=" bad id")):
-            package = small_package()
-            with self.subTest(), self.assertRaises(sd.SLDCValidationError):
-                mutate(package.document)
-                sd.validate_package(package)
-
-    def test_attribute_rules(self) -> None:
-        for block in (sd.make_block("heading", "x", attributes={"level": 9}),
-                      sd.make_block("paragraph", "x", attributes={"level": 1}),
-                      sd.make_block("code", "x", attributes={"language": "py thon"}),
-                      sd.make_block("list_item", "x", attributes={"depth": -1}),
-                      sd.make_block("paragraph", "x", attributes={"align": "middle"}),
-                      sd.make_block("paragraph", "x", attributes={"page_break_before": "yes"})):
-            with self.subTest(block=block), self.assertRaises(sd.SLDCValidationError):
-                sd.validate_package(sd.new_package("T", [block]))
-        sd.validate_package(sd.new_package("T", [
-            sd.make_block("paragraph", "x", attributes={"align": "center", "page_break_before": True})]))
 
     def test_limits_apply_to_1x_documents(self) -> None:
         with mock.patch.object(sd, "MAX_BLOCKS", 2), self.assertRaises(sd.SLDCValidationError):

@@ -81,11 +81,35 @@ def run(action: BaseAction):
         return action.execute()
 
 
-def test_an_action_runs_only_inside_an_authorized_scope() -> None:
-    action = HonestAction({"simulation_mode": True})
-    with pytest.raises(PermissionError):
-        action.execute()
-    assert "work_done" not in action.context
+def test_execute_action(subtests) -> None:
+    with subtests.test("an action runs only inside an authorized scope"):
+        action = HonestAction({"simulation_mode": True})
+        with pytest.raises(PermissionError):
+            action.execute()
+        assert "work_done" not in action.context
+    with subtests.test("an action cancelled before it starts does not run"):
+        action = SlowAction({"simulation_mode": True})
+        action.timeout = 5.0
+        operation = build_action_operation(action.name)
+        with authorized_action(operation, "cmd-cancel", task_id="task-1", step=0):
+            action.cancel()
+            assert action.execute() is False
+        assert "work_done" not in action.context
+        assert action.failure_reason and "cancel" in action.failure_reason.lower()
+    with subtests.test("cancelling a running action stops it and leaves no success flag"):
+        action = SlowAction({"simulation_mode": True})
+        action.timeout = 5.0
+        operation = build_action_operation(action.name)
+        stopper = threading.Timer(0.1, action.cancel)
+        stopper.start()
+        try:
+            with authorized_action(operation, "cmd-cancel-running", task_id="task-1", step=0):
+                started = time.time()
+                assert action.execute() is False
+        finally:
+            stopper.cancel()
+        assert time.time() - started < 3.0
+        assert "work_done" not in action.context
 
 
 def test_unmet_preconditions_stop_the_action_before_it_runs() -> None:
@@ -114,33 +138,6 @@ def test_a_postcondition_that_must_become_false_is_not_forced_true() -> None:
     assert run(action) is True
     assert action.context["switch_on"] is False
     assert action.context["switch_toggled"] is True
-
-
-def test_an_action_cancelled_before_it_starts_does_not_run() -> None:
-    action = SlowAction({"simulation_mode": True})
-    action.timeout = 5.0
-    operation = build_action_operation(action.name)
-    with authorized_action(operation, "cmd-cancel", task_id="task-1", step=0):
-        action.cancel()
-        assert action.execute() is False
-    assert "work_done" not in action.context
-    assert action.failure_reason and "cancel" in action.failure_reason.lower()
-
-
-def test_cancelling_a_running_action_stops_it_and_leaves_no_success_flag() -> None:
-    action = SlowAction({"simulation_mode": True})
-    action.timeout = 5.0
-    operation = build_action_operation(action.name)
-    stopper = threading.Timer(0.1, action.cancel)
-    stopper.start()
-    try:
-        with authorized_action(operation, "cmd-cancel-running", task_id="task-1", step=0):
-            started = time.time()
-            assert action.execute() is False
-    finally:
-        stopper.cancel()
-    assert time.time() - started < 3.0
-    assert "work_done" not in action.context
 
 
 def test_a_deadline_stops_a_cooperative_action_and_is_reported_as_a_timeout() -> None:

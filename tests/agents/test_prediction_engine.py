@@ -27,36 +27,42 @@ def without_identity(result: dict) -> dict:
 
 
 class TemporalIntegrityTests(unittest.TestCase):
-    def test_data_after_the_cutoff_cannot_change_a_forecast(self):
-        past = series(80, end=NOW - 3 * STEP)
-        future = series(6, end=NOW + 3 * STEP, seed=99)
-        future = [{**r, "value": 500.0} for r in future if r["observed_at"] > NOW - 3 * STEP]
-        cutoff = NOW - 3 * STEP
-        clean = engine().predict(T, request(past, as_of=cutoff))
-        polluted = engine().predict(T, request(past + future, as_of=cutoff))
-        self.assertEqual(clean["forecasts"], polluted["forecasts"])
-
-    def test_a_revision_published_after_the_cutoff_is_not_used(self):
-        data = [{**r, "available_at": r["observed_at"]} for r in series()]
-        corrected = data[-1]["value"] + 1.0
-        revised = data + [{"observed_at": data[-1]["observed_at"], "value": corrected, "available_at": NOW + 30}]
-        clock = Clock(NOW + 60)
-        before = engine(clock).predict(T, request(revised, model="naive", as_of=NOW))
-        after = engine(clock).predict(T, request(revised, model="naive", as_of=NOW + 40))
-        self.assertAlmostEqual(before["forecasts"][0]["point"], data[-1]["value"])
-        self.assertEqual(after["forecasts"][0]["point"], corrected)
-
-    def test_backtest_origins_see_only_the_vintage_available_then(self):
-        # every value is first published wrong and corrected ten steps later
-        data = []
-        for r in series(70, noise=0.0):
-            data.append({**r, "value": 0.0, "available_at": r["observed_at"]})
-            if r["observed_at"] < NOW:
-                data.append({**r, "available_at": min(NOW, r["observed_at"] + 10 * STEP)})
-        report = engine().backtest(T, request(data, model="naive", steps=1))
-        self.assertTrue(report["leak_free_vintages"])
-        # an origin's latest value was still the unrevised zero, so naive is far off; a leaky backtest would not be
-        self.assertGreater(report["models"]["naive"]["mae"], 5.0)
+    def test_temporal_integrity(self):
+        with self.subTest("data after the cutoff cannot change a forecast"):
+            past = series(80, end=NOW - 3 * STEP)
+            future = series(6, end=NOW + 3 * STEP, seed=99)
+            future = [{**r, "value": 500.0} for r in future if r["observed_at"] > NOW - 3 * STEP]
+            cutoff = NOW - 3 * STEP
+            clean = engine().predict(T, request(past, as_of=cutoff))
+            polluted = engine().predict(T, request(past + future, as_of=cutoff))
+            self.assertEqual(clean["forecasts"], polluted["forecasts"])
+        with self.subTest("a revision published after the cutoff is not used"):
+            data = [{**r, "available_at": r["observed_at"]} for r in series()]
+            corrected = data[-1]["value"] + 1.0
+            revised = data + [{"observed_at": data[-1]["observed_at"], "value": corrected, "available_at": NOW + 30}]
+            clock = Clock(NOW + 60)
+            before = engine(clock).predict(T, request(revised, model="naive", as_of=NOW))
+            after = engine(clock).predict(T, request(revised, model="naive", as_of=NOW + 40))
+            self.assertAlmostEqual(before["forecasts"][0]["point"], data[-1]["value"])
+            self.assertEqual(after["forecasts"][0]["point"], corrected)
+        with self.subTest("backtest origins see only the vintage available then"):
+            # every value is first published wrong and corrected ten steps later
+            data = []
+            for r in series(70, noise=0.0):
+                data.append({**r, "value": 0.0, "available_at": r["observed_at"]})
+                if r["observed_at"] < NOW:
+                    data.append({**r, "available_at": min(NOW, r["observed_at"] + 10 * STEP)})
+            report = engine().backtest(T, request(data, model="naive", steps=1))
+            self.assertTrue(report["leak_free_vintages"])
+            # an origin's latest value was still the unrevised zero, so naive is far off; a leaky backtest would not be
+            self.assertGreater(report["models"]["naive"]["mae"], 5.0)
+        with self.subTest("future cutoff and off grid timestamps are rejected"):
+            with self.assertRaises(PredictionValidationError):
+                engine().predict(T, request(as_of=NOW + 3600))
+            uneven = series(30)
+            uneven[10]["observed_at"] += STEP * 0.4
+            with self.assertRaises(PredictionValidationError):
+                engine().predict(T, request(uneven))
 
     def test_earlier_backtest_errors_do_not_depend_on_later_values(self):
         base = series(70)
@@ -81,14 +87,6 @@ class TemporalIntegrityTests(unittest.TestCase):
         for name in forecasts[0]:
             np.testing.assert_allclose(forecasts[0][name], forecasts[1][name], err_msg=name)
 
-    def test_future_cutoff_and_off_grid_timestamps_are_rejected(self):
-        with self.assertRaises(PredictionValidationError):
-            engine().predict(T, request(as_of=NOW + 3600))
-        uneven = series(30)
-        uneven[10]["observed_at"] += STEP * 0.4
-        with self.assertRaises(PredictionValidationError):
-            engine().predict(T, request(uneven))
-
 
 class ResultContractTests(unittest.TestCase):
     def test_a_forecast_states_its_evidence(self):
@@ -105,10 +103,56 @@ class ResultContractTests(unittest.TestCase):
             values = [step["quantiles"][k] for k in sorted(step["quantiles"], key=float)]
             self.assertEqual(values, sorted(values))
 
-    def test_same_request_same_numbers(self):
-        for model in ("auto", "ensemble", "bayesian_ar"):
-            a, b = (engine().predict(T, request(model=model)) for _ in range(2))
-            self.assertEqual(without_identity(a)["forecasts"], without_identity(b)["forecasts"], model)
+    def test_result_contract(self):
+        with self.subTest("same request same numbers"):
+            for model in ("auto", "ensemble", "bayesian_ar"):
+                a, b = (engine().predict(T, request(model=model)) for _ in range(2))
+                self.assertEqual(without_identity(a)["forecasts"], without_identity(b)["forecasts"], model)
+        with self.subTest("selection needs evidence before leaving the baseline"):
+            short = engine().predict(T, request(series(18)))
+            self.assertIn(short["model"]["model_id"], ("naive", "drift"))
+            noise = [{"observed_at": NOW - (99 - i) * STEP, "value": random.Random(i).gauss(0, 1)} for i in range(100)]
+            chosen = engine(selection__min_relative_improvement=0.9).predict(T, request(noise))
+            self.assertIn(chosen["model"]["model_id"], ("naive", "drift"))
+            seasonal = [{"observed_at": NOW - (119 - i) * STEP, "value": 10 + 5 * math.sin(2 * math.pi * i / 6)} for i in range(120)]
+            result = engine().predict(T, request(seasonal, model={"id": "auto", "seasonal_period": 6,
+                                                                  "candidates": ["naive", "seasonal_naive", "drift"]}))
+            self.assertEqual(result["model"]["model_id"], "seasonal_naive")
+        with self.subTest("abstentions are results with reasons"):
+            cases = {
+                "insufficient_history": request(series(1)),
+                "stale_data": request(series(end=NOW - 10 * STEP)),
+                "missing_data": request([r for i, r in enumerate(series()) if not 20 <= i < 30]),
+                "out_of_support": request(series()[:-1] + [{"observed_at": NOW, "value": 1e6}]),
+            }
+            for reason, body in cases.items():
+                result = engine().predict(T, body)
+                self.assertEqual((result["status"], result["forecasts"]), ("abstained", []), reason)
+                self.assertEqual(result["abstention"]["reason"], reason)
+            rejected = engine(data__missing_policy="reject").predict(T, request([r for i, r in enumerate(series()) if i != 40]))
+            self.assertEqual(rejected["abstention"]["reason"], "missing_data")
+        with self.subTest("a very short history yields only a declared baseline"):
+            result = engine().predict(T, request(series(3)))
+            self.assertEqual(result["status"], "limited")
+            self.assertNotIn("interval", result["forecasts"][0])
+            self.assertIn("simplest baseline", result["model"]["selection"]["reason"])
+        with self.subTest("a short gap is filled from the past and declared"):
+            result = engine().predict(T, request([r for i, r in enumerate(series()) if i != 40]))
+            self.assertEqual(result["status"], "issued")
+            self.assertEqual(result["diagnostics"]["data_quality"]["imputed"], 1)
+        with self.subTest("invalid numbers and shapes are rejected"):
+            bad = [math.nan, math.inf, True, "3", 1e300]
+            for value in bad:
+                data = series(20)
+                data[5]["value"] = value
+                with self.assertRaises(PredictionValidationError, msg=repr(value)):
+                    engine().predict(T, request(data))
+            for body in (request(steps=0), request(steps=10_000), request([]), {**request(), "surprise": 1},
+                         request(quantiles=[0.9, 0.1]), request(coverage=1.0)):
+                with self.assertRaises((PredictionValidationError, PredictionBudgetError)):
+                    engine().predict(T, body)
+            with self.assertRaises(UnsupportedModelError):
+                engine().predict(T, request(model="os.system"))
 
     def test_every_enabled_series_model_answers(self):
         for model in ("naive", "seasonal_naive", "drift", "holt", "ar_ridge", "bayesian_ar"):
@@ -123,56 +167,6 @@ class ResultContractTests(unittest.TestCase):
         self.assertNotIn("interval", result["forecasts"][0])
         self.assertTrue(any("intervals withheld" in w for w in result["warnings"]))
 
-    def test_selection_needs_evidence_before_leaving_the_baseline(self):
-        short = engine().predict(T, request(series(18)))
-        self.assertIn(short["model"]["model_id"], ("naive", "drift"))
-        noise = [{"observed_at": NOW - (99 - i) * STEP, "value": random.Random(i).gauss(0, 1)} for i in range(100)]
-        chosen = engine(selection__min_relative_improvement=0.9).predict(T, request(noise))
-        self.assertIn(chosen["model"]["model_id"], ("naive", "drift"))
-        seasonal = [{"observed_at": NOW - (119 - i) * STEP, "value": 10 + 5 * math.sin(2 * math.pi * i / 6)} for i in range(120)]
-        result = engine().predict(T, request(seasonal, model={"id": "auto", "seasonal_period": 6,
-                                                              "candidates": ["naive", "seasonal_naive", "drift"]}))
-        self.assertEqual(result["model"]["model_id"], "seasonal_naive")
-
-    def test_abstentions_are_results_with_reasons(self):
-        cases = {
-            "insufficient_history": request(series(1)),
-            "stale_data": request(series(end=NOW - 10 * STEP)),
-            "missing_data": request([r for i, r in enumerate(series()) if not 20 <= i < 30]),
-            "out_of_support": request(series()[:-1] + [{"observed_at": NOW, "value": 1e6}]),
-        }
-        for reason, body in cases.items():
-            result = engine().predict(T, body)
-            self.assertEqual((result["status"], result["forecasts"]), ("abstained", []), reason)
-            self.assertEqual(result["abstention"]["reason"], reason)
-        rejected = engine(data__missing_policy="reject").predict(T, request([r for i, r in enumerate(series()) if i != 40]))
-        self.assertEqual(rejected["abstention"]["reason"], "missing_data")
-
-    def test_a_very_short_history_yields_only_a_declared_baseline(self):
-        result = engine().predict(T, request(series(3)))
-        self.assertEqual(result["status"], "limited")
-        self.assertNotIn("interval", result["forecasts"][0])
-        self.assertIn("simplest baseline", result["model"]["selection"]["reason"])
-
-    def test_a_short_gap_is_filled_from_the_past_and_declared(self):
-        result = engine().predict(T, request([r for i, r in enumerate(series()) if i != 40]))
-        self.assertEqual(result["status"], "issued")
-        self.assertEqual(result["diagnostics"]["data_quality"]["imputed"], 1)
-
-    def test_invalid_numbers_and_shapes_are_rejected(self):
-        bad = [math.nan, math.inf, True, "3", 1e300]
-        for value in bad:
-            data = series(20)
-            data[5]["value"] = value
-            with self.assertRaises(PredictionValidationError, msg=repr(value)):
-                engine().predict(T, request(data))
-        for body in (request(steps=0), request(steps=10_000), request([]), {**request(), "surprise": 1},
-                     request(quantiles=[0.9, 0.1]), request(coverage=1.0)):
-            with self.assertRaises((PredictionValidationError, PredictionBudgetError)):
-                engine().predict(T, body)
-        with self.assertRaises(UnsupportedModelError):
-            engine().predict(T, request(model="os.system"))
-
 
 class EventAndCategoryTests(unittest.TestCase):
     @staticmethod
@@ -184,49 +178,47 @@ class EventAndCategoryTests(unittest.TestCase):
             out.append({"duration": min(life, limit), "event_observed": life <= limit})
         return out
 
-    def test_conditional_event_probability_is_close_to_the_truth(self):
-        body = {"target": FAILURE, "horizon": {"steps": 2, "step_seconds": 25}, "data": {"events": self.events(3000, 0.3), "elapsed": 40}}
-        result = engine().predict(T, body)
-        for step in result["forecasts"]:
-            truth = 1 - math.exp(-step["horizon_seconds"] / 100.0)  # memoryless
-            self.assertAlmostEqual(step["event_probability"], truth, delta=0.03)
-            self.assertLessEqual(step["interval"][0], step["event_probability"])
-
-    def test_beyond_follow_up_is_not_extrapolated(self):
-        events = [{"duration": d, "event_observed": i % 2 == 0} for i, d in enumerate(range(1, 61))]
-        body = {"target": FAILURE, "horizon": {"steps": 5, "step_seconds": 30}, "data": {"events": events}}
-        result = engine().predict(T, body)
-        self.assertEqual((result["status"], len(result["forecasts"])), ("limited", 2))
-        body["data"]["elapsed"] = 500
-        self.assertEqual(engine().predict(T, body)["abstention"]["reason"], "not_identified")
-        body["data"] = {"events": events[:8]}
-        self.assertEqual(engine().predict(T, body)["abstention"]["reason"], "insufficient_event_support")
-
-    def test_category_frequency_and_scores(self):
-        data = [{"observed_at": NOW - (59 - i) * STEP, "value": "busy" if i % 4 == 0 else "idle"} for i in range(60)]
-        result = engine().predict(T, request(data, target=MODE, steps=1))
-        self.assertAlmostEqual(result["forecasts"][0]["probabilities"]["busy"], 16 / 62)
-        self.assertEqual(result["forecasts"][0]["point"], "idle")
-        self.assertLess(result["diagnostics"]["backtest"]["brier"], 0.6)
-        with self.assertRaises(PredictionValidationError):
-            engine().predict(T, request(data[:-1] + [{"observed_at": NOW, "value": "melted"}], target=MODE))
-        few = engine().predict(T, request(data[-10:], target=MODE))
-        self.assertEqual(few["abstention"]["reason"], "insufficient_event_support")
-
-    def test_evaluate_predictions_uses_proper_scores(self):
-        e = engine()
-        out = e.evaluate_predictions(T, {"kind": "continuous", "records": [
-            {"predicted": 1.0, "actual": 2.0, "lower": 0.0, "upper": 1.5}, {"predicted": 3.0, "actual": 3.0, "lower": 2.0, "upper": 4.0}]})
-        self.assertEqual((out["metrics"]["mae"], out["metrics"]["coverage"]), (0.5, 0.5))
-        out = e.evaluate_predictions(T, {"kind": "categorical", "records": [{"probabilities": {"a": 1.0, "b": 0.0}, "label": "b"}]})
-        self.assertEqual(out["metrics"]["brier"], 2.0)
-        self.assertAlmostEqual(out["metrics"]["log_loss"], -math.log(1e-12))
-        out = e.evaluate_predictions(T, {"kind": "gaussian", "records": [{"mean": 0.0, "std": 0.0, "actual": 2.0}]})
-        self.assertEqual(out["metrics"]["crps"], 2.0)
-        with self.assertRaises(PredictionValidationError):
-            e.evaluate_predictions(T, {"kind": "quantile", "records": [{"quantiles": {"0.1": 5, "0.9": 1}, "actual": 2}]})
-        with self.assertRaises(PredictionValidationError):
-            e.evaluate_predictions(T, {"kind": "categorical", "records": [{"probabilities": {"a": 0.9, "b": 0.9}, "label": "a"}]})
+    def test_event_and_category(self):
+        with self.subTest("conditional event probability is close to the truth"):
+            body = {"target": FAILURE, "horizon": {"steps": 2, "step_seconds": 25}, "data": {"events": self.events(3000, 0.3), "elapsed": 40}}
+            result = engine().predict(T, body)
+            for step in result["forecasts"]:
+                truth = 1 - math.exp(-step["horizon_seconds"] / 100.0)  # memoryless
+                self.assertAlmostEqual(step["event_probability"], truth, delta=0.03)
+                self.assertLessEqual(step["interval"][0], step["event_probability"])
+        with self.subTest("beyond follow up is not extrapolated"):
+            events = [{"duration": d, "event_observed": i % 2 == 0} for i, d in enumerate(range(1, 61))]
+            body = {"target": FAILURE, "horizon": {"steps": 5, "step_seconds": 30}, "data": {"events": events}}
+            result = engine().predict(T, body)
+            self.assertEqual((result["status"], len(result["forecasts"])), ("limited", 2))
+            body["data"]["elapsed"] = 500
+            self.assertEqual(engine().predict(T, body)["abstention"]["reason"], "not_identified")
+            body["data"] = {"events": events[:8]}
+            self.assertEqual(engine().predict(T, body)["abstention"]["reason"], "insufficient_event_support")
+        with self.subTest("category frequency and scores"):
+            data = [{"observed_at": NOW - (59 - i) * STEP, "value": "busy" if i % 4 == 0 else "idle"} for i in range(60)]
+            result = engine().predict(T, request(data, target=MODE, steps=1))
+            self.assertAlmostEqual(result["forecasts"][0]["probabilities"]["busy"], 16 / 62)
+            self.assertEqual(result["forecasts"][0]["point"], "idle")
+            self.assertLess(result["diagnostics"]["backtest"]["brier"], 0.6)
+            with self.assertRaises(PredictionValidationError):
+                engine().predict(T, request(data[:-1] + [{"observed_at": NOW, "value": "melted"}], target=MODE))
+            few = engine().predict(T, request(data[-10:], target=MODE))
+            self.assertEqual(few["abstention"]["reason"], "insufficient_event_support")
+        with self.subTest("evaluate predictions uses proper scores"):
+            e = engine()
+            out = e.evaluate_predictions(T, {"kind": "continuous", "records": [
+                {"predicted": 1.0, "actual": 2.0, "lower": 0.0, "upper": 1.5}, {"predicted": 3.0, "actual": 3.0, "lower": 2.0, "upper": 4.0}]})
+            self.assertEqual((out["metrics"]["mae"], out["metrics"]["coverage"]), (0.5, 0.5))
+            out = e.evaluate_predictions(T, {"kind": "categorical", "records": [{"probabilities": {"a": 1.0, "b": 0.0}, "label": "b"}]})
+            self.assertEqual(out["metrics"]["brier"], 2.0)
+            self.assertAlmostEqual(out["metrics"]["log_loss"], -math.log(1e-12))
+            out = e.evaluate_predictions(T, {"kind": "gaussian", "records": [{"mean": 0.0, "std": 0.0, "actual": 2.0}]})
+            self.assertEqual(out["metrics"]["crps"], 2.0)
+            with self.assertRaises(PredictionValidationError):
+                e.evaluate_predictions(T, {"kind": "quantile", "records": [{"quantiles": {"0.1": 5, "0.9": 1}, "actual": 2}]})
+            with self.assertRaises(PredictionValidationError):
+                e.evaluate_predictions(T, {"kind": "categorical", "records": [{"probabilities": {"a": 0.9, "b": 0.9}, "label": "a"}]})
 
 
 class OutcomeTests(unittest.TestCase):
@@ -316,31 +308,30 @@ class MonitoringTests(unittest.TestCase):
             history = history[1:] + [{"observed_at": clock.now, "value": value if i < shift_after else value_at(i)}]
         return e.get_predictive_health(T, {"target_id": "load"})
 
-    def test_stable_stream_is_healthy_and_a_shift_is_reported(self):
-        stable = self.run_stream(shift_after=10_000)["targets"][0]
-        self.assertEqual((stable["status"], stable["recommendation"]), ("healthy", "none"), stable)
-        shifted = self.run_stream(shift_after=45)["targets"][0]
-        self.assertEqual(shifted["status"], "degraded")
-        self.assertIn("drift_detected", shifted["alerts"])
-        self.assertEqual(shifted["recommendation"], "review_and_consider_retraining")
-
-    def test_a_burst_of_misses_is_flagged_without_waiting_for_a_long_window(self):
-        clock = Clock()
-        e = engine(clock)
-        rng = random.Random(3)
-        history = [{"observed_at": NOW - (79 - i) * STEP, "value": 10 + rng.gauss(0, 0.2)} for i in range(80)]
-        for i in range(60):
-            result = e.predict(T, request(history, model="naive", steps=1))
-            clock.now += STEP
-            miss = i >= 40 and i % 2 == 0
-            e.submit_outcome(T, outcome(result, 1, 16.0 if miss else 10.0))
-            history = history[1:] + [{"observed_at": clock.now, "value": 10 + rng.gauss(0, 0.2)}]
-        report = e.get_predictive_health(T)["targets"][0]
-        self.assertIn("recent_coverage_below_nominal", report["alerts"])
-
-    def test_too_few_outcomes_is_not_called_healthy(self):
-        report = self.run_stream(shift_after=10_000, total=5)["targets"][0]
-        self.assertEqual(report["status"], "insufficient_outcomes")
+    def test_monitoring(self):
+        with self.subTest("stable stream is healthy and a shift is reported"):
+            stable = self.run_stream(shift_after=10_000)["targets"][0]
+            self.assertEqual((stable["status"], stable["recommendation"]), ("healthy", "none"), stable)
+            shifted = self.run_stream(shift_after=45)["targets"][0]
+            self.assertEqual(shifted["status"], "degraded")
+            self.assertIn("drift_detected", shifted["alerts"])
+            self.assertEqual(shifted["recommendation"], "review_and_consider_retraining")
+        with self.subTest("a burst of misses is flagged without waiting for a long window"):
+            clock = Clock()
+            e = engine(clock)
+            rng = random.Random(3)
+            history = [{"observed_at": NOW - (79 - i) * STEP, "value": 10 + rng.gauss(0, 0.2)} for i in range(80)]
+            for i in range(60):
+                result = e.predict(T, request(history, model="naive", steps=1))
+                clock.now += STEP
+                miss = i >= 40 and i % 2 == 0
+                e.submit_outcome(T, outcome(result, 1, 16.0 if miss else 10.0))
+                history = history[1:] + [{"observed_at": clock.now, "value": 10 + rng.gauss(0, 0.2)}]
+            report = e.get_predictive_health(T)["targets"][0]
+            self.assertIn("recent_coverage_below_nominal", report["alerts"])
+        with self.subTest("too few outcomes is not called healthy"):
+            report = self.run_stream(shift_after=10_000, total=5)["targets"][0]
+            self.assertEqual(report["status"], "insufficient_outcomes")
 
 
 class Scaled:
@@ -464,42 +455,41 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(e.stats()["active"], 0)
 
-    def test_parallel_requests_do_not_mix(self):
-        e = engine(limits__max_concurrency=16)
-        alone = {seed: engine().predict(T, request(series(seed=seed)))["forecasts"] for seed in range(8)}
-        together = {}
-        threads = [threading.Thread(target=lambda s=seed: together.__setitem__(s, e.predict(f"t{s}", request(series(seed=s)))["forecasts"]))
-                   for seed in range(8)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join(30)
-        self.assertEqual(together, alone)
-
-    def test_time_and_payload_budgets(self):
-        with self.assertRaises(PredictionTimeoutError):
-            engine(limits__timeout_seconds=1e-3).predict(T, request(series(2000), model="ensemble", steps=50))
-        with self.assertRaises(PredictionBudgetError):
-            engine(limits__max_payload_items=100).predict(T, request())
-        narrowed = PredictionEngine(limits=RuntimeLimits(max_horizon=2, max_history=10_000_000), clock=Clock())
-        self.assertEqual(narrowed.settings.limits["max_horizon"], 2)
-        self.assertEqual(narrowed.settings.limits["max_history"], 5000)
-        with self.assertRaises(PredictionValidationError):
-            narrowed.predict(T, request(steps=3))
-
-    def test_reload_is_atomic_and_rejects_bad_configuration(self):
-        config = raw_config()
-        e = PredictionEngine(config=config, clock=Clock())
-        first = e.predict(T, request())["config_revision"]
-        config["prediction"]["uncertainty"]["default_coverage"] = 0.8
-        second = e.reload_config()
-        self.assertNotEqual(first, second)
-        result = e.predict(T, request())
-        self.assertEqual((result["config_revision"], result["coverage"]), (second, 0.8))
-        config["prediction"]["limits"]["surprise"] = 1
-        with self.assertRaises(PredictionConfigurationError):
-            e.reload_config()
-        self.assertEqual(e.settings.revision, second)
+    def test_runtime(self):
+        with self.subTest("parallel requests do not mix"):
+            e = engine(limits__max_concurrency=16)
+            alone = {seed: engine().predict(T, request(series(seed=seed)))["forecasts"] for seed in range(8)}
+            together = {}
+            threads = [threading.Thread(target=lambda s=seed: together.__setitem__(s, e.predict(f"t{s}", request(series(seed=s)))["forecasts"]))
+                       for seed in range(8)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(30)
+            self.assertEqual(together, alone)
+        with self.subTest("time and payload budgets"):
+            with self.assertRaises(PredictionTimeoutError):
+                engine(limits__timeout_seconds=1e-3).predict(T, request(series(2000), model="ensemble", steps=50))
+            with self.assertRaises(PredictionBudgetError):
+                engine(limits__max_payload_items=100).predict(T, request())
+            narrowed = PredictionEngine(limits=RuntimeLimits(max_horizon=2, max_history=10_000_000), clock=Clock())
+            self.assertEqual(narrowed.settings.limits["max_horizon"], 2)
+            self.assertEqual(narrowed.settings.limits["max_history"], 5000)
+            with self.assertRaises(PredictionValidationError):
+                narrowed.predict(T, request(steps=3))
+        with self.subTest("reload is atomic and rejects bad configuration"):
+            config = raw_config()
+            e = PredictionEngine(config=config, clock=Clock())
+            first = e.predict(T, request())["config_revision"]
+            config["prediction"]["uncertainty"]["default_coverage"] = 0.8
+            second = e.reload_config()
+            self.assertNotEqual(first, second)
+            result = e.predict(T, request())
+            self.assertEqual((result["config_revision"], result["coverage"]), (second, 0.8))
+            config["prediction"]["limits"]["surprise"] = 1
+            with self.assertRaises(PredictionConfigurationError):
+                e.reload_config()
+            self.assertEqual(e.settings.revision, second)
 
 
 if __name__ == "__main__":

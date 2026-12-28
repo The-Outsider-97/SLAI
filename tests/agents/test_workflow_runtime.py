@@ -109,9 +109,17 @@ def test_revision_change_mid_delegation_discards_stale_result(tmp_path):
     assert not result["complete"]
 
 
-def test_arbitrary_specialist_methods_not_exposed():
-    with pytest.raises(ValueError, match="perform_task"):
-        CapabilityBinding("execution", action="delete_project")
+def test_capability_binding(subtests):
+    with subtests.test("arbitrary specialist methods not exposed"):
+        with pytest.raises(ValueError, match="perform_task"):
+            CapabilityBinding("execution", action="delete_project")
+    with subtests.test("invalid contracts and mutation bindings are refused"):
+        with pytest.raises(ValueError, match="input_schema"):
+            CapabilityBinding("stem", input_schema={"type": "not-a-json-schema-type"})
+        with pytest.raises(ValueError, match="mutations require host commit"):
+            CapabilityBinding("stem", side_effects="write")
+        with pytest.raises(ValueError, match="capability_version requires"):
+            RevisionTask("x", capability_version="2.0")
 
 
 def test_typed_capability_contract_and_authorized_discovery(tmp_path):
@@ -152,15 +160,6 @@ def test_invalid_output_fails_execution_and_preserves_provenance(tmp_path):
     attempt = store.get_plan(plan["plan_id"])["attempts"]["a"][0]
     assert attempt["status"] == "failed"
     assert attempt["run_id"] == result["task_results"][0]["run_id"]
-
-
-def test_invalid_contracts_and_mutation_bindings_are_refused():
-    with pytest.raises(ValueError, match="input_schema"):
-        CapabilityBinding("stem", input_schema={"type": "not-a-json-schema-type"})
-    with pytest.raises(ValueError, match="mutations require host commit"):
-        CapabilityBinding("stem", side_effects="write")
-    with pytest.raises(ValueError, match="capability_version requires"):
-        RevisionTask("x", capability_version="2.0")
 
 
 def test_capability_dispatch_rejects_cross_project_and_actor_impersonation():

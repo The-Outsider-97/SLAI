@@ -88,19 +88,54 @@ def test_snapshot_counts_match_a_fresh_index():
         assert snap[key] == fresh[key]
 
 
-def test_large_change_sets_compact_into_a_full_rebuild():
-    rng = np.random.default_rng(4)
-    memory = SpatialMemory()
-    populate(memory, 200, rng)
-    live = SpatialIndex(memory)
-    live.snapshot()
-    base = live.full_rebuilds
-    for i in range(120):  # far above the compaction limit
-        memory.upsert_entity(memory.require_entity(f"e{i}").moved(rng.integers(0, 8, 3)))
-    results = snapshot_results(live, None)
-    assert live.full_rebuilds == base + 1 and live.incremental_updates == 0
-    assert results == snapshot_results(SpatialIndex(memory), None)
-    assert live.snapshot()["delta_entries"] == 0
+def test_spatial_memory(subtests):
+    with subtests.test("large change sets compact into a full rebuild"):
+        rng = np.random.default_rng(4)
+        memory = SpatialMemory()
+        populate(memory, 200, rng)
+        live = SpatialIndex(memory)
+        live.snapshot()
+        base = live.full_rebuilds
+        for i in range(120):  # far above the compaction limit
+            memory.upsert_entity(memory.require_entity(f"e{i}").moved(rng.integers(0, 8, 3)))
+        results = snapshot_results(live, None)
+        assert live.full_rebuilds == base + 1 and live.incremental_updates == 0
+        assert results == snapshot_results(SpatialIndex(memory), None)
+        assert live.snapshot()["delta_entries"] == 0
+    with subtests.test("mixed dimension arriving incrementally raises like a full build"):
+        rng = np.random.default_rng(6)
+        memory = SpatialMemory()
+        populate(memory, 100, rng)
+        live = SpatialIndex(memory)
+        live.snapshot()
+        memory.upsert_entity(SpatialEntity("flat", (1.0, 2.0)))
+        with pytest.raises(SpatialIndexError):
+            live.snapshot()
+        memory.remove_entity("flat")
+        assert snapshot_results(live, None) == snapshot_results(SpatialIndex(memory), None)
+    with subtests.test("change log reports none when it no longer reaches back"):
+        memory = SpatialMemory()
+        memory.max_change_log = 4
+        from collections import deque
+        memory._change_log = deque(maxlen=4)
+        for i in range(10):
+            memory.upsert_entity(make_entity(f"e{i}", (i, 0, 0)))
+        assert memory.entity_changes_since(memory.entity_revision) == (10, {})
+        assert memory.entity_changes_since(0) is None
+        assert memory.entity_changes_since(5) is None
+        revision, changes = memory.entity_changes_since(6)
+        assert revision == 10 and sorted(changes) == ["e6", "e7", "e8", "e9"]
+        assert memory.entity_changes_since(99) is None and memory.entity_changes_since(-1) is None
+    with subtests.test("insertion rank follows list order and resets on readd"):
+        memory = SpatialMemory()
+        for name in ("a", "b", "c"):
+            memory.upsert_entity(make_entity(name, (0, 0, 0)))
+        memory.upsert_entity(make_entity("a", (1, 1, 1)))  # update keeps its place
+        entity = memory.remove_entity("b")
+        memory.upsert_entity(entity)  # re-added: last
+        _, ranked = memory.snapshot_entities()
+        assert [e.entity_id for e, _ in ranked] == ["a", "c", "b"]
+        assert [r for _, r in ranked] == sorted(r for _, r in ranked)
 
 
 def test_small_indexes_and_disabled_incremental_always_rebuild():
@@ -121,43 +156,3 @@ def test_small_indexes_and_disabled_incremental_always_rebuild():
     memory.upsert_entity(make_entity("x", (1, 1, 1)))
     off.snapshot()
     assert off.incremental_updates == 0 and off.full_rebuilds == 2
-
-
-def test_mixed_dimension_arriving_incrementally_raises_like_a_full_build():
-    rng = np.random.default_rng(6)
-    memory = SpatialMemory()
-    populate(memory, 100, rng)
-    live = SpatialIndex(memory)
-    live.snapshot()
-    memory.upsert_entity(SpatialEntity("flat", (1.0, 2.0)))
-    with pytest.raises(SpatialIndexError):
-        live.snapshot()
-    memory.remove_entity("flat")
-    assert snapshot_results(live, None) == snapshot_results(SpatialIndex(memory), None)
-
-
-def test_change_log_reports_none_when_it_no_longer_reaches_back():
-    memory = SpatialMemory()
-    memory.max_change_log = 4
-    from collections import deque
-    memory._change_log = deque(maxlen=4)
-    for i in range(10):
-        memory.upsert_entity(make_entity(f"e{i}", (i, 0, 0)))
-    assert memory.entity_changes_since(memory.entity_revision) == (10, {})
-    assert memory.entity_changes_since(0) is None
-    assert memory.entity_changes_since(5) is None
-    revision, changes = memory.entity_changes_since(6)
-    assert revision == 10 and sorted(changes) == ["e6", "e7", "e8", "e9"]
-    assert memory.entity_changes_since(99) is None and memory.entity_changes_since(-1) is None
-
-
-def test_insertion_rank_follows_list_order_and_resets_on_readd():
-    memory = SpatialMemory()
-    for name in ("a", "b", "c"):
-        memory.upsert_entity(make_entity(name, (0, 0, 0)))
-    memory.upsert_entity(make_entity("a", (1, 1, 1)))  # update keeps its place
-    entity = memory.remove_entity("b")
-    memory.upsert_entity(entity)  # re-added: last
-    _, ranked = memory.snapshot_entities()
-    assert [e.entity_id for e, _ in ranked] == ["a", "c", "b"]
-    assert [r for _, r in ranked] == sorted(r for _, r in ranked)

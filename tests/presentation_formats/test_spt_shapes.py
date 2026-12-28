@@ -28,19 +28,30 @@ def element(doc, slide, eid):
     return next(e for e in doc.slide_details(slide)["elements"] if e["id"] == eid)
 
 
-def test_every_preset_is_valid_at_the_edges_of_every_parameter_on_frames_of_any_shape():
-    count = 0
-    for name, spec in shapes.CATALOG.items():
-        if spec["build"] is None:
-            continue
-        axes = [[p["min"], p["default"], p["max"]] for p in spec["params"].values()]
-        for values in itertools.product(*axes):
-            params = dict(zip(spec["params"], values))
-            for w, h in ((100, 100), (400, 60), (60, 400), (30, 30), (2000, 40)):
-                geometries = shapes.outline(name, params, w, h)          # checked_geometry runs on every outline
-                assert geometries and all(2 <= len(g["vertices"]) <= 64 for g in geometries), name
-                count += 1
-    assert count > 500
+def test_outline_shape(subtests):
+    with subtests.test("every preset is valid at the edges of every parameter on frames of any shape"):
+        count = 0
+        for name, spec in shapes.CATALOG.items():
+            if spec["build"] is None:
+                continue
+            axes = [[p["min"], p["default"], p["max"]] for p in spec["params"].values()]
+            for values in itertools.product(*axes):
+                params = dict(zip(spec["params"], values))
+                for w, h in ((100, 100), (400, 60), (60, 400), (30, 30), (2000, 40)):
+                    geometries = shapes.outline(name, params, w, h)          # checked_geometry runs on every outline
+                    assert geometries and all(2 <= len(g["vertices"]) <= 64 for g in geometries), name
+                    count += 1
+        assert count > 500
+    with subtests.test("a parametric geometry can be a keyframe between two looks of the same shape"):
+        doc, slide = deck()
+        eid = put(doc, slide, "star", params={"points": 5, "inner": 0.2})
+        a = element(doc, slide, eid)["payload"]["geometry"]
+        b = shapes.outline("star", {"points": 5, "inner": 0.8}, 240, 140)[0]
+        track = {"id": str(uuid.uuid4()), "target_id": eid, "property": "geometry", "effect": "keyframe", "order": 0, "easing": "linear",
+                 "duration": 2.0, "delay": 0.0, "trigger": "absolute", "keyframes": [{"offset": 0, "value": a}, {"offset": 1, "value": b}]}
+        doc.apply([{"op": "set_animation_sequence", "slide_id": slide, "tracks": [track]}])
+        middle = next(c for c in doc.compile_slide(slide, time_seconds=1.0)["commands"] if c["id"] == eid)["geometry"]
+        assert middle["vertices"][1]["x"] != a["vertices"][1]["x"] and len(middle["vertices"]) == 10
 
 
 def test_the_gallery_is_searchable_by_category_keyword_and_has_thumbnails():
@@ -87,46 +98,64 @@ def test_parameters_are_checked_and_changing_one_is_one_undo_step():
     assert element(doc, slide, eid)["payload"] == before
 
 
-def test_changing_the_shape_keeps_the_text_and_the_parameters_it_shares():
-    doc, slide = deck()
-    eid = put(doc, slide, "arrow-right", text="Next", params={"shaft": 0.3})
-    doc.apply([{"op": "set_shape_params", "element_id": eid, "shape": "arrow-left"}])
-    item = element(doc, slide, eid)
-    assert item["payload"]["shape"] == "arrow-left" and item["payload"]["params"]["shaft"] == 0.3
-    assert item["payload"]["paragraphs"][0]["runs"][0]["text"] == "Next"
-    doc.apply([{"op": "set_shape_params", "element_id": eid, "shape": "star"}])
-    assert element(doc, slide, eid)["payload"]["params"] == {"points": 5, "inner": 0.4}      # nothing in common: the star's own defaults
-    doc.apply([{"op": "set_shape_params", "element_id": eid, "shape": "arrow-right"}])
-    assert element(doc, slide, eid)["payload"]["params"] == {"shaft": 0.5, "head": 0.45}
-
-
-def test_resizing_keeps_corners_round_and_editing_a_vertex_makes_the_outline_the_persons_own():
-    doc, slide = deck()
-    eid = put(doc, slide, "rounded-rectangle", {"x": 0, "y": 0, "width": 100, "height": 100})
-    square = element(doc, slide, eid)["payload"]["geometry"]
-    doc.apply([{"op": "update_element", "element_id": eid, "updates": {"bounds": {"x": 0, "y": 0, "width": 400, "height": 100}}}])
-    wide = element(doc, slide, eid)["payload"]
-    assert wide["geometry"] != square and wide["params"]["radius"] == 0.2
-    assert abs(wide["geometry"]["vertices"][0]["x"] * 400 - 20) < 0.5          # a 20-point corner on a 400-point frame
-    edited = dict(wide["geometry"], vertices=[dict(v, x=min(1, v["x"] + 0.01)) if i == 1 else v for i, v in enumerate(wide["geometry"]["vertices"])])
-    doc.apply([{"op": "update_element", "element_id": eid, "updates": {"payload": dict(wide, geometry=edited)}}])
-    owned = element(doc, slide, eid)["payload"]
-    assert "params" not in owned and owned["shape"] == "custom" and owned["geometry"] == edited
-    with pytest.raises(ValidationError):
-        doc.apply([{"op": "set_shape_params", "element_id": eid, "params": {"radius": 0.3}}])
-
-
-def test_convert_to_editable_outline_keeps_the_picture_and_drops_the_parameters():
-    doc, slide = deck()
-    star = put(doc, slide, "star")
-    before = element(doc, slide, star)["payload"]["geometry"]
-    doc.apply([{"op": "convert_shape_to_outline", "element_id": star}])
-    after = element(doc, slide, star)["payload"]
-    assert after["geometry"] == before and "params" not in after and after["shape"] == "custom"
-    for native in ("rectangle", "ellipse", "triangle"):                       # plain shapes get an outline of the same picture
-        eid = put(doc, slide, native)
-        doc.apply([{"op": "convert_shape_to_outline", "element_id": eid}])
-        assert element(doc, slide, eid)["payload"]["geometry"]["closed"] is True
+def test_apply(subtests):
+    with subtests.test("changing the shape keeps the text and the parameters it shares"):
+        doc, slide = deck()
+        eid = put(doc, slide, "arrow-right", text="Next", params={"shaft": 0.3})
+        doc.apply([{"op": "set_shape_params", "element_id": eid, "shape": "arrow-left"}])
+        item = element(doc, slide, eid)
+        assert item["payload"]["shape"] == "arrow-left" and item["payload"]["params"]["shaft"] == 0.3
+        assert item["payload"]["paragraphs"][0]["runs"][0]["text"] == "Next"
+        doc.apply([{"op": "set_shape_params", "element_id": eid, "shape": "star"}])
+        assert element(doc, slide, eid)["payload"]["params"] == {"points": 5, "inner": 0.4}      # nothing in common: the star's own defaults
+        doc.apply([{"op": "set_shape_params", "element_id": eid, "shape": "arrow-right"}])
+        assert element(doc, slide, eid)["payload"]["params"] == {"shaft": 0.5, "head": 0.45}
+    with subtests.test("resizing keeps corners round and editing a vertex makes the outline the persons own"):
+        doc, slide = deck()
+        eid = put(doc, slide, "rounded-rectangle", {"x": 0, "y": 0, "width": 100, "height": 100})
+        square = element(doc, slide, eid)["payload"]["geometry"]
+        doc.apply([{"op": "update_element", "element_id": eid, "updates": {"bounds": {"x": 0, "y": 0, "width": 400, "height": 100}}}])
+        wide = element(doc, slide, eid)["payload"]
+        assert wide["geometry"] != square and wide["params"]["radius"] == 0.2
+        assert abs(wide["geometry"]["vertices"][0]["x"] * 400 - 20) < 0.5          # a 20-point corner on a 400-point frame
+        edited = dict(wide["geometry"], vertices=[dict(v, x=min(1, v["x"] + 0.01)) if i == 1 else v for i, v in enumerate(wide["geometry"]["vertices"])])
+        doc.apply([{"op": "update_element", "element_id": eid, "updates": {"payload": dict(wide, geometry=edited)}}])
+        owned = element(doc, slide, eid)["payload"]
+        assert "params" not in owned and owned["shape"] == "custom" and owned["geometry"] == edited
+        with pytest.raises(ValidationError):
+            doc.apply([{"op": "set_shape_params", "element_id": eid, "params": {"radius": 0.3}}])
+    with subtests.test("convert to editable outline keeps the picture and drops the parameters"):
+        doc, slide = deck()
+        star = put(doc, slide, "star")
+        before = element(doc, slide, star)["payload"]["geometry"]
+        doc.apply([{"op": "convert_shape_to_outline", "element_id": star}])
+        after = element(doc, slide, star)["payload"]
+        assert after["geometry"] == before and "params" not in after and after["shape"] == "custom"
+        for native in ("rectangle", "ellipse", "triangle"):                       # plain shapes get an outline of the same picture
+            eid = put(doc, slide, native)
+            doc.apply([{"op": "convert_shape_to_outline", "element_id": eid}])
+            assert element(doc, slide, eid)["payload"]["geometry"]["closed"] is True
+    with subtests.test("a shape can be kept and inserted again as a custom outline"):
+        doc, slide = deck()
+        star = put(doc, slide, "star")
+        item = element(doc, slide, star)
+        outline = {"geometry": item["payload"]["geometry"], "contours": []}
+        eid = str(uuid.uuid4())
+        doc.apply([{"op": "insert_shape", "slide_id": slide, "element_id": eid, "outline": outline, "name": "My star", "bounds": BOUNDS}])
+        mine = element(doc, slide, eid)
+        assert mine["payload"]["shape"] == "custom" and "params" not in mine["payload"] and mine["name"] == "My star"
+        assert mine["payload"]["geometry"] == item["payload"]["geometry"]
+    with subtests.test("locked shapes and other kinds are refused"):
+        doc, slide = deck()
+        eid = put(doc, slide, "star")
+        doc.apply([{"op": "update_element", "element_id": eid, "updates": {"locked": True}}])
+        with pytest.raises(ConflictError):
+            doc.apply([{"op": "set_shape_params", "element_id": eid, "params": {"points": 7}}])
+        box = doc.add_table(slide, [["a"]], BOUNDS, alt_text="t")
+        with pytest.raises(ValidationError):
+            doc.apply([{"op": "convert_shape_to_outline", "element_id": box}])
+        with pytest.raises(ValidationError):
+            doc.apply([{"op": "insert_shape", "slide_id": slide, "kind": "dodecahedron", "bounds": BOUNDS}])
 
 
 def test_handles_report_where_to_grab_and_dragging_them_reproduces_the_parameter():
@@ -152,30 +181,6 @@ def test_presets_save_reopen_and_keep_their_parameters():
     assert element(again, slide, eid)["payload"]["geometry"] == element(doc, slide, eid)["payload"]["geometry"]
 
 
-def test_a_shape_can_be_kept_and_inserted_again_as_a_custom_outline():
-    doc, slide = deck()
-    star = put(doc, slide, "star")
-    item = element(doc, slide, star)
-    outline = {"geometry": item["payload"]["geometry"], "contours": []}
-    eid = str(uuid.uuid4())
-    doc.apply([{"op": "insert_shape", "slide_id": slide, "element_id": eid, "outline": outline, "name": "My star", "bounds": BOUNDS}])
-    mine = element(doc, slide, eid)
-    assert mine["payload"]["shape"] == "custom" and "params" not in mine["payload"] and mine["name"] == "My star"
-    assert mine["payload"]["geometry"] == item["payload"]["geometry"]
-
-
-def test_a_parametric_geometry_can_be_a_keyframe_between_two_looks_of_the_same_shape():
-    doc, slide = deck()
-    eid = put(doc, slide, "star", params={"points": 5, "inner": 0.2})
-    a = element(doc, slide, eid)["payload"]["geometry"]
-    b = shapes.outline("star", {"points": 5, "inner": 0.8}, 240, 140)[0]
-    track = {"id": str(uuid.uuid4()), "target_id": eid, "property": "geometry", "effect": "keyframe", "order": 0, "easing": "linear",
-             "duration": 2.0, "delay": 0.0, "trigger": "absolute", "keyframes": [{"offset": 0, "value": a}, {"offset": 1, "value": b}]}
-    doc.apply([{"op": "set_animation_sequence", "slide_id": slide, "tracks": [track]}])
-    middle = next(c for c in doc.compile_slide(slide, time_seconds=1.0)["commands"] if c["id"] == eid)["geometry"]
-    assert middle["vertices"][1]["x"] != a["vertices"][1]["x"] and len(middle["vertices"]) == 10
-
-
 def test_a_preset_morphs_into_another_and_both_stay_editable():
     doc, slide = deck()
     one, two = put(doc, slide, "star"), put(doc, slide, "hexagon", {"x": 400, "y": 80, "width": 200, "height": 200})
@@ -197,16 +202,3 @@ def test_exports_draw_the_real_outline_including_holes_and_strokes():
     ring_geometry = xml.split('name="Ring"')[1].split("</a:custGeom>")[0]
     assert ring_geometry.count("<a:path ") == 1 and ring_geometry.count("<a:close/>") == 2     # two closed contours in one path cut the hole
     assert "drawn as a rectangle" not in str(report) and "Only the main outline" not in str(report)
-
-
-def test_locked_shapes_and_other_kinds_are_refused():
-    doc, slide = deck()
-    eid = put(doc, slide, "star")
-    doc.apply([{"op": "update_element", "element_id": eid, "updates": {"locked": True}}])
-    with pytest.raises(ConflictError):
-        doc.apply([{"op": "set_shape_params", "element_id": eid, "params": {"points": 7}}])
-    box = doc.add_table(slide, [["a"]], BOUNDS, alt_text="t")
-    with pytest.raises(ValidationError):
-        doc.apply([{"op": "convert_shape_to_outline", "element_id": box}])
-    with pytest.raises(ValidationError):
-        doc.apply([{"op": "insert_shape", "slide_id": slide, "kind": "dodecahedron", "bounds": BOUNDS}])

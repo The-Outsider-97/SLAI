@@ -111,21 +111,21 @@ class EvaluationAgentComparisonTests(unittest.TestCase):
         cls.memory = SharedMemory()
         cls.agent = EvaluationAgent(shared_memory=cls.memory, agent_factory=None)
 
-    def test_the_agent_runs_the_check_through_execute_and_shares_only_the_verdict(self):
-        records = forecast_records()
-        records[0]["reference"] = 0.123456789
-        out = self.agent.evaluate_independently(records, profile="forecast")
-        self.assertEqual(out["status"], "success", out)
-        report = out["report"]
-        shared = self.memory.get(f"evaluation_agent.comparison:{report['data_digest'][:24]}")
-        self.assertEqual(set(shared), {"profile", "verdict", "cases", "data_digest", "timestamp"})
-        self.assertNotIn("0.123456789", str(shared))
-
-    def test_bad_evidence_is_a_failed_task_never_a_success(self):
-        for payload in ({"records": [], "profile": "forecast"}, {"records": forecast_records(), "profile": "nope"}, None):
-            out = self.agent.execute({"operation": "independent_comparison", "payload": payload})
-            self.assertNotEqual(out.get("status"), "success", out)
-            self.assertNotIn("report", out)
+    def test_evaluation_agent_comparison(self):
+        with self.subTest("the agent runs the check through execute and shares only the verdict"):
+            records = forecast_records()
+            records[0]["reference"] = 0.123456789
+            out = self.agent.evaluate_independently(records, profile="forecast")
+            self.assertEqual(out["status"], "success", out)
+            report = out["report"]
+            shared = self.memory.get(f"evaluation_agent.comparison:{report['data_digest'][:24]}")
+            self.assertEqual(set(shared), {"profile", "verdict", "cases", "data_digest", "timestamp"})
+            self.assertNotIn("0.123456789", str(shared))
+        with self.subTest("bad evidence is a failed task never a success"):
+            for payload in ({"records": [], "profile": "forecast"}, {"records": forecast_records(), "profile": "nope"}, None):
+                out = self.agent.execute({"operation": "independent_comparison", "payload": payload})
+                self.assertNotEqual(out.get("status"), "success", out)
+                self.assertNotIn("report", out)
 
     def test_other_tasks_keep_the_previous_dispatch(self):
         seen = []

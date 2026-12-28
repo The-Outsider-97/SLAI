@@ -46,16 +46,16 @@ class BytePairEncoderSingleSymbol(unittest.TestCase):
         exec(compile(textwrap.dedent(src), "BytePairEncoder", "exec"), ns)
         cls.BPE = ns["BytePairEncoder"]
 
-    def test_merges_that_fold_a_word_into_one_symbol_do_not_crash(self):
-        enc = self.BPE([("a", "b"), ("ab", "</w>")], {}, "[UNK]")
-        self.assertEqual(enc.bpe("ab"), ["ab</w>"])
-
-    def test_ordinary_merges_unchanged(self):
-        enc = self.BPE([("l", "o"), ("lo", "w"), ("low", "</w>")], {}, "[UNK]")
-        self.assertEqual(enc.bpe("low"), ["low</w>"])
-        partial = self.BPE([("l", "o")], {}, "[UNK]")
-        self.assertEqual(partial.bpe("lox"), ["lo", "x"])
-        self.assertEqual(partial.bpe("x"), ["x"])
+    def test_byte_pair_encoder_single_symbol_merges(self):
+        with self.subTest("merges that fold a word into one symbol do not crash"):
+            enc = self.BPE([("a", "b"), ("ab", "</w>")], {}, "[UNK]")
+            self.assertEqual(enc.bpe("ab"), ["ab</w>"])
+        with self.subTest("ordinary merges unchanged"):
+            enc = self.BPE([("l", "o"), ("lo", "w"), ("low", "</w>")], {}, "[UNK]")
+            self.assertEqual(enc.bpe("low"), ["low</w>"])
+            partial = self.BPE([("l", "o")], {}, "[UNK]")
+            self.assertEqual(partial.bpe("lox"), ["lo", "x"])
+            self.assertEqual(partial.bpe("x"), ["x"])
 
 
 class PlanningAnyBinding(unittest.TestCase):
@@ -82,40 +82,33 @@ class ResponseQualityModule(unittest.TestCase):
         sys.modules["response_quality"] = cls.rq
         spec.loader.exec_module(cls.rq)
 
-    def test_loops_and_echo(self):
-        rq = self.rq
-        self.assertTrue(rq.has_repetition_loop("meta meta meta meta meta meta"))
-        self.assertTrue(rq.has_repetition_loop("the team the team the team the team"))
-        self.assertFalse(rq.has_repetition_loop("Hi there, how can I help you today?"))
-        self.assertIn("echoes_user", rq.degenerate_reasons("what is the capital of france", user_text="what is the capital of france"))
-        self.assertIn("repeats_previous_assistant", rq.degenerate_reasons("same answer here friend", previous_assistant=["same answer here friend"]))
-        self.assertEqual(rq.degenerate_reasons("The capital is Paris, as far as I know."), [])
-
-    def test_sentence_case(self):
-        self.assertEqual(self.rq.restore_sentence_case("hi! i'm here. how can i help?"), "Hi! I'm here. How can I help?")
-
-    def test_health_separates_collapse_from_healthy(self):
-        prompts = ["hi", "how are you"] * 6
-        healthy = self.rq.generation_health(prompts, [f"answer number {i} is fine" for i in range(12)])
-        collapsed = self.rq.generation_health(prompts, ["meta meta meta meta meta"] * 12)
-        self.assertTrue(healthy["healthy"])
-        self.assertFalse(collapsed["healthy"])
-        self.assertLess(healthy["penalty"], collapsed["penalty"])
-
-    def test_templated_sentences_need_many_distinct_replies(self):
-        filler = "Start with the part that matters most to you."
-        texts = [f"Reply {i} is about subject {i} in detail. {filler}" for i in range(100)]
-        self.assertEqual(list(self.rq.find_templated_sentences(texts)), ["start with the part that matters most to you"])
-        self.assertEqual(self.rq.find_templated_sentences([f"Unique reply number {i} about topic {i}." for i in range(100)]), {})
+    def test_response_quality_module(self):
+        with self.subTest("loops and echo"):
+            rq = self.rq
+            self.assertTrue(rq.has_repetition_loop("meta meta meta meta meta meta"))
+            self.assertTrue(rq.has_repetition_loop("the team the team the team the team"))
+            self.assertFalse(rq.has_repetition_loop("Hi there, how can I help you today?"))
+            self.assertIn("echoes_user", rq.degenerate_reasons("what is the capital of france", user_text="what is the capital of france"))
+            self.assertIn("repeats_previous_assistant", rq.degenerate_reasons("same answer here friend", previous_assistant=["same answer here friend"]))
+            self.assertEqual(rq.degenerate_reasons("The capital is Paris, as far as I know."), [])
+        with self.subTest("sentence case"):
+            self.assertEqual(self.rq.restore_sentence_case("hi! i'm here. how can i help?"), "Hi! I'm here. How can I help?")
+        with self.subTest("health separates collapse from healthy"):
+            prompts = ["hi", "how are you"] * 6
+            healthy = self.rq.generation_health(prompts, [f"answer number {i} is fine" for i in range(12)])
+            collapsed = self.rq.generation_health(prompts, ["meta meta meta meta meta"] * 12)
+            self.assertTrue(healthy["healthy"])
+            self.assertFalse(collapsed["healthy"])
+            self.assertLess(healthy["penalty"], collapsed["penalty"])
+        with self.subTest("templated sentences need many distinct replies"):
+            filler = "Start with the part that matters most to you."
+            texts = [f"Reply {i} is about subject {i} in detail. {filler}" for i in range(100)]
+            self.assertEqual(list(self.rq.find_templated_sentences(texts)), ["start with the part that matters most to you"])
+            self.assertEqual(self.rq.find_templated_sentences([f"Unique reply number {i} about topic {i}." for i in range(100)]), {})
 
 
 class UncertaintyAwareHeuristicReadinessCache(unittest.TestCase):
     """The heuristic must not re-read the planning database on every prediction when the data is known to be insufficient."""
-
-    def test_source_keeps_a_negative_readiness_cache(self):
-        src = (ROOT / "src/agents/planning/heuristics/uncertainty_aware_heuristic.py").read_text(encoding="utf-8")
-        for needle in ("_readiness_signature", "_training_source_signature", "invalidate_training_cache", "def readiness"):
-            self.assertIn(needle, src)
 
     def test_cached_verdict_skips_reload_and_warns_once(self):
         try:

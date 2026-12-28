@@ -111,31 +111,29 @@ class JsonSafeTests(unittest.TestCase):
             value = {"child": value, "pad": list(range(5))}
         return value
 
-    def test_json_safe_is_idempotent_on_deep_structures(self):
-        deep = self._nested(40)
-        once = json_safe(deep)
-        twice = json_safe(once)
-        thrice = json_safe(twice)
-        self.assertEqual(once, twice)
-        self.assertEqual(twice, thrice)
-
-    def test_json_safe_size_does_not_grow_when_reapplied(self):
-        deep = self._nested(40)
-        value = json_safe(deep)
-        size = len(json.dumps(value))
-        for _ in range(8):
-            value = json_safe(value)
-        self.assertEqual(len(json.dumps(value)), size)
-
-    def test_depth_limited_repr_is_bounded(self):
-        value = json_safe({"a": [{"b": "y" * 100_000}]}, max_depth=1)
-        self.assertLess(len(json.dumps(value)), 2_000)
-
-    def test_sanitize_does_not_leak_secrets_at_depth_limit(self):
-        secret = "s3cr3t-token-value"
-        deep = {"l1": {"l2": {"l3": {"l4": {"l5": {"l6": {"l7": {"l8": {"l9": {"l10": {"l11": {"password": secret}}}}}}}}}}}}
-        rendered = json.dumps(sanitize_for_logging(deep))
-        self.assertNotIn(secret, rendered)
+    def test_json_safe(self):
+        with self.subTest("json safe is idempotent on deep structures"):
+            deep = self._nested(40)
+            once = json_safe(deep)
+            twice = json_safe(once)
+            thrice = json_safe(twice)
+            self.assertEqual(once, twice)
+            self.assertEqual(twice, thrice)
+        with self.subTest("json safe size does not grow when reapplied"):
+            deep = self._nested(40)
+            value = json_safe(deep)
+            size = len(json.dumps(value))
+            for _ in range(8):
+                value = json_safe(value)
+            self.assertEqual(len(json.dumps(value)), size)
+        with self.subTest("depth limited repr is bounded"):
+            value = json_safe({"a": [{"b": "y" * 100_000}]}, max_depth=1)
+            self.assertLess(len(json.dumps(value)), 2_000)
+        with self.subTest("sanitize does not leak secrets at depth limit"):
+            secret = "s3cr3t-token-value"
+            deep = {"l1": {"l2": {"l3": {"l4": {"l5": {"l6": {"l7": {"l8": {"l9": {"l10": {"l11": {"password": secret}}}}}}}}}}}}
+            rendered = json.dumps(sanitize_for_logging(deep))
+            self.assertNotIn(secret, rendered)
 
 
 class RelayDeliveryTests(_AgentTestCase):

@@ -65,9 +65,18 @@ def test_the_same_keywords_reach_every_kind_of_callable(name):
         assert actual == expected
 
 
-def test_a_parameter_that_cannot_be_passed_by_keyword_still_fails_as_before():
-    with pytest.raises(TypeError):
-        H.invoke_with_supported_kwargs(positional_only, **KWARGS)
+def test_invoke_with_supported_kwargs(subtests):
+    with subtests.test("a parameter that cannot be passed by keyword still fails as before"):
+        with pytest.raises(TypeError):
+            H.invoke_with_supported_kwargs(positional_only, **KWARGS)
+    with subtests.test("a bound method and the same function called plainly do not share a plan"):
+        holder = Holder()
+        assert H.invoke_with_supported_kwargs(holder.method, **KWARGS) == ("method", 1, 3)
+        with pytest.raises(TypeError):              # called as a plain function, `self` is a required parameter nobody supplies
+            H.invoke_with_supported_kwargs(Holder.method, **KWARGS)
+    with subtests.test("a non callable is refused with the documented error"):
+        with pytest.raises(SimulationValidationError):
+            H.invoke_with_supported_kwargs(42, **KWARGS)
 
 
 def test_a_plain_function_is_inspected_once(monkeypatch):
@@ -89,18 +98,6 @@ def test_a_plain_function_is_inspected_once(monkeypatch):
         H.invoke_with_supported_kwargs(holder.method, **KWARGS)
         H.invoke_with_supported_kwargs(Fresh().method, **KWARGS)         # a new bound method of the same function
     assert len(calls) == 2
-
-
-def test_a_bound_method_and_the_same_function_called_plainly_do_not_share_a_plan():
-    holder = Holder()
-    assert H.invoke_with_supported_kwargs(holder.method, **KWARGS) == ("method", 1, 3)
-    with pytest.raises(TypeError):              # called as a plain function, `self` is a required parameter nobody supplies
-        H.invoke_with_supported_kwargs(Holder.method, **KWARGS)
-
-
-def test_a_non_callable_is_refused_with_the_documented_error():
-    with pytest.raises(SimulationValidationError):
-        H.invoke_with_supported_kwargs(42, **KWARGS)
 
 
 def test_the_cache_does_not_keep_a_discarded_function_alive():

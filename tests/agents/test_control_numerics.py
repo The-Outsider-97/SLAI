@@ -50,98 +50,91 @@ class PIDTests(unittest.TestCase):
             outputs.append(float(out.input[0]))
         return outputs
 
-    def test_pi_matches_hand_arithmetic(self):
-        system, controller = self.build({"kp": 2.0, "ki": 5.0})
-        # e = 1, 0.8, 0.5 ; I before each step = 0, 0.5, 0.9 ; u = 2 e + I
-        np.testing.assert_allclose(self.run_steps(system, controller, [0.0, 0.2, 0.5]), [2.0, 2.1, 1.9], atol=1e-12)
-
-    def test_derivative_acts_on_filtered_measurement_not_on_setpoint(self):
-        system, controller = self.build({"kp": 0.0, "kd": 1.0, "derivative_filter": 0.1})
-        # a = 0.5, b = kd/(tau+dt) = 5 ; D1 = -5*0.2 = -1 ; D2 = 0.5*(-1) - 5*0 = -0.5
-        np.testing.assert_allclose(self.run_steps(system, controller, [0.0, 0.2, 0.2]), [0.0, -1.0, -0.5], atol=1e-12)
-        state = controller.initial_state()
-        first = controller.compute(state, _Context([0.0], [0.0], None, 0.1, system.constraints))
-        jump = controller.compute(first.state, _Context([0.0], [100.0], first.input, 0.1, system.constraints))
-        self.assertEqual(float(jump.input[0]), 0.0)
-
-    def test_back_calculation_bounds_integrator_windup(self):
-        _, wound = self.build({"kp": 1.0, "ki": 10.0, "anti_windup": "none"}, input_lower=[-1], input_upper=[1])
-        system, unwound = self.build({"kp": 1.0, "ki": 10.0}, input_lower=[-1], input_upper=[1])
-        for controller, expected_large in ((wound, True), (unwound, False)):
-            state, previous = controller.initial_state(), None
-            for _ in range(50):
-                out = controller.compute(state, _Context([0.0], [1.0], previous, 0.1, system.constraints))
-                state, previous = out.state, out.input
-                self.assertLessEqual(abs(out.input[0]), 1.0 + 1e-12)
-                self.assertTrue(out.saturated or _ == 0)
-            self.assertEqual(state["integral"][0] > 10, expected_large)
-
-    def test_slew_limit_and_actual_sample_time(self):
-        system, controller = self.build({"kp": 100.0}, input_rate_limit=[2.0])
-        out = controller.compute(controller.initial_state(), _Context([0.0], [1.0], np.zeros(1), 0.25, system.constraints))
-        self.assertAlmostEqual(float(out.input[0]), 0.5)
-        self.assertTrue(out.saturated)
-
-    def test_bumpless_initialisation_reproduces_the_current_input(self):
-        system, controller = self.build({"kp": 2.0, "ki": 1.0})
-        state = controller.initial_state(np.array([0.7]))
-        out = controller.compute(state, _Context([0.3], [1.0], np.array([0.7]), 0.1, system.constraints))
-        self.assertAlmostEqual(float(out.input[0]), 0.7)
-
-    def test_relay_estimate_agrees_with_bisection_of_the_ultimate_gain(self):
-        # three cascaded lags, discretised: oscillates under proportional feedback at a finite gain
-        a = float(np.exp(-0.1))
-        system = plant(SCALAR_STABLE, A=[[a, 0, 0], [1 - a, a, 0], [0, 1 - a, a]], B=[[1 - a], [0], [0]], C=[[0, 0, 1]],
-                       units={"state": ["a", "b", "c"], "input": ["u"], "output": ["y"]})
-        low, high = 0.1, 100.0
-        for _ in range(60):
-            mid = (low + high) / 2
-            low, high = (mid, high) if spectral_radius(system.A - mid * system.B @ system.C) < 1 else (low, mid)
-        result = pid_controller.relay_tune(system, input_index=0, output_index=0, amplitude=1.0, steps=3000)
-        self.assertEqual(result["status"], "candidate")
-        self.assertLess(abs(result["ultimate_gain"] - low) / low, 0.25)     # describing-function approximation
+    def test_pidtests(self):
+        with self.subTest("pi matches hand arithmetic"):
+            system, controller = self.build({"kp": 2.0, "ki": 5.0})
+            # e = 1, 0.8, 0.5 ; I before each step = 0, 0.5, 0.9 ; u = 2 e + I
+            np.testing.assert_allclose(self.run_steps(system, controller, [0.0, 0.2, 0.5]), [2.0, 2.1, 1.9], atol=1e-12)
+        with self.subTest("derivative acts on filtered measurement not on setpoint"):
+            system, controller = self.build({"kp": 0.0, "kd": 1.0, "derivative_filter": 0.1})
+            # a = 0.5, b = kd/(tau+dt) = 5 ; D1 = -5*0.2 = -1 ; D2 = 0.5*(-1) - 5*0 = -0.5
+            np.testing.assert_allclose(self.run_steps(system, controller, [0.0, 0.2, 0.2]), [0.0, -1.0, -0.5], atol=1e-12)
+            state = controller.initial_state()
+            first = controller.compute(state, _Context([0.0], [0.0], None, 0.1, system.constraints))
+            jump = controller.compute(first.state, _Context([0.0], [100.0], first.input, 0.1, system.constraints))
+            self.assertEqual(float(jump.input[0]), 0.0)
+        with self.subTest("back calculation bounds integrator windup"):
+            _, wound = self.build({"kp": 1.0, "ki": 10.0, "anti_windup": "none"}, input_lower=[-1], input_upper=[1])
+            system, unwound = self.build({"kp": 1.0, "ki": 10.0}, input_lower=[-1], input_upper=[1])
+            for controller, expected_large in ((wound, True), (unwound, False)):
+                state, previous = controller.initial_state(), None
+                for _ in range(50):
+                    out = controller.compute(state, _Context([0.0], [1.0], previous, 0.1, system.constraints))
+                    state, previous = out.state, out.input
+                    self.assertLessEqual(abs(out.input[0]), 1.0 + 1e-12)
+                    self.assertTrue(out.saturated or _ == 0)
+                self.assertEqual(state["integral"][0] > 10, expected_large)
+        with self.subTest("slew limit and actual sample time"):
+            system, controller = self.build({"kp": 100.0}, input_rate_limit=[2.0])
+            out = controller.compute(controller.initial_state(), _Context([0.0], [1.0], np.zeros(1), 0.25, system.constraints))
+            self.assertAlmostEqual(float(out.input[0]), 0.5)
+            self.assertTrue(out.saturated)
+        with self.subTest("bumpless initialisation reproduces the current input"):
+            system, controller = self.build({"kp": 2.0, "ki": 1.0})
+            state = controller.initial_state(np.array([0.7]))
+            out = controller.compute(state, _Context([0.3], [1.0], np.array([0.7]), 0.1, system.constraints))
+            self.assertAlmostEqual(float(out.input[0]), 0.7)
+        with self.subTest("relay estimate agrees with bisection of the ultimate gain"):
+            # three cascaded lags, discretised: oscillates under proportional feedback at a finite gain
+            a = float(np.exp(-0.1))
+            system = plant(SCALAR_STABLE, A=[[a, 0, 0], [1 - a, a, 0], [0, 1 - a, a]], B=[[1 - a], [0], [0]], C=[[0, 0, 1]],
+                           units={"state": ["a", "b", "c"], "input": ["u"], "output": ["y"]})
+            low, high = 0.1, 100.0
+            for _ in range(60):
+                mid = (low + high) / 2
+                low, high = (mid, high) if spectral_radius(system.A - mid * system.B @ system.C) < 1 else (low, mid)
+            result = pid_controller.relay_tune(system, input_index=0, output_index=0, amplitude=1.0, steps=3000)
+            self.assertEqual(result["status"], "candidate")
+            self.assertLess(abs(result["ultimate_gain"] - low) / low, 0.25)     # describing-function approximation
 
 
 class LQRTests(unittest.TestCase):
-    def test_scalar_solution_matches_the_closed_form(self):
-        a, b, q, r = 1.2, 0.1, 1.0, 1.0
-        # b^2 p^2 + (r - a^2 r - q b^2) p - q r = 0, positive root
-        linear = r - a * a * r - q * b * b
-        p = (-linear + np.sqrt(linear ** 2 + 4 * b * b * q * r)) / (2 * b * b)
-        design = design_lqr(np.array([[a]]), np.array([[b]]), np.eye(1) * q, np.eye(1) * r, SETTINGS)
-        self.assertAlmostEqual(float(design.P[0, 0]), p, places=8)
-        self.assertAlmostEqual(float(design.K[0, 0]), a * b * p / (r + b * b * p), places=8)
-
-    def test_coupled_mimo_matches_value_iteration(self):
-        system = plant(COUPLED_MIMO)
-        A, B, Q, R = system.A, system.B, np.diag([2.0, 1.0]), np.diag([0.5, 0.2])
-        P = Q.copy()
-        for _ in range(5000):
-            P = Q + A.T @ P @ A - A.T @ P @ B @ np.linalg.solve(R + B.T @ P @ B, B.T @ P @ A)
-        design = design_lqr(A, B, Q, R, SETTINGS)
-        np.testing.assert_allclose(design.P, P, rtol=1e-8)
-        self.assertLess(design.closed_loop_radius, 1.0)
-
-    def test_structural_analysis(self):
-        A = np.diag([1.1, 0.5])
-        self.assertFalse(analyze(A, np.array([[0.0], [1.0]]), np.eye(2))["stabilizable"])
-        result = analyze(A, np.array([[1.0], [0.0]]), np.array([[1.0, 0.0]]))
-        self.assertEqual((result["controllable"], result["stabilizable"], result["observable"], result["detectable"]),
-                         (False, True, False, True))
-
-    def test_unusable_problems_are_refused(self):
-        with self.assertRaises(ControlModelError):
-            design_lqr(np.diag([1.1, 0.5]), np.array([[0.0], [1.0]]), np.eye(2), np.eye(1), SETTINGS)
-        with self.assertRaises(ControlModelError):      # unstable mode carries no cost
-            design_lqr(np.diag([1.1, 0.5]), np.array([[1.0], [1.0]]), np.diag([0.0, 1.0]), np.eye(1), SETTINGS)
-        with self.assertRaises(ControlNumericalError):
-            design_lqr(np.eye(2) * 0.5, np.eye(2), np.eye(2), np.diag([1.0, 1e-12]), SETTINGS)
-
-    def test_steady_state_target(self):
-        system = plant(DOUBLE_INTEGRATOR)
-        x, u = steady_state_target(system.A, system.B, np.eye(2), np.array([2.0, 0.0]))
-        np.testing.assert_allclose([*x, *u], [2, 0, 0], atol=1e-10)
-        self.assertIsNone(steady_state_target(system.A, system.B, np.eye(2), np.array([0.0, 1.0])))
+    def test_lqrtests(self):
+        with self.subTest("scalar solution matches the closed form"):
+            a, b, q, r = 1.2, 0.1, 1.0, 1.0
+            # b^2 p^2 + (r - a^2 r - q b^2) p - q r = 0, positive root
+            linear = r - a * a * r - q * b * b
+            p = (-linear + np.sqrt(linear ** 2 + 4 * b * b * q * r)) / (2 * b * b)
+            design = design_lqr(np.array([[a]]), np.array([[b]]), np.eye(1) * q, np.eye(1) * r, SETTINGS)
+            self.assertAlmostEqual(float(design.P[0, 0]), p, places=8)
+            self.assertAlmostEqual(float(design.K[0, 0]), a * b * p / (r + b * b * p), places=8)
+        with self.subTest("coupled mimo matches value iteration"):
+            system = plant(COUPLED_MIMO)
+            A, B, Q, R = system.A, system.B, np.diag([2.0, 1.0]), np.diag([0.5, 0.2])
+            P = Q.copy()
+            for _ in range(5000):
+                P = Q + A.T @ P @ A - A.T @ P @ B @ np.linalg.solve(R + B.T @ P @ B, B.T @ P @ A)
+            design = design_lqr(A, B, Q, R, SETTINGS)
+            np.testing.assert_allclose(design.P, P, rtol=1e-8)
+            self.assertLess(design.closed_loop_radius, 1.0)
+        with self.subTest("structural analysis"):
+            A = np.diag([1.1, 0.5])
+            self.assertFalse(analyze(A, np.array([[0.0], [1.0]]), np.eye(2))["stabilizable"])
+            result = analyze(A, np.array([[1.0], [0.0]]), np.array([[1.0, 0.0]]))
+            self.assertEqual((result["controllable"], result["stabilizable"], result["observable"], result["detectable"]),
+                             (False, True, False, True))
+        with self.subTest("unusable problems are refused"):
+            with self.assertRaises(ControlModelError):
+                design_lqr(np.diag([1.1, 0.5]), np.array([[0.0], [1.0]]), np.eye(2), np.eye(1), SETTINGS)
+            with self.assertRaises(ControlModelError):      # unstable mode carries no cost
+                design_lqr(np.diag([1.1, 0.5]), np.array([[1.0], [1.0]]), np.diag([0.0, 1.0]), np.eye(1), SETTINGS)
+            with self.assertRaises(ControlNumericalError):
+                design_lqr(np.eye(2) * 0.5, np.eye(2), np.eye(2), np.diag([1.0, 1e-12]), SETTINGS)
+        with self.subTest("steady state target"):
+            system = plant(DOUBLE_INTEGRATOR)
+            x, u = steady_state_target(system.A, system.B, np.eye(2), np.array([2.0, 0.0]))
+            np.testing.assert_allclose([*x, *u], [2, 0, 0], atol=1e-10)
+            self.assertIsNone(steady_state_target(system.A, system.B, np.eye(2), np.array([0.0, 1.0])))
 
 
 class KalmanTests(unittest.TestCase):
@@ -218,60 +211,63 @@ def enumerate_qp(H, f, G, g):
 
 
 class QuadraticProgramTests(unittest.TestCase):
-    def test_solutions_match_active_set_enumeration(self):
-        rng = np.random.default_rng(11)
-        for _ in range(40):
-            n, rows = 3, 4
-            M = rng.standard_normal((n, n))
-            H, f = M @ M.T + 0.2 * np.eye(n), 4 * rng.standard_normal(n)
-            A, b = rng.standard_normal((rows, n)), rng.uniform(0.1, 1.0, rows)
-            G = np.vstack([A, np.eye(n), -np.eye(n)])
-            g = np.concatenate([b, np.ones(2 * n)])
-            result = solve_qp(H, f, lb=-np.ones(n), ub=np.ones(n), A_ub=A, b_ub=b, A_eq=None, b_eq=None, time_limit=5.0,
-                              settings=SETTINGS)
-            self.assertEqual(result.status, "optimal", result.diagnostics)
-            np.testing.assert_allclose(result.x, enumerate_qp(H, f, G, g), atol=2e-3)
-            self.assertTrue(np.all(G @ result.x <= g + 1e-7))
-
-    def test_infeasibility_and_budget_are_reported_not_solved(self):
-        result = solve_qp(np.eye(1), np.zeros(1), lb=np.zeros(1), ub=np.ones(1), A_ub=np.ones((1, 1)), b_ub=-np.ones(1),
-                          A_eq=None, b_eq=None, time_limit=1.0, settings=SETTINGS)
-        self.assertEqual((result.status, result.x), ("infeasible", None))
-        small = settings(limits__max_constraint_rows=1)
-        result = solve_qp(np.eye(1), np.zeros(1), lb=np.zeros(1), ub=np.ones(1), A_ub=np.ones((2, 1)), b_ub=np.ones(2),
-                          A_eq=None, b_eq=None, time_limit=1.0, settings=small)
-        self.assertEqual(result.status, "failed")
-
-    def test_timeout_yields_no_solution(self):
-        result = solve_qp(np.eye(60), -np.ones(60), lb=np.zeros(60), ub=np.ones(60), A_ub=np.ones((1, 60)), b_ub=np.ones(1),
-                          A_eq=None, b_eq=None, time_limit=1e-6, settings=SETTINGS)
-        self.assertEqual((result.status, result.x), ("timeout", None))
+    def test_quadratic_program(self):
+        with self.subTest("solutions match active set enumeration"):
+            rng = np.random.default_rng(11)
+            for _ in range(40):
+                n, rows = 3, 4
+                M = rng.standard_normal((n, n))
+                H, f = M @ M.T + 0.2 * np.eye(n), 4 * rng.standard_normal(n)
+                A, b = rng.standard_normal((rows, n)), rng.uniform(0.1, 1.0, rows)
+                G = np.vstack([A, np.eye(n), -np.eye(n)])
+                g = np.concatenate([b, np.ones(2 * n)])
+                result = solve_qp(H, f, lb=-np.ones(n), ub=np.ones(n), A_ub=A, b_ub=b, A_eq=None, b_eq=None, time_limit=5.0,
+                                  settings=SETTINGS)
+                self.assertEqual(result.status, "optimal", result.diagnostics)
+                np.testing.assert_allclose(result.x, enumerate_qp(H, f, G, g), atol=2e-3)
+                self.assertTrue(np.all(G @ result.x <= g + 1e-7))
+        with self.subTest("infeasibility and budget are reported not solved"):
+            result = solve_qp(np.eye(1), np.zeros(1), lb=np.zeros(1), ub=np.ones(1), A_ub=np.ones((1, 1)), b_ub=-np.ones(1),
+                              A_eq=None, b_eq=None, time_limit=1.0, settings=SETTINGS)
+            self.assertEqual((result.status, result.x), ("infeasible", None))
+            small = settings(limits__max_constraint_rows=1)
+            result = solve_qp(np.eye(1), np.zeros(1), lb=np.zeros(1), ub=np.ones(1), A_ub=np.ones((2, 1)), b_ub=np.ones(2),
+                              A_eq=None, b_eq=None, time_limit=1.0, settings=small)
+            self.assertEqual(result.status, "failed")
+        with self.subTest("timeout yields no solution"):
+            result = solve_qp(np.eye(60), -np.ones(60), lb=np.zeros(60), ub=np.ones(60), A_ub=np.ones((1, 60)), b_ub=np.ones(1),
+                              A_eq=None, b_eq=None, time_limit=1e-6, settings=SETTINGS)
+            self.assertEqual((result.status, result.x), ("timeout", None))
 
 
 class MPCTests(unittest.TestCase):
-    def test_condensed_prediction_matches_stepwise_simulation(self):
-        system = plant(COUPLED_MIMO)
-        rng = np.random.default_rng(3)
-        x, U = rng.standard_normal(2), rng.standard_normal((5, 2))
-        Phi, Gamma = predictive_controller.prediction_matrices(system.A, system.B, 5)
-        z = x
-        for k in range(5):
-            z = system.A @ z + system.B @ U[k]
-            np.testing.assert_allclose(Phi[k] @ x + Gamma[k] @ U.ravel(), z, atol=1e-12)
-
-    def test_unconstrained_first_move_equals_backward_riccati(self):
-        system = plant(COUPLED_MIMO)
-        controller = predictive_controller.MPCController(system, {"Q": [[1, 0], [0, 1]], "R": [[1, 0], [0, 1]], "horizon": 8,
-                                                                  "terminal": "cost_only"}, SETTINGS)
-        P = controller.design.P
-        for _ in range(8):
-            K = np.linalg.solve(np.eye(2) + system.B.T @ P @ system.B, system.B.T @ P @ system.A)
-            P = np.eye(2) + system.A.T @ P @ (system.A - system.B @ K)
-        x = np.array([1.0, -0.5])
-        horizon = predictive_controller.Horizon(controller.Phi, controller.Gamma, np.full((8, 2), -np.inf), np.full((8, 2), np.inf),
-                                                np.full((8, 2), -np.inf), np.full((8, 2), np.inf), np.full(2, np.inf))
-        H, f = predictive_controller.tracking_cost(horizon, x, np.zeros((9, 2)), np.zeros((8, 2)), np.eye(2), np.eye(2), controller.design.P)
-        np.testing.assert_allclose(np.linalg.solve(H, -f)[:2], -K @ x, atol=1e-9)
+    def test_mpctests(self):
+        with self.subTest("condensed prediction matches stepwise simulation"):
+            system = plant(COUPLED_MIMO)
+            rng = np.random.default_rng(3)
+            x, U = rng.standard_normal(2), rng.standard_normal((5, 2))
+            Phi, Gamma = predictive_controller.prediction_matrices(system.A, system.B, 5)
+            z = x
+            for k in range(5):
+                z = system.A @ z + system.B @ U[k]
+                np.testing.assert_allclose(Phi[k] @ x + Gamma[k] @ U.ravel(), z, atol=1e-12)
+        with self.subTest("unconstrained first move equals backward riccati"):
+            system = plant(COUPLED_MIMO)
+            controller = predictive_controller.MPCController(system, {"Q": [[1, 0], [0, 1]], "R": [[1, 0], [0, 1]], "horizon": 8,
+                                                                      "terminal": "cost_only"}, SETTINGS)
+            P = controller.design.P
+            for _ in range(8):
+                K = np.linalg.solve(np.eye(2) + system.B.T @ P @ system.B, system.B.T @ P @ system.A)
+                P = np.eye(2) + system.A.T @ P @ (system.A - system.B @ K)
+            x = np.array([1.0, -0.5])
+            horizon = predictive_controller.Horizon(controller.Phi, controller.Gamma, np.full((8, 2), -np.inf), np.full((8, 2), np.inf),
+                                                    np.full((8, 2), -np.inf), np.full((8, 2), np.inf), np.full(2, np.inf))
+            H, f = predictive_controller.tracking_cost(horizon, x, np.zeros((9, 2)), np.zeros((8, 2)), np.eye(2), np.eye(2), controller.design.P)
+            np.testing.assert_allclose(np.linalg.solve(H, -f)[:2], -K @ x, atol=1e-9)
+        with self.subTest("decision budget"):
+            with self.assertRaises(ControlBudgetError):
+                predictive_controller.MPCController(plant(COUPLED_MIMO), {"Q": [[1, 0], [0, 1]], "R": [[1, 0], [0, 1]], "horizon": 40},
+                                                    settings(limits__max_decision_variables=10))
 
     def test_admissible_set_is_invariant_and_admissible(self):
         system = plant(DOUBLE_INTEGRATOR)
@@ -295,11 +291,6 @@ class MPCTests(unittest.TestCase):
                 violated = violated or bool(np.any(H @ z > h + 1e-9))
                 z = Acl @ z
             self.assertTrue(violated)
-
-    def test_decision_budget(self):
-        with self.assertRaises(ControlBudgetError):
-            predictive_controller.MPCController(plant(COUPLED_MIMO), {"Q": [[1, 0], [0, 1]], "R": [[1, 0], [0, 1]], "horizon": 40},
-                                                settings(limits__max_decision_variables=10))
 
 
 class TubeTests(unittest.TestCase):
@@ -334,40 +325,37 @@ class IdentificationTests(unittest.TestCase):
         states.append(x.tolist())
         return A, B, {"states": states, "inputs": inputs}
 
-    def test_noiseless_record_recovers_the_model(self):
-        A, B, data = self.data()
-        result = identify(data, SETTINGS)
-        self.assertEqual(result["status"], "accepted")
-        self.assertTrue(result["candidate_only"])
-        np.testing.assert_allclose(result["A"], A, atol=1e-9)
-        np.testing.assert_allclose(result["B"], B, atol=1e-9)
-
-    def test_noisy_estimate_lies_within_its_uncertainty(self):
-        A, _, data = self.data(noise=0.02, samples=2000)
-        result = identify(data, SETTINGS)
-        self.assertEqual(result["status"], "accepted")
-        self.assertTrue(np.all(np.abs(np.array(result["A"]) - A) <= 4 * np.array(result["A_std_error"])))
-
-    def test_poor_data_is_rejected(self):
-        for data in (self.data(excite=False)[2], self.data(samples=8)[2], self.data(noise=5.0)[2]):
-            self.assertEqual(identify(data, SETTINGS)["status"], "rejected")
-        with self.assertRaises(ControlValidationError):
-            identify({"states": [[0.0]], "inputs": [[0.0]]}, SETTINGS)
-
-    def test_recursive_estimator_matches_regularised_batch_solution(self):
-        _, _, data = self.data(noise=0.05, samples=100)
-        x, u = np.array(data["states"]), np.array(data["inputs"])
-        rls = RecursiveLeastSquares(2, 1, initial_covariance=1e4)
-        for k in range(len(u)):
-            rls.update(x[k], u[k], x[k + 1])
-        Z = np.hstack([x[:-1], u])
-        batch = np.linalg.solve(Z.T @ Z + np.eye(3) / 1e4, Z.T @ x[1:]).T
-        np.testing.assert_allclose(rls.theta, batch, atol=1e-8)
-
-    def test_forgetting_without_excitation_reports_windup(self):
-        rls = RecursiveLeastSquares(1, 1, forgetting=0.95, initial_covariance=1e6, max_covariance_trace=1e8)
-        statuses = {rls.update([0.0], [0.0], [0.0]) for _ in range(500)}
-        self.assertIn("covariance_windup", statuses)
+    def test_identification(self):
+        with self.subTest("noiseless record recovers the model"):
+            A, B, data = self.data()
+            result = identify(data, SETTINGS)
+            self.assertEqual(result["status"], "accepted")
+            self.assertTrue(result["candidate_only"])
+            np.testing.assert_allclose(result["A"], A, atol=1e-9)
+            np.testing.assert_allclose(result["B"], B, atol=1e-9)
+        with self.subTest("noisy estimate lies within its uncertainty"):
+            A, _, data = self.data(noise=0.02, samples=2000)
+            result = identify(data, SETTINGS)
+            self.assertEqual(result["status"], "accepted")
+            self.assertTrue(np.all(np.abs(np.array(result["A"]) - A) <= 4 * np.array(result["A_std_error"])))
+        with self.subTest("poor data is rejected"):
+            for data in (self.data(excite=False)[2], self.data(samples=8)[2], self.data(noise=5.0)[2]):
+                self.assertEqual(identify(data, SETTINGS)["status"], "rejected")
+            with self.assertRaises(ControlValidationError):
+                identify({"states": [[0.0]], "inputs": [[0.0]]}, SETTINGS)
+        with self.subTest("recursive estimator matches regularised batch solution"):
+            _, _, data = self.data(noise=0.05, samples=100)
+            x, u = np.array(data["states"]), np.array(data["inputs"])
+            rls = RecursiveLeastSquares(2, 1, initial_covariance=1e4)
+            for k in range(len(u)):
+                rls.update(x[k], u[k], x[k + 1])
+            Z = np.hstack([x[:-1], u])
+            batch = np.linalg.solve(Z.T @ Z + np.eye(3) / 1e4, Z.T @ x[1:]).T
+            np.testing.assert_allclose(rls.theta, batch, atol=1e-8)
+        with self.subTest("forgetting without excitation reports windup"):
+            rls = RecursiveLeastSquares(1, 1, forgetting=0.95, initial_covariance=1e6, max_covariance_trace=1e8)
+            statuses = {rls.update([0.0], [0.0], [0.0]) for _ in range(500)}
+            self.assertIn("covariance_windup", statuses)
 
 
 class TrajectoryTests(unittest.TestCase):
@@ -402,17 +390,17 @@ class TrajectoryTests(unittest.TestCase):
 
 
 class ContractTests(unittest.TestCase):
-    def test_invalid_plants_are_refused(self):
-        for changes in ({"A": [[float("nan")]]}, {"A": [[1, 2]]}, {"B": [[1], [1]]}, {"sample_period": 0},
-                        {"time_base": "wall"}, {"units": {"state": ["K"], "input": ["W", "W"]}},
-                        {"process_noise": [[-1.0]]}, {"constraints": {"input_lower": [1], "input_upper": [-1]}},
-                        {"disturbance_bound": [-0.1]}, {"surprise": 1}):
-            with self.assertRaises((ControlValidationError, ControlModelError), msg=str(changes)):
-                plant(SCALAR_STABLE, **changes)
-
-    def test_dimension_budget(self):
-        with self.assertRaises((ControlBudgetError, ControlValidationError)):
-            SystemDefinition.from_mapping({**SCALAR_STABLE, "A": np.eye(20).tolist()}, SETTINGS)
+    def test_contract(self):
+        with self.subTest("invalid plants are refused"):
+            for changes in ({"A": [[float("nan")]]}, {"A": [[1, 2]]}, {"B": [[1], [1]]}, {"sample_period": 0},
+                            {"time_base": "wall"}, {"units": {"state": ["K"], "input": ["W", "W"]}},
+                            {"process_noise": [[-1.0]]}, {"constraints": {"input_lower": [1], "input_upper": [-1]}},
+                            {"disturbance_bound": [-0.1]}, {"surprise": 1}):
+                with self.assertRaises((ControlValidationError, ControlModelError), msg=str(changes)):
+                    plant(SCALAR_STABLE, **changes)
+        with self.subTest("dimension budget"):
+            with self.assertRaises((ControlBudgetError, ControlValidationError)):
+                SystemDefinition.from_mapping({**SCALAR_STABLE, "A": np.eye(20).tolist()}, SETTINGS)
 
 
 if __name__ == "__main__":

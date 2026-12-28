@@ -125,10 +125,25 @@ class LearnedSelectorIntegrationTests(unittest.TestCase):
 
 
 class StrategySelectorCheckpointTests(unittest.TestCase):
-    def test_experimental_checkpoint_needs_explicit_opt_in(self) -> None:
-        with self.assertRaises(ValueError):
-            ReasoningStrategySelector.from_model(mini_model(), allow_experimental=False)
-        ReasoningStrategySelector.from_model(mini_model(), allow_experimental=True)
+    def test_strategy_selector_checkpoint(self) -> None:
+        with self.subTest("experimental checkpoint needs explicit opt in"):
+            with self.assertRaises(ValueError):
+                ReasoningStrategySelector.from_model(mini_model(), allow_experimental=False)
+            ReasoningStrategySelector.from_model(mini_model(), allow_experimental=True)
+        with self.subTest("odd inputs never raise or produce nan"):
+            selector = ReasoningStrategySelector.from_model(mini_model())
+            for problem in (None, "", "   ", "?", "x" * 50_000, "日本語 why?", ["a", "b"], {"problem": "why"}, {}, 123):
+                result = selector.select(problem)
+                self.assertTrue(result["sequence"])
+                self.assertTrue(all(math.isfinite(s["probability"]) for s in result["scores"].values()))
+        with self.subTest("selection rule and ordering"):
+            self.assertEqual(choose_strategies({"a": 0.9, "b": 0.6, "c": 0.4}, 3, 0.5), ["a", "b"])
+            self.assertEqual(choose_strategies({"a": 0.1, "b": 0.05}, 3, 0.5), ["a"])  # best is always kept
+            self.assertEqual(len(choose_strategies({"a": 1.0, "b": 1.0, "c": 1.0}, 2, 0.0)), 2)
+            precedence = [[0.5] * K for _ in range(K)]
+            a, b = STRATEGIES.index("decompositional"), STRATEGIES.index("abduction")
+            precedence[a][b], precedence[b][a] = 0.9, 0.1
+            self.assertEqual(order_sequence(["abduction", "decompositional"], precedence), ["decompositional", "abduction"])
 
     def test_tampered_checkpoints_are_rejected(self) -> None:
         def broken(mutate):
@@ -146,22 +161,6 @@ class StrategySelectorCheckpointTests(unittest.TestCase):
         }.items():
             with self.subTest(label), self.assertRaises(ValueError):
                 ReasoningStrategySelector.from_model(model)
-
-    def test_odd_inputs_never_raise_or_produce_nan(self) -> None:
-        selector = ReasoningStrategySelector.from_model(mini_model())
-        for problem in (None, "", "   ", "?", "x" * 50_000, "日本語 why?", ["a", "b"], {"problem": "why"}, {}, 123):
-            result = selector.select(problem)
-            self.assertTrue(result["sequence"])
-            self.assertTrue(all(math.isfinite(s["probability"]) for s in result["scores"].values()))
-
-    def test_selection_rule_and_ordering(self) -> None:
-        self.assertEqual(choose_strategies({"a": 0.9, "b": 0.6, "c": 0.4}, 3, 0.5), ["a", "b"])
-        self.assertEqual(choose_strategies({"a": 0.1, "b": 0.05}, 3, 0.5), ["a"])  # best is always kept
-        self.assertEqual(len(choose_strategies({"a": 1.0, "b": 1.0, "c": 1.0}, 2, 0.0)), 2)
-        precedence = [[0.5] * K for _ in range(K)]
-        a, b = STRATEGIES.index("decompositional"), STRATEGIES.index("abduction")
-        precedence[a][b], precedence[b][a] = 0.9, 0.1
-        self.assertEqual(order_sequence(["abduction", "decompositional"], precedence), ["decompositional", "abduction"])
 
     @unittest.skipUnless(DEFAULT_MODEL_PATH.is_file(), "RSS checkpoint not trained (python train_rss.py all)")
     def test_shipped_checkpoint_selections_are_executable(self) -> None:

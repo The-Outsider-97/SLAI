@@ -91,27 +91,33 @@ def test_subsystem_performs_no_io_or_process_execution():
 
 # --------------------------------------------------------------------------- snapshots and models
 
-def test_snapshot_digest_is_deterministic_and_order_independent():
-    stack = Stack()
-    one = stack.models.snapshot(files={"a.py": "x = 1\n", "b.py": "y = 2\n"})
-    two = stack.models.snapshot(files={"b.py": "y = 2\n", "a.py": "x = 1\n"})
-    assert one.digest == two.digest
-    assert stack.models.snapshot(files={"a.py": "x = 2\n", "b.py": "y = 2\n"}).digest != one.digest
-
-
-def test_snapshot_changes_add_replace_and_delete():
-    stack = Stack()
-    snap = stack.models.snapshot(files={"a.py": "x = 1\n", "b.py": "y = 2\n"}, changes={"b.py": None, "c.py": "z = 3\n", "a.py": "x = 9\n"})
-    assert sorted(snap.paths()) == ["a.py", "c.py"]
-    assert snap.file("a.py").text == "x = 9\n"
-
-
-def test_snapshot_needs_exactly_one_state_source():
-    stack = Stack()
-    with pytest.raises(SoftwareSnapshotError):
-        stack.models.snapshot()
-    with pytest.raises(SoftwareSnapshotError):
-        stack.models.snapshot(files={"a.py": ""}, digest="abc")
+def test_snapshot(subtests):
+    with subtests.test("snapshot digest is deterministic and order independent"):
+        stack = Stack()
+        one = stack.models.snapshot(files={"a.py": "x = 1\n", "b.py": "y = 2\n"})
+        two = stack.models.snapshot(files={"b.py": "y = 2\n", "a.py": "x = 1\n"})
+        assert one.digest == two.digest
+        assert stack.models.snapshot(files={"a.py": "x = 2\n", "b.py": "y = 2\n"}).digest != one.digest
+    with subtests.test("snapshot changes add replace and delete"):
+        stack = Stack()
+        snap = stack.models.snapshot(files={"a.py": "x = 1\n", "b.py": "y = 2\n"}, changes={"b.py": None, "c.py": "z = 3\n", "a.py": "x = 9\n"})
+        assert sorted(snap.paths()) == ["a.py", "c.py"]
+        assert snap.file("a.py").text == "x = 9\n"
+    with subtests.test("snapshot needs exactly one state source"):
+        stack = Stack()
+        with pytest.raises(SoftwareSnapshotError):
+            stack.models.snapshot()
+        with pytest.raises(SoftwareSnapshotError):
+            stack.models.snapshot(files={"a.py": ""}, digest="abc")
+    with subtests.test("proposals are never applied and name the gates"):
+        stack = Stack()
+        result = stack.refactoring.rename(stack.repo(), "app.core.user", "run_user")
+        proposal = result.proposal
+        assert proposal.applied is False
+        assert proposal.requires_gates == HANDOFF_GATES == ("verification", "safety", "execution", "evaluation")
+        assert proposal.validation["syntax"]["ok"] is True
+        assert proposal.base_snapshot_digest != proposal.result_snapshot_digest
+        assert stack.models.snapshot(files=SAMPLE).digest == proposal.base_snapshot_digest
 
 
 def test_unknown_digest_and_patch_are_reported_not_guessed():
@@ -128,12 +134,26 @@ def test_source_roots_shape_module_names():
     assert set(repo.module_names()) == {"pkg", "pkg.mod"}
 
 
-def test_syntax_errors_are_contained_to_their_file():
-    stack = Stack()
-    repo = stack.repo({"good.py": "import os\n", "bad.py": "def f(:\n"})
-    assert [model.path for model in repo.failed()] == ["bad.py"]
-    report = stack.analysis.static(repo)
-    assert "SW000" in codes(report) and "SW102" in codes(report)
+def test_static(subtests):
+    with subtests.test("syntax errors are contained to their file"):
+        stack = Stack()
+        repo = stack.repo({"good.py": "import os\n", "bad.py": "def f(:\n"})
+        assert [model.path for model in repo.failed()] == ["bad.py"]
+        report = stack.analysis.static(repo)
+        assert "SW000" in codes(report) and "SW102" in codes(report)
+    with subtests.test("static rules and noqa suppression"):
+        stack = Stack()
+        cases = {
+            "SW101": "def f():\n    return missing_name\n",
+            "SW102": "import os\n",
+            "SW103": "def f():\n    x = 1\n    return 2\n",
+            "SW104": "def f():\n    pass\n\n\ndef f():\n    pass\n",
+            "SW105": "def f(x=[]):\n    return x\n",
+            "SW301": "def f(s):\n    return eval(s)\n",
+        }
+        for rule, source in cases.items():
+            assert rule in codes(stack.analysis.static(stack.repo({"m.py": source}))), rule
+        assert stack.analysis.static(stack.repo({"m.py": "import os  # noqa: SW102\n"})).findings == ()
 
 
 def test_models_are_reused_across_snapshots():
@@ -165,24 +185,23 @@ def test_symbol_resolution_accepts_unambiguous_short_names_only():
         stack.semantics.resolve_symbol(repo, "app.core.nothing")
 
 
-def test_super_calls_bind_statically_to_the_next_class_in_the_mro():
-    stack = Stack()
-    repo = stack.repo()
-    callees = stack.graphs.call_neighbours(repo, "app.core.Sub.compute")["symbols"]
-    assert callees == ["app.core.Base.compute"]
-    assert stack.graphs.call_graph(repo).recursive_groups() == ()
-    assert stack.semantics.index(repo).overridden("app.core.Sub.compute") == ("app.core.Base.compute",)
-
-
-def test_call_path_and_neighbours():
-    stack = Stack()
-    repo = stack.repo()
-    path = stack.graphs.path(repo, "app.core.user", "app.core.Sub.compute", graph="call")["path"]
-    assert path == ["app.core.user", "app.core.compute", "app.core.Sub.compute"]
-    callers = stack.graphs.call_neighbours(repo, "app.core.compute", direction="callers")["symbols"]
-    assert "app.core.user" in callers
-    with pytest.raises(SoftwareError):
-        stack.graphs.call_neighbours(repo, "app.core.compute", direction="sideways")
+def test_call_neighbours(subtests):
+    with subtests.test("super calls bind statically to the next class in the mro"):
+        stack = Stack()
+        repo = stack.repo()
+        callees = stack.graphs.call_neighbours(repo, "app.core.Sub.compute")["symbols"]
+        assert callees == ["app.core.Base.compute"]
+        assert stack.graphs.call_graph(repo).recursive_groups() == ()
+        assert stack.semantics.index(repo).overridden("app.core.Sub.compute") == ("app.core.Base.compute",)
+    with subtests.test("call path and neighbours"):
+        stack = Stack()
+        repo = stack.repo()
+        path = stack.graphs.path(repo, "app.core.user", "app.core.Sub.compute", graph="call")["path"]
+        assert path == ["app.core.user", "app.core.compute", "app.core.Sub.compute"]
+        callers = stack.graphs.call_neighbours(repo, "app.core.compute", direction="callers")["symbols"]
+        assert "app.core.user" in callers
+        with pytest.raises(SoftwareError):
+            stack.graphs.call_neighbours(repo, "app.core.compute", direction="sideways")
 
 
 def test_dependency_cycles_distinguish_load_time_from_lazy_imports():
@@ -195,34 +214,31 @@ def test_dependency_cycles_distinguish_load_time_from_lazy_imports():
     assert stack.graphs.cycles(lazy, load_time_only=True)["count"] == 0
 
 
-def test_class_hierarchy_and_search():
-    stack = Stack()
-    repo = stack.repo()
-    hierarchy = stack.semantics.hierarchy(repo).to_dict()
-    assert {item["qualified_name"] for item in hierarchy["classes"]} >= {"app.core.Base", "app.core.Sub"}
-    hits = stack.semantics.find(repo, text="comp", kinds=["function"], path_glob="app/*.py")
-    assert [hit["qualified_name"] for hit in hits["hits"]] == ["app.core.compute"]
-    grep = stack.semantics.find(repo, text="compute", grep=True, path_glob="app/other.py")
-    assert grep["count"] == 1
-    with pytest.raises(SoftwareError):
-        stack.semantics.find(repo, text="x", kinds=["spaceship"])
+def test_to_dict(subtests):
+    with subtests.test("class hierarchy and search"):
+        stack = Stack()
+        repo = stack.repo()
+        hierarchy = stack.semantics.hierarchy(repo).to_dict()
+        assert {item["qualified_name"] for item in hierarchy["classes"]} >= {"app.core.Base", "app.core.Sub"}
+        hits = stack.semantics.find(repo, text="comp", kinds=["function"], path_glob="app/*.py")
+        assert [hit["qualified_name"] for hit in hits["hits"]] == ["app.core.compute"]
+        grep = stack.semantics.find(repo, text="compute", grep=True, path_glob="app/other.py")
+        assert grep["count"] == 1
+        with pytest.raises(SoftwareError):
+            stack.semantics.find(repo, text="x", kinds=["spaceship"])
+    with subtests.test("architecture layers forbidden edges and cycles"):
+        stack = Stack()
+        files = {"ui/__init__.py": "", "ui/v.py": "from core import x\n", "core/__init__.py": "", "core/x.py": "x = 1\n"}
+        repo = stack.repo(files)
+        layers = [{"name": "ui", "packages": ["ui*"]}, {"name": "core", "packages": ["core*"]}]
+        assert stack.analysis.architecture(repo, layers=layers).layer_violations == ()
+        inverted = stack.repo(dict(files, **{"core/x.py": "import ui.v\n"}))
+        assert stack.analysis.architecture(inverted, layers=layers).layer_violations
+        forbidden = stack.analysis.architecture(repo, forbidden=[{"from": "ui*", "to": "core*", "reason": "no"}])
+        assert [item["rule"] for item in forbidden.to_dict()["layer_violations"]] == ["no"]
 
 
 # --------------------------------------------------------------------------- analyses
-
-def test_static_rules_and_noqa_suppression():
-    stack = Stack()
-    cases = {
-        "SW101": "def f():\n    return missing_name\n",
-        "SW102": "import os\n",
-        "SW103": "def f():\n    x = 1\n    return 2\n",
-        "SW104": "def f():\n    pass\n\n\ndef f():\n    pass\n",
-        "SW105": "def f(x=[]):\n    return x\n",
-        "SW301": "def f(s):\n    return eval(s)\n",
-    }
-    for rule, source in cases.items():
-        assert rule in codes(stack.analysis.static(stack.repo({"m.py": source}))), rule
-    assert stack.analysis.static(stack.repo({"m.py": "import os  # noqa: SW102\n"})).findings == ()
 
 
 def test_dead_code_spares_the_public_api_and_tests():
@@ -240,18 +256,6 @@ def test_change_impact_reaches_importers_and_selects_tests():
     assert "tests/test_core.py" in {item.path for item in impact.tests.selected}
 
 
-def test_architecture_layers_forbidden_edges_and_cycles():
-    stack = Stack()
-    files = {"ui/__init__.py": "", "ui/v.py": "from core import x\n", "core/__init__.py": "", "core/x.py": "x = 1\n"}
-    repo = stack.repo(files)
-    layers = [{"name": "ui", "packages": ["ui*"]}, {"name": "core", "packages": ["core*"]}]
-    assert stack.analysis.architecture(repo, layers=layers).layer_violations == ()
-    inverted = stack.repo(dict(files, **{"core/x.py": "import ui.v\n"}))
-    assert stack.analysis.architecture(inverted, layers=layers).layer_violations
-    forbidden = stack.analysis.architecture(repo, forbidden=[{"from": "ui*", "to": "core*", "reason": "no"}])
-    assert [item["rule"] for item in forbidden.to_dict()["layer_violations"]] == ["no"]
-
-
 def test_compatibility_classifies_signature_changes():
     stack = Stack()
     before = stack.repo()
@@ -264,38 +268,26 @@ def test_compatibility_classifies_signature_changes():
 
 # --------------------------------------------------------------------------- patch proposals
 
-def test_rename_rewrites_definition_imports_and_aliased_uses():
-    stack = Stack()
-    repo = stack.repo()
-    result = stack.refactoring.rename(repo, "app.core.compute", "calculate")
-    diff = result.proposal.diff
-    assert "+from .core import calculate" in diff
-    assert "+from app.core import calculate as c" in diff
-    assert "+def calculate(a):" in diff
-    assert "-def compute(self" not in diff
-    assert "Sub.compute" not in diff
-
-
-def test_rename_rejects_conflicts_keywords_and_unknown_symbols():
-    stack = Stack()
-    repo = stack.repo({"m.py": "def f():\n    pass\n\n\ndef g():\n    pass\n"})
-    with pytest.raises(SoftwareNameConflictError):
-        stack.refactoring.rename(repo, "m.f", "g")
-    with pytest.raises(SoftwareValidationError):
-        stack.refactoring.rename(repo, "m.f", "class")
-    with pytest.raises(SoftwareSymbolError):
-        stack.refactoring.rename(repo, "m.missing", "z")
-
-
-def test_proposals_are_never_applied_and_name_the_gates():
-    stack = Stack()
-    result = stack.refactoring.rename(stack.repo(), "app.core.user", "run_user")
-    proposal = result.proposal
-    assert proposal.applied is False
-    assert proposal.requires_gates == HANDOFF_GATES == ("verification", "safety", "execution", "evaluation")
-    assert proposal.validation["syntax"]["ok"] is True
-    assert proposal.base_snapshot_digest != proposal.result_snapshot_digest
-    assert stack.models.snapshot(files=SAMPLE).digest == proposal.base_snapshot_digest
+def test_rename(subtests):
+    with subtests.test("rename rewrites definition imports and aliased uses"):
+        stack = Stack()
+        repo = stack.repo()
+        result = stack.refactoring.rename(repo, "app.core.compute", "calculate")
+        diff = result.proposal.diff
+        assert "+from .core import calculate" in diff
+        assert "+from app.core import calculate as c" in diff
+        assert "+def calculate(a):" in diff
+        assert "-def compute(self" not in diff
+        assert "Sub.compute" not in diff
+    with subtests.test("rename rejects conflicts keywords and unknown symbols"):
+        stack = Stack()
+        repo = stack.repo({"m.py": "def f():\n    pass\n\n\ndef g():\n    pass\n"})
+        with pytest.raises(SoftwareNameConflictError):
+            stack.refactoring.rename(repo, "m.f", "g")
+        with pytest.raises(SoftwareValidationError):
+            stack.refactoring.rename(repo, "m.f", "class")
+        with pytest.raises(SoftwareSymbolError):
+            stack.refactoring.rename(repo, "m.missing", "z")
 
 
 def test_patch_lineage_and_chained_snapshots():

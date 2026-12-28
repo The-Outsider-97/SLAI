@@ -20,16 +20,31 @@ def model_deck():
     return d,a,b,e,first,second
 
 
-def test_mesh_identity_native_roundtrip_and_bounds():
-    d,a,b,e,first,second = model_deck()
-    item = d.slide_details(a)["elements"][0]
-    asset = item["payload"]["asset_id"]
-    mesh = d.model_render_data(asset)
-    assert {p["id"] for p in mesh["parts"]} == {first,second}
-    assert mesh["triangles"] == 24
-    assert all(abs(n) <= 1.000001 for p in mesh["parts"] for n in p["positions"])
-    reopened = SPTDocument.from_bytes(d.dumps())
-    assert reopened.model_render_data(asset) == mesh
+def test_slide_details(subtests):
+    with subtests.test("mesh identity native roundtrip and bounds"):
+        d,a,b,e,first,second = model_deck()
+        item = d.slide_details(a)["elements"][0]
+        asset = item["payload"]["asset_id"]
+        mesh = d.model_render_data(asset)
+        assert {p["id"] for p in mesh["parts"]} == {first,second}
+        assert mesh["triangles"] == 24
+        assert all(abs(n) <= 1.000001 for p in mesh["parts"] for n in p["positions"])
+        reopened = SPTDocument.from_bytes(d.dumps())
+        assert reopened.model_render_data(asset) == mesh
+    with subtests.test("invalid view and camera are rejected"):
+        d,a,b,e,*_ = model_deck()
+        payload=d.slide_details(a)["elements"][0]["payload"]
+        payload["view"]["dynamic3d"]["axis"]=[0,0,0]
+        rev=d.revision
+        with pytest.raises(SPTError):
+            d.apply([dict(op="update_element",element_id=e,updates={"payload":payload})])
+        assert d.revision == rev
+        show=d.start_show()
+        with pytest.raises(SPTError):
+            show.control("model_view",target={"id":e,"zoom":float("inf")})
+        show.control("next")
+        with pytest.raises(SPTError):
+            show.control("model_view",target={"id":e,"yaw":1})
 
 
 def test_model_view_runtime_isolation_and_persistent_clock():
@@ -56,19 +71,3 @@ def test_model_view_runtime_isolation_and_persistent_clock():
     assert show.frame()["dynamic_time"] == 7
     assert d.revision == rev
     assert d.start_show(clock=lambda:now[0]).frame()["model_views"] == {}
-
-
-def test_invalid_view_and_camera_are_rejected():
-    d,a,b,e,*_ = model_deck()
-    payload=d.slide_details(a)["elements"][0]["payload"]
-    payload["view"]["dynamic3d"]["axis"]=[0,0,0]
-    rev=d.revision
-    with pytest.raises(SPTError):
-        d.apply([dict(op="update_element",element_id=e,updates={"payload":payload})])
-    assert d.revision == rev
-    show=d.start_show()
-    with pytest.raises(SPTError):
-        show.control("model_view",target={"id":e,"zoom":float("inf")})
-    show.control("next")
-    with pytest.raises(SPTError):
-        show.control("model_view",target={"id":e,"yaw":1})

@@ -89,30 +89,29 @@ def test_time_dependent_function_and_derivative(parametric):
     assert angular_velocity["status"] == "approximate"
 
 
-def test_engineering_baselines():
-    m = EngineeringAnalysis()
-    r = m.axial_stress({"value": 5, "unit": "kN"}, {"value": 100, "unit": "cm**2"})
-    assert r.value == pytest.approx(500000)
-    t = m.heat_conduction_1d({"value": 0.5, "unit": "W/(m*K)"},
-                              {"value": 10, "unit": "m**2"},
-                              {"value": 20, "unit": "K"},
-                              {"value": .25, "unit": "m"})
-    assert t.value == pytest.approx(400)
-    with pytest.raises(STEMUnitError):
-        m.axial_stress({"value": 5, "unit": "s"}, {"value": 100, "unit": "cm**2"})
-
-
-def test_beam_uses_existing_base_engine():
-    analysis = EngineeringAnalysis()
-    result = analysis.beam_response(
-        span={"value": 4, "unit": "m"},
-        load={"value": 5, "unit": "kN"},
-        second_moment={"value": 8.5e-6, "unit": "m**4"},
-        youngs_modulus={"value": 210, "unit": "GPa"},
-        support="simply_supported", load_type="point_center",
-    )
-    expected = 5000*4**3/(48*210e9*8.5e-6)
-    assert abs(result["outputs"]["max_deflection_m"]["value"]) == pytest.approx(expected, rel=1e-6)
+def test_engineering_analysis(subtests):
+    with subtests.test("engineering baselines"):
+        m = EngineeringAnalysis()
+        r = m.axial_stress({"value": 5, "unit": "kN"}, {"value": 100, "unit": "cm**2"})
+        assert r.value == pytest.approx(500000)
+        t = m.heat_conduction_1d({"value": 0.5, "unit": "W/(m*K)"},
+                                  {"value": 10, "unit": "m**2"},
+                                  {"value": 20, "unit": "K"},
+                                  {"value": .25, "unit": "m"})
+        assert t.value == pytest.approx(400)
+        with pytest.raises(STEMUnitError):
+            m.axial_stress({"value": 5, "unit": "s"}, {"value": 100, "unit": "cm**2"})
+    with subtests.test("beam uses existing base engine"):
+        analysis = EngineeringAnalysis()
+        result = analysis.beam_response(
+            span={"value": 4, "unit": "m"},
+            load={"value": 5, "unit": "kN"},
+            second_moment={"value": 8.5e-6, "unit": "m**4"},
+            youngs_modulus={"value": 210, "unit": "GPa"},
+            support="simply_supported", load_type="point_center",
+        )
+        expected = 5000*4**3/(48*210e9*8.5e-6)
+        assert abs(result["outputs"]["max_deflection_m"]["value"]) == pytest.approx(expected, rel=1e-6)
 
 
 def test_equation_no_eval():

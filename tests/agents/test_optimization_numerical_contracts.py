@@ -49,39 +49,36 @@ def test_strict_bounds_exclude_endpoints_even_with_large_tolerance(domain, inval
     assert is_feasible(problem, {"x": valid}, tolerance=1e-8)
 
 
-def test_initial_point_of_open_bounds_is_inside_domain():
-    for domain in (
-        VariableDomain.real(0, None, strict_lower=True),
-        VariableDomain.real(None, 0, strict_upper=True),
-        VariableDomain.real(0, 10, strict_lower=True, strict_upper=True),
-        VariableDomain.real(1e308, 1.7e308),
-        VariableDomain(DomainKind.INTEGER, lower=1, strict_lower=True),
-    ):
-        problem = _problem(Variable("x", domain))
-        point = initial_point(problem)
-        assert math.isfinite(point["x"])
-        assert is_feasible(problem, point, tolerance=1e-8)
-
-
-def test_semi_continuous_distance_to_disjoint_domain():
-    variable = Variable("x", VariableDomain.semi_continuous(10, 20))
-    assert domain_violation(variable, 0.0) == 0
-    assert domain_violation(variable, 2.0) == pytest.approx(2.0)
-    assert domain_violation(variable, 8.0) == pytest.approx(2.0)
-    assert domain_violation(variable, 21.0) == pytest.approx(1.0)
-    problem = _problem(variable)
-    assert is_feasible(problem, {"x": 0.0})
-    assert not is_feasible(problem, {"x": 2.0}, tolerance=0.1)
-
-
-def test_semi_integer_distance_respects_integer_lattice_and_zero_branch():
-    variable = Variable("x", VariableDomain.semi_integer(10, 20))
-    assert domain_violation(variable, 0.0) == 0
-    assert domain_violation(variable, 2.0) == pytest.approx(2.0)
-    assert domain_violation(variable, 9.4) == pytest.approx(0.6)
-    assert domain_violation(variable, 10.4) == pytest.approx(0.4)
-    assert domain_violation(variable, 10.0) == 0
-    assert domain_violation(variable, 21.0) == pytest.approx(1.0)
+def test_variable(subtests):
+    with subtests.test("initial point of open bounds is inside domain"):
+        for domain in (
+            VariableDomain.real(0, None, strict_lower=True),
+            VariableDomain.real(None, 0, strict_upper=True),
+            VariableDomain.real(0, 10, strict_lower=True, strict_upper=True),
+            VariableDomain.real(1e308, 1.7e308),
+            VariableDomain(DomainKind.INTEGER, lower=1, strict_lower=True),
+        ):
+            problem = _problem(Variable("x", domain))
+            point = initial_point(problem)
+            assert math.isfinite(point["x"])
+            assert is_feasible(problem, point, tolerance=1e-8)
+    with subtests.test("semi continuous distance to disjoint domain"):
+        variable = Variable("x", VariableDomain.semi_continuous(10, 20))
+        assert domain_violation(variable, 0.0) == 0
+        assert domain_violation(variable, 2.0) == pytest.approx(2.0)
+        assert domain_violation(variable, 8.0) == pytest.approx(2.0)
+        assert domain_violation(variable, 21.0) == pytest.approx(1.0)
+        problem = _problem(variable)
+        assert is_feasible(problem, {"x": 0.0})
+        assert not is_feasible(problem, {"x": 2.0}, tolerance=0.1)
+    with subtests.test("semi integer distance respects integer lattice and zero branch"):
+        variable = Variable("x", VariableDomain.semi_integer(10, 20))
+        assert domain_violation(variable, 0.0) == 0
+        assert domain_violation(variable, 2.0) == pytest.approx(2.0)
+        assert domain_violation(variable, 9.4) == pytest.approx(0.6)
+        assert domain_violation(variable, 10.4) == pytest.approx(0.4)
+        assert domain_violation(variable, 10.0) == 0
+        assert domain_violation(variable, 21.0) == pytest.approx(1.0)
 
 
 def test_large_multiobjective_weights_are_finite_and_normalized():

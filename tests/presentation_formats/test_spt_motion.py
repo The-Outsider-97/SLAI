@@ -51,21 +51,39 @@ def test_an_object_turns_about_its_middle_and_a_selection_about_a_point():
     assert element(doc, ONE)["transform"]["rotation"] == 0
 
 
-def test_a_locked_or_skewed_object_is_not_turned():
-    doc, slide = deck()
-    doc.apply([{"op": "update_element", "element_id": ONE, "updates": {"locked": True}}])
-    with pytest.raises(Exception, match="unlocked"):
-        doc.apply([{"op": "rotate_elements", "slide_id": slide, "element_ids": [ONE], "delta": 10}])
-
-
-def test_turned_objects_line_up_by_what_they_cover():
-    doc, slide = deck()
-    doc.apply([{"op": "rotate_elements", "slide_id": slide, "element_ids": [ONE], "delta": 90}])
-    doc.apply([{"op": "arrange_elements", "slide_id": slide, "element_ids": [ONE, TWO], "axis": "y", "mode": "start"}])
-    scene = {c["id"]: c for c in doc.compile_slide(slide, authored=True)["commands"]}
-    # Turned a quarter, the first is 60 wide and 100 tall; both now start at the same height.
-    top = lambda c: min(y for _, y in _corners(c))
-    assert top(scene[ONE]) == pytest.approx(top(scene[TWO]), abs=1e-3)
+def test_apply(subtests):
+    with subtests.test("a locked or skewed object is not turned"):
+        doc, slide = deck()
+        doc.apply([{"op": "update_element", "element_id": ONE, "updates": {"locked": True}}])
+        with pytest.raises(Exception, match="unlocked"):
+            doc.apply([{"op": "rotate_elements", "slide_id": slide, "element_ids": [ONE], "delta": 10}])
+    with subtests.test("turned objects line up by what they cover"):
+        doc, slide = deck()
+        doc.apply([{"op": "rotate_elements", "slide_id": slide, "element_ids": [ONE], "delta": 90}])
+        doc.apply([{"op": "arrange_elements", "slide_id": slide, "element_ids": [ONE, TWO], "axis": "y", "mode": "start"}])
+        scene = {c["id"]: c for c in doc.compile_slide(slide, authored=True)["commands"]}
+        # Turned a quarter, the first is 60 wide and 100 tall; both now start at the same height.
+        top = lambda c: min(y for _, y in _corners(c))
+        assert top(scene[ONE]) == pytest.approx(top(scene[TWO]), abs=1e-3)
+    with subtests.test("the turn of a path reaches the screen and extra easings play"):
+        doc, slide = deck()
+        doc.apply([{"op": "set_motion_path", "slide_id": slide, "element_id": ONE, "orient": "set",
+                    "points": [{"x": 0, "y": 0, "duration": 1, "easing": "linear", "turn": 90}]}])
+        half = {c["id"]: c for c in doc.compile_slide(slide, time_seconds=0.5, event_history=[{"kind": "click", "time": 0}])["commands"]}
+        assert half[ONE]["transform"]["rotation"] == pytest.approx(45)
+        assert middle_of(half[ONE]) == pytest.approx(middle(doc, ONE), abs=1e-3)   # turns about its middle
+        done = {c["id"]: c for c in doc.compile_slide(slide, time_seconds=2, event_history=[{"kind": "click", "time": 0}])["commands"]}
+        assert done[ONE]["transform"]["rotation"] == pytest.approx(90)
+    with subtests.test("effects take an easing and a repeat and new ones exist"):
+        doc, slide = deck()
+        doc.apply([{"op": "add_effect", "slide_id": slide, "element_id": ONE, "effect": "spring-in", "easing": "bounce-out", "repeat": 3},
+                   {"op": "add_effect", "slide_id": slide, "element_id": TWO, "effect": "tada"}])
+        first = [t for t in tracks(doc) if t["target_id"] == ONE]
+        assert {t["easing"] for t in first} == {"bounce-out"} and {t.get("repeat") for t in first} == {3}
+        reopened = SPTDocument.from_bytes(doc.dumps(), mode="write")
+        assert len(tracks(reopened)) == len(tracks(doc))
+        with pytest.raises(Exception):
+            doc.apply([{"op": "add_effect", "slide_id": slide, "element_id": ONE, "effect": "fade-in", "easing": "wobbly"}])
 
 
 def _corners(command):
@@ -95,55 +113,31 @@ def test_a_simple_path_is_stored_as_before_and_a_rich_one_keeps_its_recipe():
     assert tracks(doc) == []
 
 
-def test_every_leg_can_move_its_own_way_and_wait():
-    spec = {"points": [{"x": 100, "y": 0, "duration": 1, "easing": "linear", "wait": 2},
-                       {"x": 100, "y": 100, "duration": 1, "easing": "ease-out"}]}
-    run = spt_motion.sample(spec, CANVAS)
-    assert run["total"] == 4
-    # it gets to the first point after 1 s, stays there until 3 s, and reaches the second at 4 s
-    at = dict(run["x"])
-    assert at[0.25] == pytest.approx(100 / 960) == at[0.75] and run["y"][-1] == (1.0, 100 / 540)
-    assert dict(run["y"])[0.75] == 0
-    with pytest.raises(Exception):
-        spt_motion.validate_motion({"points": [{"x": 1, "y": 1, "duration": 1, "easing": "nope"}]})
-
-
-def test_a_curve_passes_through_its_points_and_a_turn_follows_it():
-    spec = {"points": [{"x": 200, "y": 0, "duration": 1, "easing": "linear"}, {"x": 200, "y": 200, "duration": 1, "easing": "linear"}],
-            "shape": "curve", "orient": "follow"}
-    run = spt_motion.sample(spec, CANVAS)
-    middle_x = dict(run["x"])[0.5]
-    assert middle_x * 960 == pytest.approx(200)
-    # heading starts at 0, ends facing down (90°), and never jumps
-    angles = [a for _, a in run["turn"]]
-    assert angles[0] == 0 and angles[-1] == pytest.approx(90, abs=15)
-    assert all(abs(b - a) < 30 for a, b in zip(angles, angles[1:]))
-
-
-def test_the_turn_of_a_path_reaches_the_screen_and_extra_easings_play():
-    doc, slide = deck()
-    doc.apply([{"op": "set_motion_path", "slide_id": slide, "element_id": ONE, "orient": "set",
-                "points": [{"x": 0, "y": 0, "duration": 1, "easing": "linear", "turn": 90}]}])
-    half = {c["id"]: c for c in doc.compile_slide(slide, time_seconds=0.5, event_history=[{"kind": "click", "time": 0}])["commands"]}
-    assert half[ONE]["transform"]["rotation"] == pytest.approx(45)
-    assert middle_of(half[ONE]) == pytest.approx(middle(doc, ONE), abs=1e-3)   # turns about its middle
-    done = {c["id"]: c for c in doc.compile_slide(slide, time_seconds=2, event_history=[{"kind": "click", "time": 0}])["commands"]}
-    assert done[ONE]["transform"]["rotation"] == pytest.approx(90)
+def test_sample(subtests):
+    with subtests.test("every leg can move its own way and wait"):
+        spec = {"points": [{"x": 100, "y": 0, "duration": 1, "easing": "linear", "wait": 2},
+                           {"x": 100, "y": 100, "duration": 1, "easing": "ease-out"}]}
+        run = spt_motion.sample(spec, CANVAS)
+        assert run["total"] == 4
+        # it gets to the first point after 1 s, stays there until 3 s, and reaches the second at 4 s
+        at = dict(run["x"])
+        assert at[0.25] == pytest.approx(100 / 960) == at[0.75] and run["y"][-1] == (1.0, 100 / 540)
+        assert dict(run["y"])[0.75] == 0
+        with pytest.raises(Exception):
+            spt_motion.validate_motion({"points": [{"x": 1, "y": 1, "duration": 1, "easing": "nope"}]})
+    with subtests.test("a curve passes through its points and a turn follows it"):
+        spec = {"points": [{"x": 200, "y": 0, "duration": 1, "easing": "linear"}, {"x": 200, "y": 200, "duration": 1, "easing": "linear"}],
+                "shape": "curve", "orient": "follow"}
+        run = spt_motion.sample(spec, CANVAS)
+        middle_x = dict(run["x"])[0.5]
+        assert middle_x * 960 == pytest.approx(200)
+        # heading starts at 0, ends facing down (90°), and never jumps
+        angles = [a for _, a in run["turn"]]
+        assert angles[0] == 0 and angles[-1] == pytest.approx(90, abs=15)
+        assert all(abs(b - a) < 30 for a, b in zip(angles, angles[1:]))
 
 
 def middle_of(command):
     a = radians(command["transform"]["rotation"])
     hw, hh = command["bounds"]["width"] / 2, command["bounds"]["height"] / 2
     return (command["bounds"]["x"] + hw * cos(a) - hh * sin(a), command["bounds"]["y"] + hw * sin(a) + hh * cos(a))
-
-
-def test_effects_take_an_easing_and_a_repeat_and_new_ones_exist():
-    doc, slide = deck()
-    doc.apply([{"op": "add_effect", "slide_id": slide, "element_id": ONE, "effect": "spring-in", "easing": "bounce-out", "repeat": 3},
-               {"op": "add_effect", "slide_id": slide, "element_id": TWO, "effect": "tada"}])
-    first = [t for t in tracks(doc) if t["target_id"] == ONE]
-    assert {t["easing"] for t in first} == {"bounce-out"} and {t.get("repeat") for t in first} == {3}
-    reopened = SPTDocument.from_bytes(doc.dumps(), mode="write")
-    assert len(tracks(reopened)) == len(tracks(doc))
-    with pytest.raises(Exception):
-        doc.apply([{"op": "add_effect", "slide_id": slide, "element_id": ONE, "effect": "fade-in", "easing": "wobbly"}])

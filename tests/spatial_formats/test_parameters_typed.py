@@ -19,39 +19,82 @@ def ev(expr, **variables):
 
 
 # --------------------------------------------------------------------------------------------- the report's worked formulas
-def test_door_clear_width_and_conditional_frame():
-    specs = {"width": {"type": "length", "default": 0.9}, "frame_thickness": {"type": "length", "default": 0.035},
-             "clear_width": {"type": "length", "expression": "width - 2 * frame_thickness"},
-             "frame_depth": {"type": "length", "expression": "if(width > length(1.2), length(0.08), length(0.06))"}}
-    v = evaluate_parameters(specs)
-    assert v["clear_width"] == pytest.approx(0.83) and v["frame_depth"] == 0.06
-    assert evaluate_parameters(specs, {"width": 1.5})["frame_depth"] == 0.08
-
-
-def test_roof_rise_adaptive_panels_and_visibility():
-    specs = {"horizontal_run": {"type": "length", "default": 4.0}, "roof_pitch": {"type": "angle", "default": math.radians(30)},
-             "roof_rise": {"type": "length", "expression": "horizontal_run * sin(roof_pitch) / cos(roof_pitch)"},
-             "facade_width": {"type": "length", "default": 12.0}, "joint_width": {"type": "length", "default": 0.02},
-             "panel_count": {"type": "integer", "default": 8},
-             "panel_width": {"type": "length", "expression": "(facade_width - (panel_count - 1) * joint_width) / panel_count"},
-             "show_intermediate_support": {"type": "boolean", "expression": "panel_count > 2"}}
-    v = evaluate_parameters(specs)
-    assert v["roof_rise"] == pytest.approx(4.0 * math.tan(math.radians(30)))
-    assert v["panel_width"] == pytest.approx(1.4825)               # the report's 8-panel example (equation 8)
-    assert v["show_intermediate_support"] is True
-    assert evaluate_parameters(specs, {"panel_count": 2})["show_intermediate_support"] is False
-
-
-def test_second_moment_of_area_is_dimensionally_checked():
-    specs = {"b": {"type": "length", "default": 0.2}, "h": {"type": "length", "default": 0.4},
-             "I": {"type": "second_moment", "expression": "b * h ** 3 / 12"},
-             "A": {"type": "area", "expression": "b * h"}}
-    v = evaluate_parameters(specs)
-    assert v["I"] == pytest.approx(0.2 * 0.4 ** 3 / 12) and v["A"] == pytest.approx(0.08)
-    bad = dict(specs, I={"type": "area", "expression": "b * h ** 3 / 12"})
-    with pytest.raises(ValidationError, match="dimension mismatch") as exc:
-        evaluate_parameters(bad)
-    assert exc.value.context["parameter"] == "I" and exc.value.context["expected"] == "area" and exc.value.context["actual"] == "second_moment"
+def test_evaluate_parameters(subtests):
+    with subtests.test("door clear width and conditional frame"):
+        specs = {"width": {"type": "length", "default": 0.9}, "frame_thickness": {"type": "length", "default": 0.035},
+                 "clear_width": {"type": "length", "expression": "width - 2 * frame_thickness"},
+                 "frame_depth": {"type": "length", "expression": "if(width > length(1.2), length(0.08), length(0.06))"}}
+        v = evaluate_parameters(specs)
+        assert v["clear_width"] == pytest.approx(0.83) and v["frame_depth"] == 0.06
+        assert evaluate_parameters(specs, {"width": 1.5})["frame_depth"] == 0.08
+    with subtests.test("roof rise adaptive panels and visibility"):
+        specs = {"horizontal_run": {"type": "length", "default": 4.0}, "roof_pitch": {"type": "angle", "default": math.radians(30)},
+                 "roof_rise": {"type": "length", "expression": "horizontal_run * sin(roof_pitch) / cos(roof_pitch)"},
+                 "facade_width": {"type": "length", "default": 12.0}, "joint_width": {"type": "length", "default": 0.02},
+                 "panel_count": {"type": "integer", "default": 8},
+                 "panel_width": {"type": "length", "expression": "(facade_width - (panel_count - 1) * joint_width) / panel_count"},
+                 "show_intermediate_support": {"type": "boolean", "expression": "panel_count > 2"}}
+        v = evaluate_parameters(specs)
+        assert v["roof_rise"] == pytest.approx(4.0 * math.tan(math.radians(30)))
+        assert v["panel_width"] == pytest.approx(1.4825)               # the report's 8-panel example (equation 8)
+        assert v["show_intermediate_support"] is True
+        assert evaluate_parameters(specs, {"panel_count": 2})["show_intermediate_support"] is False
+    with subtests.test("second moment of area is dimensionally checked"):
+        specs = {"b": {"type": "length", "default": 0.2}, "h": {"type": "length", "default": 0.4},
+                 "I": {"type": "second_moment", "expression": "b * h ** 3 / 12"},
+                 "A": {"type": "area", "expression": "b * h"}}
+        v = evaluate_parameters(specs)
+        assert v["I"] == pytest.approx(0.2 * 0.4 ** 3 / 12) and v["A"] == pytest.approx(0.08)
+        bad = dict(specs, I={"type": "area", "expression": "b * h ** 3 / 12"})
+        with pytest.raises(ValidationError, match="dimension mismatch") as exc:
+            evaluate_parameters(bad)
+        assert exc.value.context["parameter"] == "I" and exc.value.context["expected"] == "area" and exc.value.context["actual"] == "second_moment"
+    with subtests.test("constants are not dependencies but a parameter may shadow them"):
+        assert expression_dependencies("2 * pi * r") == {"r"}
+        specs = {"pi": {"type": "number", "default": 3.0}, "x": {"type": "number", "expression": "pi * 2"}}
+        assert evaluate_parameters(specs)["x"] == 6.0
+        assert ParameterGraph(specs).order == ("pi", "x")
+    with subtests.test("a parameter may share a name with a function"):
+        specs = {"area": {"type": "area", "default": 2.0}, "length": {"type": "length", "default": 3.0},
+                 "double": {"type": "area", "expression": "area * 2"}, "side": {"type": "length", "expression": "sqrt(area) + length(0)"}}
+        assert evaluate_parameters(specs)["double"] == 4.0
+    with subtests.test("engineering quantities combine dimensionally"):
+        specs = {"F": {"type": "force", "default": 5000.0}, "A": {"type": "area", "default": 0.01},
+                 "sigma": {"type": "pressure", "expression": "F / A"}, "m": {"type": "mass", "default": 10.0},
+                 "g": {"type": "acceleration", "default": 9.81}, "W": {"type": "force", "expression": "m * g"},
+                 "E": {"type": "energy", "expression": "W * length(2)"}, "t": {"type": "time", "default": 4.0},
+                 "P": {"type": "power", "expression": "E / t"}, "rho": {"type": "density", "expression": "m / volume(0.5)"}}
+        v = evaluate_parameters(specs)
+        assert v["sigma"] == pytest.approx(5e5) and v["W"] == pytest.approx(98.1) and v["P"] == pytest.approx(49.05) and v["rho"] == pytest.approx(20.0)
+        with pytest.raises(ValidationError, match="dimension"):
+            evaluate_parameters(dict(specs, sigma={"type": "force", "expression": "F / A"}))
+        with pytest.raises(ValidationError, match="incompatible"):
+            evaluate_parameters(dict(specs, bad={"type": "force", "expression": "F + m"}))
+    with subtests.test("absolute and differential temperature are different quantities"):
+        specs = {"T1": {"type": "temperature", "default": 293.15}, "T2": {"type": "temperature", "default": 283.15},
+                 "dT": {"type": "temperature_difference", "expression": "T1 - T2"},
+                 "T3": {"type": "temperature", "expression": "T1 + dT"},
+                 "warm": {"type": "boolean", "expression": "T1 > T2"}}
+        v = evaluate_parameters(specs)
+        assert v["dT"] == pytest.approx(10.0) and v["T3"] == pytest.approx(303.15) and v["warm"] is True
+        for bad in ("T1 + T2", "2 * T1", "T1 / 2", "-T1", "abs(T1)", "T1 * dT"):
+            with pytest.raises(ValidationError):
+                evaluate_parameters(dict(specs, x={"type": "temperature", "expression": bad}))
+        with pytest.raises(ValidationError):
+            evaluate_parameters(dict(specs, x={"type": "temperature_difference", "expression": "T1 + dT"}))   # kind mismatch
+        with pytest.raises(ValidationError):
+            ev("t > d", t=Quantity(300.0, (0, 0, 0, 0, 1), True), d=Quantity(5.0, (0, 0, 0, 0, 1)))
+    with subtests.test("errors name the parameter and formula"):
+        specs = {"w": {"type": "length", "default": 1.0}, "z": {"type": "number", "default": 0.0}, "q": {"type": "length", "expression": "w / z"}}
+        with pytest.raises(ValidationError, match=r"division by zero \(parameter 'q' = w / z\)") as exc:
+            evaluate_parameters(specs)
+        assert exc.value.context["parameter"] == "q" and exc.value.context["expression"] == "w / z"
+        with pytest.raises(ValidationError, match="unknown expression dependencies: nope") as exc:
+            evaluate_parameters({"a": {"type": "number", "expression": "nope + 1"}})
+        assert exc.value.context["unknown"] == ["nope"]
+        with pytest.raises(ValidationError, match="outside bounds") as exc:
+            evaluate_parameters({"a": {"type": "length", "default": 5.0, "max": 2.0}})
+        assert exc.value.context["parameter"] == "a" and exc.value.context["max"] == 2.0
 
 
 # ----------------------------------------------------------------------------------------------------------- new functions
@@ -72,13 +115,28 @@ def test_ceil_floor_use_a_tolerance_so_exact_quotients_survive():
     assert ev("floor(2.5)").value == 2.0 and ev("ceil(2.5)").value == 3.0
 
 
-def test_rounding_keeps_units_and_steps_must_match():
-    q = ev("round(w, step)", w=Quantity(1.234, L), step=Quantity(0.05, L))
-    assert q.dimension == L and q.value == pytest.approx(1.25)
-    with pytest.raises(ValidationError, match="incompatible"):
-        ev("round(w, 0.5)", w=Quantity(1.0, L))
-    with pytest.raises(ValidationError, match="step"):
-        ev("round(1, 0)")
+def test_quantity(subtests):
+    with subtests.test("rounding keeps units and steps must match"):
+        q = ev("round(w, step)", w=Quantity(1.234, L), step=Quantity(0.05, L))
+        assert q.dimension == L and q.value == pytest.approx(1.25)
+        with pytest.raises(ValidationError, match="incompatible"):
+            ev("round(w, 0.5)", w=Quantity(1.0, L))
+        with pytest.raises(ValidationError, match="step"):
+            ev("round(1, 0)")
+    with subtests.test("trig and log need the right dimensions"):
+        with pytest.raises(ValidationError):
+            ev("sin(w)", w=Quantity(1.0, L))
+        with pytest.raises(ValidationError):
+            ev("ln(w)", w=Quantity(2.0, L))
+        assert ev("atan2(y, x)", y=Quantity(1.0, L), x=Quantity(1.0, L)).dimension == (0, 1, 0, 0, 0)
+        assert dimension_name(ev("asin(0.5)").dimension) == "angle"
+    with subtests.test("boolean equality and logic"):
+        assert ev("a == b", a=Quantity(True), b=Quantity(True)).value is True
+        assert ev("a != b", a=Quantity(True), b=Quantity(False)).value is True
+        with pytest.raises(ValidationError):
+            ev("a < b", a=Quantity(True), b=Quantity(False))
+        with pytest.raises(ValidationError):
+            ev("a == 1", a=Quantity(True))
 
 
 @pytest.mark.parametrize("expr", ["asin(2)", "acos(-1.5)", "ln(0)", "ln(-1)", "log10(0)", "exp(100)", "mod(1, 0)", "1 // 0", "atan2(0, 0)",
@@ -88,66 +146,7 @@ def test_domain_errors_are_rejected_not_defaulted(expr):
         ev(expr)
 
 
-def test_trig_and_log_need_the_right_dimensions():
-    with pytest.raises(ValidationError):
-        ev("sin(w)", w=Quantity(1.0, L))
-    with pytest.raises(ValidationError):
-        ev("ln(w)", w=Quantity(2.0, L))
-    assert ev("atan2(y, x)", y=Quantity(1.0, L), x=Quantity(1.0, L)).dimension == (0, 1, 0, 0, 0)
-    assert dimension_name(ev("asin(0.5)").dimension) == "angle"
-
-
-def test_boolean_equality_and_logic():
-    assert ev("a == b", a=Quantity(True), b=Quantity(True)).value is True
-    assert ev("a != b", a=Quantity(True), b=Quantity(False)).value is True
-    with pytest.raises(ValidationError):
-        ev("a < b", a=Quantity(True), b=Quantity(False))
-    with pytest.raises(ValidationError):
-        ev("a == 1", a=Quantity(True))
-
-
-def test_constants_are_not_dependencies_but_a_parameter_may_shadow_them():
-    assert expression_dependencies("2 * pi * r") == {"r"}
-    specs = {"pi": {"type": "number", "default": 3.0}, "x": {"type": "number", "expression": "pi * 2"}}
-    assert evaluate_parameters(specs)["x"] == 6.0
-    assert ParameterGraph(specs).order == ("pi", "x")
-
-
-def test_a_parameter_may_share_a_name_with_a_function():
-    specs = {"area": {"type": "area", "default": 2.0}, "length": {"type": "length", "default": 3.0},
-             "double": {"type": "area", "expression": "area * 2"}, "side": {"type": "length", "expression": "sqrt(area) + length(0)"}}
-    assert evaluate_parameters(specs)["double"] == 4.0
-
-
 # ------------------------------------------------------------------------------------------------------ physical quantities
-def test_engineering_quantities_combine_dimensionally():
-    specs = {"F": {"type": "force", "default": 5000.0}, "A": {"type": "area", "default": 0.01},
-             "sigma": {"type": "pressure", "expression": "F / A"}, "m": {"type": "mass", "default": 10.0},
-             "g": {"type": "acceleration", "default": 9.81}, "W": {"type": "force", "expression": "m * g"},
-             "E": {"type": "energy", "expression": "W * length(2)"}, "t": {"type": "time", "default": 4.0},
-             "P": {"type": "power", "expression": "E / t"}, "rho": {"type": "density", "expression": "m / volume(0.5)"}}
-    v = evaluate_parameters(specs)
-    assert v["sigma"] == pytest.approx(5e5) and v["W"] == pytest.approx(98.1) and v["P"] == pytest.approx(49.05) and v["rho"] == pytest.approx(20.0)
-    with pytest.raises(ValidationError, match="dimension"):
-        evaluate_parameters(dict(specs, sigma={"type": "force", "expression": "F / A"}))
-    with pytest.raises(ValidationError, match="incompatible"):
-        evaluate_parameters(dict(specs, bad={"type": "force", "expression": "F + m"}))
-
-
-def test_absolute_and_differential_temperature_are_different_quantities():
-    specs = {"T1": {"type": "temperature", "default": 293.15}, "T2": {"type": "temperature", "default": 283.15},
-             "dT": {"type": "temperature_difference", "expression": "T1 - T2"},
-             "T3": {"type": "temperature", "expression": "T1 + dT"},
-             "warm": {"type": "boolean", "expression": "T1 > T2"}}
-    v = evaluate_parameters(specs)
-    assert v["dT"] == pytest.approx(10.0) and v["T3"] == pytest.approx(303.15) and v["warm"] is True
-    for bad in ("T1 + T2", "2 * T1", "T1 / 2", "-T1", "abs(T1)", "T1 * dT"):
-        with pytest.raises(ValidationError):
-            evaluate_parameters(dict(specs, x={"type": "temperature", "expression": bad}))
-    with pytest.raises(ValidationError):
-        evaluate_parameters(dict(specs, x={"type": "temperature_difference", "expression": "T1 + dT"}))   # kind mismatch
-    with pytest.raises(ValidationError):
-        ev("t > d", t=Quantity(300.0, (0, 0, 0, 0, 1), True), d=Quantity(5.0, (0, 0, 0, 0, 1)))
 
 
 def test_unit_conversion_goes_through_one_controlled_interface():
@@ -188,36 +187,24 @@ def test_data_kinds_are_validated_not_arithmetic():
 
 
 # ----------------------------------------------------------------------------------------------- diagnostics name the parameter
-def test_errors_name_the_parameter_and_formula():
-    specs = {"w": {"type": "length", "default": 1.0}, "z": {"type": "number", "default": 0.0}, "q": {"type": "length", "expression": "w / z"}}
-    with pytest.raises(ValidationError, match=r"division by zero \(parameter 'q' = w / z\)") as exc:
-        evaluate_parameters(specs)
-    assert exc.value.context["parameter"] == "q" and exc.value.context["expression"] == "w / z"
-    with pytest.raises(ValidationError, match="unknown expression dependencies: nope") as exc:
-        evaluate_parameters({"a": {"type": "number", "expression": "nope + 1"}})
-    assert exc.value.context["unknown"] == ["nope"]
-    with pytest.raises(ValidationError, match="outside bounds") as exc:
-        evaluate_parameters({"a": {"type": "length", "default": 5.0, "max": 2.0}})
-    assert exc.value.context["parameter"] == "a" and exc.value.context["max"] == 2.0
 
 
-def test_cycle_path_is_reported_with_its_participants():
-    specs = {"width": {"type": "length", "expression": "height"}, "height": {"type": "length", "expression": "depth"},
-             "depth": {"type": "length", "expression": "width"}, "other": {"type": "length", "default": 1.0}}
-    with pytest.raises(ValidationError, match="cyclic parameter dependencies: depth -> width -> height -> depth|cyclic parameter dependencies") as exc:
-        evaluate_parameters(specs)
-    cycle = exc.value.context["cycle"]
-    assert cycle[0] == cycle[-1] and set(cycle) == {"width", "height", "depth"}
-    with pytest.raises(ValidationError, match="cyclic") as exc:
-        evaluate_parameters({"a": {"type": "number", "expression": "a + 1"}})
-    assert exc.value.context["cycle"] == ["a", "a"]
-
-
-def test_complexity_limits_still_apply():
-    with pytest.raises(ResourceLimitError):
-        evaluate_parameters({"a": {"type": "number", "expression": "+".join(["1"] * 200)}})
-    with pytest.raises(ValidationError, match="too long|length"):
-        ev("1" + "+1" * 300)
+def test_evaluate_parameters_2(subtests):
+    with subtests.test("cycle path is reported with its participants"):
+        specs = {"width": {"type": "length", "expression": "height"}, "height": {"type": "length", "expression": "depth"},
+                 "depth": {"type": "length", "expression": "width"}, "other": {"type": "length", "default": 1.0}}
+        with pytest.raises(ValidationError, match="cyclic parameter dependencies: depth -> width -> height -> depth|cyclic parameter dependencies") as exc:
+            evaluate_parameters(specs)
+        cycle = exc.value.context["cycle"]
+        assert cycle[0] == cycle[-1] and set(cycle) == {"width", "height", "depth"}
+        with pytest.raises(ValidationError, match="cyclic") as exc:
+            evaluate_parameters({"a": {"type": "number", "expression": "a + 1"}})
+        assert exc.value.context["cycle"] == ["a", "a"]
+    with subtests.test("complexity limits still apply"):
+        with pytest.raises(ResourceLimitError):
+            evaluate_parameters({"a": {"type": "number", "expression": "+".join(["1"] * 200)}})
+        with pytest.raises(ValidationError, match="too long|length"):
+            ev("1" + "+1" * 300)
 
 
 # ---------------------------------------------------------------------------------------------------------------- the graph

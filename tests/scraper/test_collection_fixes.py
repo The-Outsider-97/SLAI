@@ -45,77 +45,71 @@ OAI = (b'<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/"><GetRecord><recor
 
 
 class ScannedArticles(unittest.TestCase):
-    def test_ocr_text_is_extracted(self):
-        got = ex.extract_xml(OAI)
-        self.assertEqual((got.title, got.text), ("Teeth", "The enamel organ is formed."))
-
-    def test_scanned_article_is_read_from_ncbi(self):
-        client = Stub(("fullTextXML", SCANNED), ("/api/oai/", OAI))
-        conn = PMC({"ncbi_off_peak_only": False})
-        self.assertEqual(conn.fetch(client, cand("pmc:PMC6951674")), OAI)
-        self.assertIn("pubmedcentral.nih.gov:6951674&metadataPrefix=pmc", client.urls[-1])
-
-    def test_peak_hours_defer_the_item(self):
-        conn = PMC()
-        conn.clock = lambda: utc(2026, 12, 10, 15, 0)  # Thursday 10:00 Eastern
-        with self.assertRaises(Deferred) as caught:
-            conn.fetch(Stub(("fullTextXML", SCANNED)), cand())
-        self.assertEqual(caught.exception.delay, 11 * 3600)
-
-    def test_normal_article_needs_one_request(self):
-        client = Stub(("fullTextXML", b"<article><body><p>Text</p></body></article>"))
-        PMC().fetch(client, cand())
-        self.assertEqual(len(client.urls), 1)
-
-    def test_record_without_text_is_unavailable(self):
-        conn = PMC({"ncbi_off_peak_only": False})
-        with self.assertRaises(FetchError) as caught:
-            conn.fetch(Stub(("fullTextXML", SCANNED), ("/api/oai/", b"<OAI-PMH><error/></OAI-PMH>")), cand())
-        self.assertEqual(caught.exception.status, 404)
-
-    def test_peak_window(self):
-        self.assertEqual(ncbi_peak_wait(utc(2026, 12, 11, 2, 0)), 0)    # Thursday 21:00 Eastern
-        self.assertEqual(ncbi_peak_wait(utc(2026, 12, 12, 15, 0)), 0)   # Saturday
-        self.assertEqual(ncbi_peak_wait(utc(2026, 12, 10, 10, 0)), 16 * 3600)  # winter: 05:00 Eastern
-        self.assertEqual(ncbi_peak_wait(utc(2026, 7, 9, 9, 0)), 16 * 3600)     # summer: 05:00 Eastern
+    def test_scanned_articles(self):
+        with self.subTest("ocr text is extracted"):
+            got = ex.extract_xml(OAI)
+            self.assertEqual((got.title, got.text), ("Teeth", "The enamel organ is formed."))
+        with self.subTest("scanned article is read from ncbi"):
+            client = Stub(("fullTextXML", SCANNED), ("/api/oai/", OAI))
+            conn = PMC({"ncbi_off_peak_only": False})
+            self.assertEqual(conn.fetch(client, cand("pmc:PMC6951674")), OAI)
+            self.assertIn("pubmedcentral.nih.gov:6951674&metadataPrefix=pmc", client.urls[-1])
+        with self.subTest("peak hours defer the item"):
+            conn = PMC()
+            conn.clock = lambda: utc(2026, 12, 10, 15, 0)  # Thursday 10:00 Eastern
+            with self.assertRaises(Deferred) as caught:
+                conn.fetch(Stub(("fullTextXML", SCANNED)), cand())
+            self.assertEqual(caught.exception.delay, 11 * 3600)
+        with self.subTest("normal article needs one request"):
+            client = Stub(("fullTextXML", b"<article><body><p>Text</p></body></article>"))
+            PMC().fetch(client, cand())
+            self.assertEqual(len(client.urls), 1)
+        with self.subTest("record without text is unavailable"):
+            conn = PMC({"ncbi_off_peak_only": False})
+            with self.assertRaises(FetchError) as caught:
+                conn.fetch(Stub(("fullTextXML", SCANNED), ("/api/oai/", b"<OAI-PMH><error/></OAI-PMH>")), cand())
+            self.assertEqual(caught.exception.status, 404)
+        with self.subTest("peak window"):
+            self.assertEqual(ncbi_peak_wait(utc(2026, 12, 11, 2, 0)), 0)    # Thursday 21:00 Eastern
+            self.assertEqual(ncbi_peak_wait(utc(2026, 12, 12, 15, 0)), 0)   # Saturday
+            self.assertEqual(ncbi_peak_wait(utc(2026, 12, 10, 10, 0)), 16 * 3600)  # winter: 05:00 Eastern
+            self.assertEqual(ncbi_peak_wait(utc(2026, 7, 9, 9, 0)), 16 * 3600)     # summer: 05:00 Eastern
 
 
 class PersonalData(unittest.TestCase):
     BODY = "It was the best of times, it was the worst of times. " * 100
 
-    def test_a_few_addresses_in_a_short_paper_pass(self):
-        self.assertFalse(ex.scan(self.BODY + " a@x.org b@x.org c@x.org").reject)
-
-    def test_dense_contact_list_is_still_rejected(self):
-        r = ex.scan(self.BODY + "".join(f" person{i}@x.org" for i in range(5)))
-        self.assertTrue(r.reject)
-        self.assertIn("email=5", r.reason)
-
-    def test_author_contact_details_are_left_out(self):
-        xml = (b"<article><front><article-meta><author-notes><corresp><p>a@x.org</p></corresp></author-notes>"
-               b"</article-meta></front><body><p>Result.</p></body></article>")
-        self.assertEqual(ex.extract_xml(xml).text, "Result.")
+    def test_personal_data(self):
+        with self.subTest("a few addresses in a short paper pass"):
+            self.assertFalse(ex.scan(self.BODY + " a@x.org b@x.org c@x.org").reject)
+        with self.subTest("dense contact list is still rejected"):
+            r = ex.scan(self.BODY + "".join(f" person{i}@x.org" for i in range(5)))
+            self.assertTrue(r.reject)
+            self.assertIn("email=5", r.reason)
+        with self.subTest("author contact details are left out"):
+            xml = (b"<article><front><article-meta><author-notes><corresp><p>a@x.org</p></corresp></author-notes>"
+                   b"</article-meta></front><body><p>Result.</p></body></article>")
+            self.assertEqual(ex.extract_xml(xml).text, "Result.")
 
 
 class InternetArchivePaging(unittest.TestCase):
     PAGE = json.dumps({"items": [{"identifier": "x1", "title": "One", "possible-copyright-status": "NOT_IN_COPYRIGHT",
                                   "language": "eng"}], "cursor": "abc=="}).encode()
 
-    def test_follows_the_cursor(self):
-        client = Stub(("scrape", self.PAGE))
-        cands, nxt = InternetArchive().discover(client, "", 50)
-        self.assertEqual((cands[0].ident, cands[0].license, nxt), ("ia:x1", "public-domain", "abc=="))
-        InternetArchive().discover(client, nxt, 50)
-        self.assertIn("&cursor=abc%3D%3D", client.urls[-1])
-
-    def test_old_page_number_starts_again(self):
-        client = Stub(("scrape", self.PAGE))
-        InternetArchive().discover(client, "201", 50)
-        self.assertNotIn("cursor=", client.urls[-1])
-
-    def test_error_body_is_not_the_end(self):
-        with self.assertRaises(ValueError):
-            InternetArchive().discover(Stub(("scrape", b'{"error": "busy"}')), "", 50)
+    def test_internet_archive_paging(self):
+        with self.subTest("follows the cursor"):
+            client = Stub(("scrape", self.PAGE))
+            cands, nxt = InternetArchive().discover(client, "", 50)
+            self.assertEqual((cands[0].ident, cands[0].license, nxt), ("ia:x1", "public-domain", "abc=="))
+            InternetArchive().discover(client, nxt, 50)
+            self.assertIn("&cursor=abc%3D%3D", client.urls[-1])
+        with self.subTest("old page number starts again"):
+            client = Stub(("scrape", self.PAGE))
+            InternetArchive().discover(client, "201", 50)
+            self.assertNotIn("cursor=", client.urls[-1])
+        with self.subTest("error body is not the end"):
+            with self.assertRaises(ValueError):
+                InternetArchive().discover(Stub(("scrape", b'{"error": "busy"}')), "", 50)
 
 
 class Robots(unittest.TestCase):
@@ -134,22 +128,21 @@ class Robots(unittest.TestCase):
         c._get = fake
         return c, now
 
-    def test_failure_is_temporary(self):
-        c, now = self.client([FetchError("certificate", retryable=True), b""])
-        for _ in range(2):  # second call is inside the pause: closed, without asking again
-            with self.assertRaises(HostUnavailable):
+    def test_robots(self):
+        with self.subTest("failure is temporary"):
+            c, now = self.client([FetchError("certificate", retryable=True), b""])
+            for _ in range(2):  # second call is inside the pause: closed, without asking again
+                with self.assertRaises(HostUnavailable):
+                    c.get("https://h.org/a")
+            now[0] = 601
+            self.assertEqual(c.get("https://h.org/a").body, b"ok")
+        with self.subTest("a real disallow is still blocked"):
+            c, _ = self.client([b"User-agent: *\nDisallow: /"])
+            with self.assertRaises(Blocked):
                 c.get("https://h.org/a")
-        now[0] = 601
-        self.assertEqual(c.get("https://h.org/a").body, b"ok")
-
-    def test_a_real_disallow_is_still_blocked(self):
-        c, _ = self.client([b"User-agent: *\nDisallow: /"])
-        with self.assertRaises(Blocked):
-            c.get("https://h.org/a")
-
-    def test_http_redirect_is_upgraded(self):
-        c = HttpClient(allowed_hosts=["h.org"])
-        self.assertEqual(c._secure("http://h.org:80/a?b=1"), "https://h.org/a?b=1")
+        with self.subTest("http redirect is upgraded"):
+            c = HttpClient(allowed_hosts=["h.org"])
+            self.assertEqual(c._secure("http://h.org:80/a?b=1"), "https://h.org/a?b=1")
 
 
 class Queue(unittest.TestCase):

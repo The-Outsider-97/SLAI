@@ -43,26 +43,57 @@ LINE_BACK = {"kind": "line", "start": [10, 0], "end": [0, 0]}
 
 
 # ------------------------------------------------------------------------------------------------- hatch loops
-def test_ellipse_loop_area_bounds_and_polygon_are_exact_or_within_tolerance():
-    d = doc()
-    loop = {"kind": "ellipse", "center": [3, 2], "rx": 20, "ry": 6, "rotation": 0.5}
-    h = d.add_hatch([loop])
-    assert d.area(h) == pytest.approx(math.pi * 20 * 6, rel=1e-12)
-    g = d.get(h)["geometry"]
-    lo, hi = ann.hatch_bounds(g)
-    elo, ehi = curves.ellipse_bounds({k: v for k, v in loop.items() if k != "kind"})
-    assert (lo, hi) == (elo, ehi)
-    poly = ann.loop_polygon(loop, tolerance=1e-4)
-    for k in range(400):
-        q = curves.ellipse_point({k_: v for k_, v in loop.items() if k_ != "kind"}, math.tau * (k + 0.37) / 400)
-        assert dist_to_polyline(q, poly, closed=True) <= 1e-4 * 1.0001
-    assert abs(shoelace(poly)) == pytest.approx(math.pi * 20 * 6, rel=1e-6)
-
-
-def test_ellipse_inside_circle_is_a_hole_under_even_odd():
-    d = doc()
-    h = d.add_hatch([{"kind": "circle", "center": [0, 0], "radius": 20}, {"kind": "ellipse", "center": [0, 0], "rx": 10, "ry": 4, "rotation": 0.3}])
-    assert d.area(h) == pytest.approx(math.pi * 400 - math.pi * 40, rel=1e-12)
+def test_add_hatch(subtests):
+    with subtests.test("ellipse loop area bounds and polygon are exact or within tolerance"):
+        d = doc()
+        loop = {"kind": "ellipse", "center": [3, 2], "rx": 20, "ry": 6, "rotation": 0.5}
+        h = d.add_hatch([loop])
+        assert d.area(h) == pytest.approx(math.pi * 20 * 6, rel=1e-12)
+        g = d.get(h)["geometry"]
+        lo, hi = ann.hatch_bounds(g)
+        elo, ehi = curves.ellipse_bounds({k: v for k, v in loop.items() if k != "kind"})
+        assert (lo, hi) == (elo, ehi)
+        poly = ann.loop_polygon(loop, tolerance=1e-4)
+        for k in range(400):
+            q = curves.ellipse_point({k_: v for k_, v in loop.items() if k_ != "kind"}, math.tau * (k + 0.37) / 400)
+            assert dist_to_polyline(q, poly, closed=True) <= 1e-4 * 1.0001
+        assert abs(shoelace(poly)) == pytest.approx(math.pi * 20 * 6, rel=1e-6)
+    with subtests.test("ellipse inside circle is a hole under even odd"):
+        d = doc()
+        h = d.add_hatch([{"kind": "circle", "center": [0, 0], "radius": 20}, {"kind": "ellipse", "center": [0, 0], "rx": 10, "ry": 4, "rotation": 0.3}])
+        assert d.area(h) == pytest.approx(math.pi * 400 - math.pi * 40, rel=1e-12)
+    with subtests.test("open single spline loop and bad segments are refused"):
+        d = doc()
+        with pytest.raises(GeometryValidationError):
+            d.add_hatch([{"kind": "path", "segments": [PARABOLA]}])                    # one segment must close on itself
+        with pytest.raises(GeometryValidationError):
+            d.add_hatch([{"kind": "path", "segments": [dict(PARABOLA, weights=[1, 1, 1]), LINE_BACK]}])
+        with pytest.raises(GeometryValidationError):
+            d.add_hatch([{"kind": "path", "segments": [dict(PARABOLA, knots=[0, 0, 1, 1, 1]), LINE_BACK]}])
+        with pytest.raises(GeometryValidationError):
+            d.add_hatch([{"kind": "ellipse", "center": [0, 0], "rx": 1, "ry": 0}])
+        with pytest.raises(GeometryValidationError):
+            d.add_hatch([{"kind": "ellipse", "center": [0, 0], "rx": 1, "ry": 1, "start_angle": 0}])
+        with pytest.raises(GeometryValidationError):
+            d.add_hatch([{"kind": "path", "segments": [PARABOLA, {"kind": "line", "start": [11, 0], "end": [0, 0]}]}])   # does not join
+    with subtests.test("hatch transforms keep ellipse and spline loops exact"):
+        d = doc()
+        h = d.add_hatch([{"kind": "ellipse", "center": [1, 1], "rx": 8, "ry": 3, "rotation": 0.2}])
+        s = d.add_hatch([{"kind": "path", "segments": [PARABOLA, LINE_BACK]}])
+        before = {h: d.area(h), s: d.area(s)}
+        d.rotate([h, s], 33, about=(2, 5), degrees=True)
+        d.scale([h, s], 1.5, about=(0, 0))
+        d.move([h, s], 7, -4)
+        for i in (h, s):
+            assert d.area(i) == pytest.approx(before[i] * 1.5 ** 2, rel=1e-12)
+        loop = d.get(h)["geometry"]["boundary"][0]
+        assert (loop["kind"], loop["rx"], loop["ry"]) == ("ellipse", pytest.approx(12), pytest.approx(4.5))
+        assert d.get(s)["geometry"]["boundary"][0]["segments"][0]["knots"] == PARABOLA["knots"]
+    with subtests.test("hatch with curved boundaries is still reported as flattened in svg"):
+        d = doc()
+        d.add_hatch([{"kind": "ellipse", "center": [0, 0], "rx": 10, "ry": 4}])
+        _, report = d.to_svg()
+        assert any("curved boundaries flattened" in a for a in report.approximations)
 
 
 @pytest.mark.parametrize("order", ["spline_first", "line_first", "line_reversed", "spline_reversed"])
@@ -89,37 +120,6 @@ def test_green_area_of_a_spline_loop_matches_a_fine_polygon(degree):
     loop = d.get(h)["geometry"]["boundary"][0]
     fine = curves.flatten_spline({k: v for k, v in loop["segments"][0].items() if k != "kind"}, 1e-7)[:-1]
     assert d.area(h) == pytest.approx(abs(shoelace(fine)), rel=1e-6)
-
-
-def test_open_single_spline_loop_and_bad_segments_are_refused():
-    d = doc()
-    with pytest.raises(GeometryValidationError):
-        d.add_hatch([{"kind": "path", "segments": [PARABOLA]}])                    # one segment must close on itself
-    with pytest.raises(GeometryValidationError):
-        d.add_hatch([{"kind": "path", "segments": [dict(PARABOLA, weights=[1, 1, 1]), LINE_BACK]}])
-    with pytest.raises(GeometryValidationError):
-        d.add_hatch([{"kind": "path", "segments": [dict(PARABOLA, knots=[0, 0, 1, 1, 1]), LINE_BACK]}])
-    with pytest.raises(GeometryValidationError):
-        d.add_hatch([{"kind": "ellipse", "center": [0, 0], "rx": 1, "ry": 0}])
-    with pytest.raises(GeometryValidationError):
-        d.add_hatch([{"kind": "ellipse", "center": [0, 0], "rx": 1, "ry": 1, "start_angle": 0}])
-    with pytest.raises(GeometryValidationError):
-        d.add_hatch([{"kind": "path", "segments": [PARABOLA, {"kind": "line", "start": [11, 0], "end": [0, 0]}]}])   # does not join
-
-
-def test_hatch_transforms_keep_ellipse_and_spline_loops_exact():
-    d = doc()
-    h = d.add_hatch([{"kind": "ellipse", "center": [1, 1], "rx": 8, "ry": 3, "rotation": 0.2}])
-    s = d.add_hatch([{"kind": "path", "segments": [PARABOLA, LINE_BACK]}])
-    before = {h: d.area(h), s: d.area(s)}
-    d.rotate([h, s], 33, about=(2, 5), degrees=True)
-    d.scale([h, s], 1.5, about=(0, 0))
-    d.move([h, s], 7, -4)
-    for i in (h, s):
-        assert d.area(i) == pytest.approx(before[i] * 1.5 ** 2, rel=1e-12)
-    loop = d.get(h)["geometry"]["boundary"][0]
-    assert (loop["kind"], loop["rx"], loop["ry"]) == ("ellipse", pytest.approx(12), pytest.approx(4.5))
-    assert d.get(s)["geometry"]["boundary"][0]["segments"][0]["knots"] == PARABOLA["knots"]
 
 
 def test_hatch_can_be_made_from_ellipse_and_closed_spline_entities():
@@ -305,13 +305,6 @@ def test_flattening_is_within_tolerance_for_every_degree(degree):
         flat = curves.flatten_spline(g, tol)
         lo, hi = curves.spline_domain(g)
         assert max(dist_to_polyline(curves.spline_point(g, lo + (hi - lo) * i / 4000), flat) for i in range(4001)) <= tol * 1.0001
-
-
-def test_hatch_with_curved_boundaries_is_still_reported_as_flattened_in_svg():
-    d = doc()
-    d.add_hatch([{"kind": "ellipse", "center": [0, 0], "rx": 10, "ry": 4}])
-    _, report = d.to_svg()
-    assert any("curved boundaries flattened" in a for a in report.approximations)
 
 
 # ------------------------------------------------------------------------------------------------- DXF hatch edges

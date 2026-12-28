@@ -10,38 +10,33 @@ from src.utils.spatial_formats.sgeo.analysis import analyze_mesh, transformed_bo
 from src.utils.spatial_formats.sgeo.tessellation import tessellate
 
 
-def test_arc_bounds_are_tight():
-    arc=make_entity("arc",{"center":[0,0],"radius":2,"start_angle":0,"end_angle":pi/2})
-    lower,upper=entity_bounds(arc)
-    assert lower==pytest.approx((0,0),abs=1e-10)
-    assert upper==pytest.approx((2,2))
-    assert entity_length(arc)==pytest.approx(pi)
-
-
-def test_closed_area_measurements():
-    rect=make_entity("polyline",{"points":[[0,0],[4,0],[4,2],[0,2]],"closed":True})
-    assert enclosed_area(rect)==pytest.approx(8)
-    assert entity_length(rect)==pytest.approx(12)
-    circle=make_entity("circle",{"center":[2,3],"radius":2})
-    assert enclosed_area(circle)==pytest.approx(4*pi)
-
-
-def test_open_or_crossing_area_refused():
-    with pytest.raises(ValidationError):
-        enclosed_area(make_entity("line",{"start":[0,0],"end":[1,0]}))
-    bowtie=make_entity("polyline",{"points":[[0,0],[2,2],[0,2],[2,0]],"closed":True})
-    with pytest.raises(ValidationError):
-        enclosed_area(bowtie)
-
-
-def test_similarity_transform_retains_analytic_circle():
-    circle=make_entity("circle",{"center":[1,2],"radius":3})
-    moved=transform_entity(circle,[0,-2,10, 2,0,20, 0,0,1])
-    assert moved["geometry"]["center"]==pytest.approx([6,22])
-    assert moved["geometry"]["radius"]==pytest.approx(6)
-    assert moved["id"]!=circle["id"]
-    with pytest.raises(ValidationError):
-        transform_entity(circle,[2,0,0, 0,1,0, 0,0,1])
+def test_make_entity(subtests):
+    with subtests.test("arc bounds are tight"):
+        arc=make_entity("arc",{"center":[0,0],"radius":2,"start_angle":0,"end_angle":pi/2})
+        lower,upper=entity_bounds(arc)
+        assert lower==pytest.approx((0,0),abs=1e-10)
+        assert upper==pytest.approx((2,2))
+        assert entity_length(arc)==pytest.approx(pi)
+    with subtests.test("closed area measurements"):
+        rect=make_entity("polyline",{"points":[[0,0],[4,0],[4,2],[0,2]],"closed":True})
+        assert enclosed_area(rect)==pytest.approx(8)
+        assert entity_length(rect)==pytest.approx(12)
+        circle=make_entity("circle",{"center":[2,3],"radius":2})
+        assert enclosed_area(circle)==pytest.approx(4*pi)
+    with subtests.test("open or crossing area refused"):
+        with pytest.raises(ValidationError):
+            enclosed_area(make_entity("line",{"start":[0,0],"end":[1,0]}))
+        bowtie=make_entity("polyline",{"points":[[0,0],[2,2],[0,2],[2,0]],"closed":True})
+        with pytest.raises(ValidationError):
+            enclosed_area(bowtie)
+    with subtests.test("similarity transform retains analytic circle"):
+        circle=make_entity("circle",{"center":[1,2],"radius":3})
+        moved=transform_entity(circle,[0,-2,10, 2,0,20, 0,0,1])
+        assert moved["geometry"]["center"]==pytest.approx([6,22])
+        assert moved["geometry"]["radius"]==pytest.approx(6)
+        assert moved["id"]!=circle["id"]
+        with pytest.raises(ValidationError):
+            transform_entity(circle,[2,0,0, 0,1,0, 0,0,1])
 
 
 @pytest.mark.parametrize("primitive",[

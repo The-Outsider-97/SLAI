@@ -14,87 +14,81 @@ from applications.tools.errors import BadRequest
 
 
 class ValidationTests(unittest.TestCase):
-    def test_text(self) -> None:
-        self.assertEqual(validation.text("  Hello ", "title", 20), "Hello")
-        self.assertEqual(validation.text("  keep  ", "t", 20, empty=True), "  keep  ")
-        self.assertEqual(validation.text("", "t", 20, empty=True), "")
-        for bad in (None, 5, "", "   ", "x" * 21, "a\x00b", "line\nbreak"):
-            with self.assertRaises(BadRequest, msg=repr(bad)):
-                validation.text(bad, "title", 20)
-        self.assertEqual(validation.text("a\nb", "body", 20, multiline=True), "a\nb")
-        with self.assertRaises(BadRequest):
-            validation.text("a\x07b", "body", 20, multiline=True)
-
-    def test_instant_normalises_to_utc(self) -> None:
-        self.assertEqual(validation.instant("2026-10-27T12:00:00+02:00", "t"), "2026-10-27T10:00:00+00:00")
-        self.assertEqual(validation.instant("2026-10-27T10:00:00.000Z", "t"), "2026-10-27T10:00:00+00:00")
-        self.assertIsNone(validation.instant(None, "t", nullable=True))
-        for bad in (None, 3, "yesterday", "2026-10-27T10:00:00", "2026-13-01T00:00:00+00:00", "x" * 80):
-            with self.assertRaises(BadRequest, msg=repr(bad)):
-                validation.instant(bad, "t")
-
-    def test_stored_instants_sort_as_strings(self) -> None:
-        a = validation.instant("2026-01-01T00:30:00+01:00", "t")       # 2025-12-31T23:30 UTC
-        b = validation.instant("2026-01-01T00:00:00+00:00", "t")
-        assert a is not None and b is not None
-        self.assertLess(a, b)
-
-    def test_zone(self) -> None:
-        self.assertEqual(validation.zone("Europe/Amsterdam"), "Europe/Amsterdam")
-        self.assertEqual(validation.zone("UTC"), "UTC")
-        for bad in ("Mars/Olympus", "../etc/passwd", "/etc/localtime", "", 5):
-            with self.assertRaises(BadRequest, msg=repr(bad)):
-                validation.zone(bad)
-
-    def test_choice_does_not_let_booleans_pass_for_numbers(self) -> None:
-        self.assertEqual(validation.choice(1, (0, 1), "n"), 1)
-        with self.assertRaises(BadRequest):
-            validation.choice(True, (0, 1), "n")
-        with self.assertRaises(BadRequest):
-            validation.choice("x", ("a", "b"), "n")
-
-    def test_numbers(self) -> None:
-        self.assertEqual(validation.integer(5, "n", 1, 9), 5)
-        self.assertIsNone(validation.integer(None, "n", 1, 9, nullable=True))
-        for bad in (True, 5.0, "5", 0, 10, None):
-            with self.assertRaises(BadRequest, msg=repr(bad)):
-                validation.integer(bad, "n", 1, 9)
-        self.assertEqual(validation.number(1, "x", 0, 2), 1.0)
-        for bad in (True, float("nan"), "1", 3):
-            with self.assertRaises(BadRequest, msg=repr(bad)):
-                validation.number(bad, "x", 0, 2)
-        self.assertTrue(validation.boolean(True, "b"))
-        with self.assertRaises(BadRequest):
-            validation.boolean(1, "b")
-
-    def test_record_id_and_like(self) -> None:
-        good = validation.new_id()
-        self.assertEqual(validation.record_id(good), good)
-        for bad in ("../x", "abc", good.upper(), 5, good + "0"):
-            with self.assertRaises(BadRequest, msg=repr(bad)):
-                validation.record_id(bad)
-        self.assertEqual(validation.like_pattern("50%_\\"), "%50\\%\\_\\\\%")
+    def test_validation(self) -> None:
+        with self.subTest("text"):
+            self.assertEqual(validation.text("  Hello ", "title", 20), "Hello")
+            self.assertEqual(validation.text("  keep  ", "t", 20, empty=True), "  keep  ")
+            self.assertEqual(validation.text("", "t", 20, empty=True), "")
+            for bad in (None, 5, "", "   ", "x" * 21, "a\x00b", "line\nbreak"):
+                with self.assertRaises(BadRequest, msg=repr(bad)):
+                    validation.text(bad, "title", 20)
+            self.assertEqual(validation.text("a\nb", "body", 20, multiline=True), "a\nb")
+            with self.assertRaises(BadRequest):
+                validation.text("a\x07b", "body", 20, multiline=True)
+        with self.subTest("instant normalises to utc"):
+            self.assertEqual(validation.instant("2026-10-27T12:00:00+02:00", "t"), "2026-10-27T10:00:00+00:00")
+            self.assertEqual(validation.instant("2026-10-27T10:00:00.000Z", "t"), "2026-10-27T10:00:00+00:00")
+            self.assertIsNone(validation.instant(None, "t", nullable=True))
+            for bad in (None, 3, "yesterday", "2026-10-27T10:00:00", "2026-13-01T00:00:00+00:00", "x" * 80):
+                with self.assertRaises(BadRequest, msg=repr(bad)):
+                    validation.instant(bad, "t")
+        with self.subTest("stored instants sort as strings"):
+            a = validation.instant("2026-01-01T00:30:00+01:00", "t")       # 2025-12-31T23:30 UTC
+            b = validation.instant("2026-01-01T00:00:00+00:00", "t")
+            assert a is not None and b is not None
+            self.assertLess(a, b)
+        with self.subTest("zone"):
+            self.assertEqual(validation.zone("Europe/Amsterdam"), "Europe/Amsterdam")
+            self.assertEqual(validation.zone("UTC"), "UTC")
+            for bad in ("Mars/Olympus", "../etc/passwd", "/etc/localtime", "", 5):
+                with self.assertRaises(BadRequest, msg=repr(bad)):
+                    validation.zone(bad)
+        with self.subTest("choice does not let booleans pass for numbers"):
+            self.assertEqual(validation.choice(1, (0, 1), "n"), 1)
+            with self.assertRaises(BadRequest):
+                validation.choice(True, (0, 1), "n")
+            with self.assertRaises(BadRequest):
+                validation.choice("x", ("a", "b"), "n")
+        with self.subTest("numbers"):
+            self.assertEqual(validation.integer(5, "n", 1, 9), 5)
+            self.assertIsNone(validation.integer(None, "n", 1, 9, nullable=True))
+            for bad in (True, 5.0, "5", 0, 10, None):
+                with self.assertRaises(BadRequest, msg=repr(bad)):
+                    validation.integer(bad, "n", 1, 9)
+            self.assertEqual(validation.number(1, "x", 0, 2), 1.0)
+            for bad in (True, float("nan"), "1", 3):
+                with self.assertRaises(BadRequest, msg=repr(bad)):
+                    validation.number(bad, "x", 0, 2)
+            self.assertTrue(validation.boolean(True, "b"))
+            with self.assertRaises(BadRequest):
+                validation.boolean(1, "b")
+        with self.subTest("record id and like"):
+            good = validation.new_id()
+            self.assertEqual(validation.record_id(good), good)
+            for bad in ("../x", "abc", good.upper(), 5, good + "0"):
+                with self.assertRaises(BadRequest, msg=repr(bad)):
+                    validation.record_id(bad)
+            self.assertEqual(validation.like_pattern("50%_\\"), "%50\\%\\_\\\\%")
 
 
 class ErrorTests(unittest.TestCase):
-    def test_envelope(self) -> None:
-        err = errors.NotFound("gone", details={"id": 1}, hint="try again")
-        self.assertEqual((err.status, err.to_dict()), (404, {"code": "not_found", "message": "gone", "hint": "try again", "details": {"id": 1}}))
-
-    def test_classify_oserror(self) -> None:
-        cases = {errno.ENOSPC: "disk_full", errno.EACCES: "permission_denied", errno.EXDEV: "cross_volume", errno.ENOENT: "invalid_path",
-                 errno.EIO: "unexpected"}
-        for number, reason in cases.items():
-            self.assertEqual(errors.classify_oserror(OSError(number, "x")).reason, reason)
-        win = OSError(0, "x")
-        win.winerror = 32  # type: ignore[attr-defined]
-        self.assertEqual(errors.classify_oserror(win).reason, "locked")
-        self.assertIsInstance(errors.classify_oserror(OSError(errno.ENOSPC, "x")), OSError)
-
-    def test_classify_sqlite(self) -> None:
-        self.assertEqual(errors.classify_sqlite(sqlite3.OperationalError("database is locked")).reason, "locked")
-        self.assertEqual(errors.classify_sqlite(sqlite3.OperationalError("database or disk is full")).reason, "disk_full")
-        self.assertEqual(errors.classify_sqlite(sqlite3.DatabaseError("database disk image is malformed")).reason, "corrupt")
+    def test_error(self) -> None:
+        with self.subTest("envelope"):
+            err = errors.NotFound("gone", details={"id": 1}, hint="try again")
+            self.assertEqual((err.status, err.to_dict()), (404, {"code": "not_found", "message": "gone", "hint": "try again", "details": {"id": 1}}))
+        with self.subTest("classify oserror"):
+            cases = {errno.ENOSPC: "disk_full", errno.EACCES: "permission_denied", errno.EXDEV: "cross_volume", errno.ENOENT: "invalid_path",
+                     errno.EIO: "unexpected"}
+            for number, reason in cases.items():
+                self.assertEqual(errors.classify_oserror(OSError(number, "x")).reason, reason)
+            win = OSError(0, "x")
+            win.winerror = 32  # type: ignore[attr-defined]
+            self.assertEqual(errors.classify_oserror(win).reason, "locked")
+            self.assertIsInstance(errors.classify_oserror(OSError(errno.ENOSPC, "x")), OSError)
+        with self.subTest("classify sqlite"):
+            self.assertEqual(errors.classify_sqlite(sqlite3.OperationalError("database is locked")).reason, "locked")
+            self.assertEqual(errors.classify_sqlite(sqlite3.OperationalError("database or disk is full")).reason, "disk_full")
+            self.assertEqual(errors.classify_sqlite(sqlite3.DatabaseError("database disk image is malformed")).reason, "corrupt")
 
 
 class StorageTests(unittest.TestCase):
@@ -262,20 +256,20 @@ class ConfigDocumentTests(unittest.TestCase):
 
 
 class SlaiLinkTests(unittest.TestCase):
-    def test_finds_this_checkout_and_the_canonical_sldc(self) -> None:
-        root = slai.find_slai_root()
-        self.assertIsNotNone(root)
-        assert root is not None
-        self.assertTrue(slai.looks_like_slai_root(root))
-        slai.activate(root)
-        module = slai.sldc()
-        self.assertEqual(module.__name__, "src.utils.sldc")
-        self.assertTrue(slai.sldc_info()["available"])
-        self.assertEqual(slai.applications_dir(), root / "applications")
-        self.assertEqual(slai.shared_assets_dir(), root / "applications" / "assets")
-
-    def test_explicit_wrong_path_is_ignored_not_trusted(self) -> None:
-        self.assertNotEqual(slai.find_slai_root("/definitely/not/here"), Path("/definitely/not/here"))
+    def test_slai_link(self) -> None:
+        with self.subTest("finds this checkout and the canonical sldc"):
+            root = slai.find_slai_root()
+            self.assertIsNotNone(root)
+            assert root is not None
+            self.assertTrue(slai.looks_like_slai_root(root))
+            slai.activate(root)
+            module = slai.sldc()
+            self.assertEqual(module.__name__, "src.utils.sldc")
+            self.assertTrue(slai.sldc_info()["available"])
+            self.assertEqual(slai.applications_dir(), root / "applications")
+            self.assertEqual(slai.shared_assets_dir(), root / "applications" / "assets")
+        with self.subTest("explicit wrong path is ignored not trusted"):
+            self.assertNotEqual(slai.find_slai_root("/definitely/not/here"), Path("/definitely/not/here"))
 
 
 if __name__ == "__main__":

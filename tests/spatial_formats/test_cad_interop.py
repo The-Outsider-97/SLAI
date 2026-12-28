@@ -17,13 +17,18 @@ def test_policy_is_explicit():
         enforce_policy(Policy.ALLOW_APPROXIMATION,losses=["hierarchy"])
     assert enforce_policy(Policy.BEST_EFFORT,losses=["hierarchy"])==Policy.BEST_EFFORT
 
-def test_all_capability_contracts_return_sensible_data():
-    for module in (dxf,gltf,ifc,step):
-        cap=module.capabilities()
-        assert isinstance(cap,Capabilities)
-        assert isinstance(cap.available,bool)
-        assert isinstance(cap.entities,tuple)
-    assert not dwg.capabilities().available
+def test_capabilities(subtests):
+    with subtests.test("all capability contracts return sensible data"):
+        for module in (dxf,gltf,ifc,step):
+            cap=module.capabilities()
+            assert isinstance(cap,Capabilities)
+            assert isinstance(cap.available,bool)
+            assert isinstance(cap.entities,tuple)
+        assert not dwg.capabilities().available
+    with subtests.test("step unavailable raises typed exception"):
+        if not step.capabilities().available:
+            with pytest.raises(DependencyUnavailableError):
+                step.import_step("missing.step")
 
 def test_dwg_requires_configured_converter(tmp_path):
     with pytest.raises(DependencyUnavailableError):
@@ -84,11 +89,6 @@ def test_ifc_missing_file_or_optional_dependency(tmp_path):
     else:
         with pytest.raises(DependencyUnavailableError):
             ifc.import_ifc(tmp_path/"missing.ifc")
-
-def test_step_unavailable_raises_typed_exception():
-    if not step.capabilities().available:
-        with pytest.raises(DependencyUnavailableError):
-            step.import_step("missing.step")
 
 def test_dxf_import_rejects_missing_file_with_ezdxf(tmp_path):
     if not dxf.capabilities().available:

@@ -52,50 +52,47 @@ class _Producer(BaseReasoning):
 
 
 class RegistryTests(unittest.TestCase):
-    def test_registry_is_instance_scoped(self) -> None:
-        """register() used to write into the class-level dict, leaking into every instance."""
-        first, second = ReasoningTypes(), ReasoningTypes()
-        first.register("echo", _Echo)
-        self.assertIn("echo", first._TASK_TYPES)
-        self.assertNotIn("echo", second._TASK_TYPES)
-        self.assertNotIn("echo", ReasoningTypes._TASK_TYPES)
-
-    def test_register_rejects_non_strategies(self) -> None:
-        types = ReasoningTypes()
-        for bad_name, bad_cls in (("", _Echo), ("x", object), ("a+b", _Echo), ("y", "not-a-class")):
+    def test_registry(self) -> None:
+        # register() used to write into the class-level dict, leaking into every instance.
+        with self.subTest("registry is instance scoped"):
+            first, second = ReasoningTypes(), ReasoningTypes()
+            first.register("echo", _Echo)
+            self.assertIn("echo", first._TASK_TYPES)
+            self.assertNotIn("echo", second._TASK_TYPES)
+            self.assertNotIn("echo", ReasoningTypes._TASK_TYPES)
+        with self.subTest("register rejects non strategies"):
+            types = ReasoningTypes()
+            for bad_name, bad_cls in (("", _Echo), ("x", object), ("a+b", _Echo), ("y", "not-a-class")):
+                with self.assertRaises(ReasoningTypeError):
+                    types.register(bad_name, bad_cls)  # type: ignore[arg-type]
+        # discover_task_types() used to add 'deductive', 'inductive', 'causeandeffect', ... as new keys.
+        with self.subTest("aliases resolve without polluting registry"):
+            types = ReasoningTypes()
+            cases = {
+                "deductive": ReasoningDeductive,
+                "Cause and Effect": ReasoningCauseAndEffect,
+                "CAUSE-EFFECT": ReasoningCauseAndEffect,
+                "causal": ReasoningCauseAndEffect,
+                "abductive": ReasoningAbduction,
+            }
+            for alias, expected in cases.items():
+                self.assertIsInstance(types.create(alias), expected, alias)
+            self.assertEqual(sorted(types._TASK_TYPES), CANONICAL)
+            self.assertEqual(sorted(ReasoningTypes._TASK_TYPES), CANONICAL)
+        with self.subTest("unknown type is a typed error and does not pollute"):
+            types = ReasoningTypes()
             with self.assertRaises(ReasoningTypeError):
-                types.register(bad_name, bad_cls)  # type: ignore[arg-type]
-
-    def test_aliases_resolve_without_polluting_registry(self) -> None:
-        """discover_task_types() used to add 'deductive', 'inductive', 'causeandeffect', ... as new keys."""
-        types = ReasoningTypes()
-        cases = {
-            "deductive": ReasoningDeductive,
-            "Cause and Effect": ReasoningCauseAndEffect,
-            "CAUSE-EFFECT": ReasoningCauseAndEffect,
-            "causal": ReasoningCauseAndEffect,
-            "abductive": ReasoningAbduction,
-        }
-        for alias, expected in cases.items():
-            self.assertIsInstance(types.create(alias), expected, alias)
-        self.assertEqual(sorted(types._TASK_TYPES), CANONICAL)
-        self.assertEqual(sorted(ReasoningTypes._TASK_TYPES), CANONICAL)
-
-    def test_unknown_type_is_a_typed_error_and_does_not_pollute(self) -> None:
-        types = ReasoningTypes()
-        with self.assertRaises(ReasoningTypeError):
-            types.create("telepathy")
-        with self.assertRaises(ReasoningTypeError):
-            types.create("")
-        self.assertEqual(sorted(types._TASK_TYPES), CANONICAL)
-
-    def test_combined_expression_uses_canonical_names_and_limit(self) -> None:
-        types = ReasoningTypes()
-        self.assertEqual(types._parse_combined_types("abductive + Deductive"), ["abduction", "deduction"])
-        with self.assertRaises(ReasoningTypeError):
-            types.create("abduction+induction+deduction+cause_effect")
-        with self.assertRaises(ReasoningTypeError):
-            types.create("abduction+nonsense")
+                types.create("telepathy")
+            with self.assertRaises(ReasoningTypeError):
+                types.create("")
+            self.assertEqual(sorted(types._TASK_TYPES), CANONICAL)
+        with self.subTest("combined expression uses canonical names and limit"):
+            types = ReasoningTypes()
+            self.assertEqual(types._parse_combined_types("abductive + Deductive"), ["abduction", "deduction"])
+            with self.assertRaises(ReasoningTypeError):
+                types.create("abduction+induction+deduction+cause_effect")
+            with self.assertRaises(ReasoningTypeError):
+                types.create("abduction+nonsense")
 
     def test_normalize_result_canonicalizes_strategy_name(self) -> None:
         """normalize_result('deductive', ...) skipped every deduction extractor (conclusion/confidence None)."""

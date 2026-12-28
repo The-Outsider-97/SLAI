@@ -34,87 +34,82 @@ def band(rate, p, reps, k=4.0):
 class ErrorRateEnsembles(unittest.TestCase):
     REPS = 3000
 
-    def test_type_i_error_is_controlled_at_the_margin(self):
-        a, rng = Analyzer(settings()), np.random.default_rng(101)
-        hits = sum(a.decide(welch(rng, 40, 0.2), kind=HypothesisType.SUPERIORITY, direction="greater", delta=0.2, alpha=0.05, adjusted=False)["decision"] is Decision.SUPPORTED for _ in range(self.REPS))
-        self.assertTrue(band(hits / self.REPS, 0.05, self.REPS), hits / self.REPS)          # H0 at its boundary: rejection rate == alpha
+    def test_error_rate_ensembles(self):
+        with self.subTest("type i error is controlled at the margin"):
+            a, rng = Analyzer(settings()), np.random.default_rng(101)
+            hits = sum(a.decide(welch(rng, 40, 0.2), kind=HypothesisType.SUPERIORITY, direction="greater", delta=0.2, alpha=0.05, adjusted=False)["decision"] is Decision.SUPPORTED for _ in range(self.REPS))
+            self.assertTrue(band(hits / self.REPS, 0.05, self.REPS), hits / self.REPS)          # H0 at its boundary: rejection rate == alpha
+        with self.subTest("two sided zero effect false positive rate"):
+            a, rng = Analyzer(settings()), np.random.default_rng(102)
+            hits = sum(a.decide(welch(rng, 30, 0.0), kind=HypothesisType.TWO_SIDED, direction="two_sided", delta=0.0, alpha=0.05, adjusted=False)["decision"] is Decision.SUPPORTED for _ in range(self.REPS))
+            self.assertTrue(band(hits / self.REPS, 0.05, self.REPS), hits / self.REPS)
+        with self.subTest("power matches the noncentral t calculation"):
+            rng, n, d = np.random.default_rng(103), 64, 0.5
+            rej = sum(2 * min(i.p_greater(0.0), i.p_less(0.0)) < 0.05 for i in (welch(rng, n, d) for _ in range(self.REPS)))
+            crit, df, ncp = stats.t.ppf(0.975, 2 * n - 2), 2 * n - 2, d / math.sqrt(2 / n)
+            expected = float(stats.nct.sf(crit, df, ncp) + stats.nct.cdf(-crit, df, ncp))
+            self.assertTrue(band(rej / self.REPS, expected, self.REPS), (rej / self.REPS, expected))
+            self.assertAlmostEqual(expected, 0.80, delta=0.01)
+        with self.subTest("confidence interval coverage"):
+            rng, cover = np.random.default_rng(104), 0
+            for _ in range(self.REPS):
+                lo, hi = welch(rng, 25, 0.3, sd=2.0).ci(0.95)
+                cover += lo <= 0.3 <= hi
+            self.assertTrue(band(cover / self.REPS, 0.95, self.REPS), cover / self.REPS)
+        with self.subTest("equivalence error rate at the margin"):
+            a, rng = Analyzer(settings()), np.random.default_rng(105)
+            hits = sum(a.decide(welch(rng, 50, 0.4), kind=HypothesisType.EQUIVALENCE, direction="two_sided", delta=0.4, alpha=0.05, adjusted=False)["decision"] is Decision.EQUIVALENT for _ in range(self.REPS))
+            self.assertLessEqual(hits / self.REPS, 0.05 + 4 * math.sqrt(0.05 * 0.95 / self.REPS))   # TOST is conservative at the margin; never above alpha
+        with self.subTest("binary newcombe coverage and size"):
+            rng = np.random.default_rng(106)
+            from src.agents.experimentation.experimentation_analysis import NewcombeInference
+            cover = rej = 0
+            reps = 2000
+            for _ in range(reps):
+                x1, x2 = int(rng.binomial(80, 0.4)), int(rng.binomial(80, 0.4))
+                inf = NewcombeInference(x1, 80, x2, 80)
+                lo, hi = inf.ci(0.95)
+                cover += lo <= 0.0 <= hi
+                rej += inf.p_greater(0.0) < 0.025
+            self.assertGreaterEqual(cover / reps, 0.93)                                          # Newcombe hybrid score is slightly conservative, never anti-conservative
+            self.assertLessEqual(rej / reps, 0.025 + 4 * math.sqrt(0.025 * 0.975 / reps))
+        with self.subTest("binary sample size approximation against monte carlo power of the analysis"):
+            from src.agents.experimentation.experimentation_analysis import NewcombeInference
+            from src.agents.experimentation.modules.power_analysis import PowerAnalyzer
 
-    def test_two_sided_zero_effect_false_positive_rate(self):
-        a, rng = Analyzer(settings()), np.random.default_rng(102)
-        hits = sum(a.decide(welch(rng, 30, 0.0), kind=HypothesisType.TWO_SIDED, direction="two_sided", delta=0.0, alpha=0.05, adjusted=False)["decision"] is Decision.SUPPORTED for _ in range(self.REPS))
-        self.assertTrue(band(hits / self.REPS, 0.05, self.REPS), hits / self.REPS)
-
-    def test_power_matches_the_noncentral_t_calculation(self):
-        rng, n, d = np.random.default_rng(103), 64, 0.5
-        rej = sum(2 * min(i.p_greater(0.0), i.p_less(0.0)) < 0.05 for i in (welch(rng, n, d) for _ in range(self.REPS)))
-        crit, df, ncp = stats.t.ppf(0.975, 2 * n - 2), 2 * n - 2, d / math.sqrt(2 / n)
-        expected = float(stats.nct.sf(crit, df, ncp) + stats.nct.cdf(-crit, df, ncp))
-        self.assertTrue(band(rej / self.REPS, expected, self.REPS), (rej / self.REPS, expected))
-        self.assertAlmostEqual(expected, 0.80, delta=0.01)
-
-    def test_confidence_interval_coverage(self):
-        rng, cover = np.random.default_rng(104), 0
-        for _ in range(self.REPS):
-            lo, hi = welch(rng, 25, 0.3, sd=2.0).ci(0.95)
-            cover += lo <= 0.3 <= hi
-        self.assertTrue(band(cover / self.REPS, 0.95, self.REPS), cover / self.REPS)
-
-    def test_equivalence_error_rate_at_the_margin(self):
-        a, rng = Analyzer(settings()), np.random.default_rng(105)
-        hits = sum(a.decide(welch(rng, 50, 0.4), kind=HypothesisType.EQUIVALENCE, direction="two_sided", delta=0.4, alpha=0.05, adjusted=False)["decision"] is Decision.EQUIVALENT for _ in range(self.REPS))
-        self.assertLessEqual(hits / self.REPS, 0.05 + 4 * math.sqrt(0.05 * 0.95 / self.REPS))   # TOST is conservative at the margin; never above alpha
-
-    def test_binary_newcombe_coverage_and_size(self):
-        rng = np.random.default_rng(106)
-        from src.agents.experimentation.experimentation_analysis import NewcombeInference
-        cover = rej = 0
-        reps = 2000
-        for _ in range(reps):
-            x1, x2 = int(rng.binomial(80, 0.4)), int(rng.binomial(80, 0.4))
-            inf = NewcombeInference(x1, 80, x2, 80)
-            lo, hi = inf.ci(0.95)
-            cover += lo <= 0.0 <= hi
-            rej += inf.p_greater(0.0) < 0.025
-        self.assertGreaterEqual(cover / reps, 0.93)                                          # Newcombe hybrid score is slightly conservative, never anti-conservative
-        self.assertLessEqual(rej / reps, 0.025 + 4 * math.sqrt(0.025 * 0.975 / reps))
-
-    def test_binary_sample_size_approximation_against_monte_carlo_power_of_the_analysis(self):
-        from src.agents.experimentation.experimentation_analysis import NewcombeInference
-        from src.agents.experimentation.modules.power_analysis import PowerAnalyzer
-
-        n = PowerAnalyzer(settings()).estimate({"design": "two_arm", "outcome": "binary", "alpha": 0.05, "alternative": "two_sided", "solve": "n", "power": 0.8,
-                                                "effect": 0.1, "baseline_rate": 0.3, "variance": {"source": "historical"}})["n_per_arm"]
-        rng, reps, hits = np.random.default_rng(107), 2000, 0
-        for _ in range(reps):
-            inf = NewcombeInference(int(rng.binomial(n, 0.4)), n, int(rng.binomial(n, 0.3)), n)
-            hits += min(inf.p_greater(0.0), inf.p_less(0.0)) * 2 < 0.05
-        power = hits / reps
-        self.assertTrue(0.74 <= power <= 0.84, (n, power))        # the planning formula is an approximation; the Newcombe analysis is slightly conservative
+            n = PowerAnalyzer(settings()).estimate({"design": "two_arm", "outcome": "binary", "alpha": 0.05, "alternative": "two_sided", "solve": "n", "power": 0.8,
+                                                    "effect": 0.1, "baseline_rate": 0.3, "variance": {"source": "historical"}})["n_per_arm"]
+            rng, reps, hits = np.random.default_rng(107), 2000, 0
+            for _ in range(reps):
+                inf = NewcombeInference(int(rng.binomial(n, 0.4)), n, int(rng.binomial(n, 0.3)), n)
+                hits += min(inf.p_greater(0.0), inf.p_less(0.0)) * 2 < 0.05
+            power = hits / reps
+            self.assertTrue(0.74 <= power <= 0.84, (n, power))        # the planning formula is an approximation; the Newcombe analysis is slightly conservative
 
 
 class MultiplicityEnsembles(unittest.TestCase):
-    def test_holm_controls_fwer_and_unadjusted_testing_does_not(self):
-        rng, reps, m = np.random.default_rng(201), 3000, 5
-        raw_any = holm_any = bonf_any = 0
-        for _ in range(reps):
-            p = [2 * min(i.p_greater(0.0), i.p_less(0.0)) for i in (welch(rng, 25, 0.0) for _ in range(m))]
-            raw_any += min(p) < 0.05
-            holm_any += min(adjust_pvalues(p, "holm")) < 0.05
-            bonf_any += min(adjust_pvalues(p, "bonferroni")) < 0.05
-        raw, holm = raw_any / reps, holm_any / reps
-        self.assertGreater(raw, 0.17)                                                        # 1-(0.95)^5 = 0.226
-        self.assertLessEqual(holm, 0.05 + 4 * math.sqrt(0.05 * 0.95 / reps))
-        self.assertGreaterEqual(holm, bonf_any / reps)                                       # Holm dominates Bonferroni in power
-
-    def test_benjamini_hochberg_controls_fdr(self):
-        rng, reps, m, m1 = np.random.default_rng(202), 1000, 20, 5
-        fdp = []
-        for _ in range(reps):
-            p = [2 * min(i.p_greater(0.0), i.p_less(0.0)) for i in (welch(rng, 30, 0.0 if j >= m1 else 1.0) for j in range(m))]
-            rej = [q <= 0.05 for q in adjust_pvalues(p, "benjamini_hochberg")]
-            r = sum(rej)
-            fdp.append(sum(rej[m1:]) / r if r else 0.0)
-        self.assertLessEqual(float(np.mean(fdp)), 0.05 * (m - m1) / m + 0.015)               # E[FDP] <= q * m0/m
+    def test_multiplicity_ensembles_controls(self):
+        with self.subTest("holm controls fwer and unadjusted testing does not"):
+            rng, reps, m = np.random.default_rng(201), 3000, 5
+            raw_any = holm_any = bonf_any = 0
+            for _ in range(reps):
+                p = [2 * min(i.p_greater(0.0), i.p_less(0.0)) for i in (welch(rng, 25, 0.0) for _ in range(m))]
+                raw_any += min(p) < 0.05
+                holm_any += min(adjust_pvalues(p, "holm")) < 0.05
+                bonf_any += min(adjust_pvalues(p, "bonferroni")) < 0.05
+            raw, holm = raw_any / reps, holm_any / reps
+            self.assertGreater(raw, 0.17)                                                        # 1-(0.95)^5 = 0.226
+            self.assertLessEqual(holm, 0.05 + 4 * math.sqrt(0.05 * 0.95 / reps))
+            self.assertGreaterEqual(holm, bonf_any / reps)                                       # Holm dominates Bonferroni in power
+        with self.subTest("benjamini hochberg controls fdr"):
+            rng, reps, m, m1 = np.random.default_rng(202), 1000, 20, 5
+            fdp = []
+            for _ in range(reps):
+                p = [2 * min(i.p_greater(0.0), i.p_less(0.0)) for i in (welch(rng, 30, 0.0 if j >= m1 else 1.0) for j in range(m))]
+                rej = [q <= 0.05 for q in adjust_pvalues(p, "benjamini_hochberg")]
+                r = sum(rej)
+                fdp.append(sum(rej[m1:]) / r if r else 0.0)
+            self.assertLessEqual(float(np.mean(fdp)), 0.05 * (m - m1) / m + 0.015)               # E[FDP] <= q * m0/m
 
 
 class OptionalStoppingEnsembles(unittest.TestCase):
@@ -162,25 +157,25 @@ class PseudoreplicationEnsemble(unittest.TestCase):
                 rows.append({"unit_id": uid, "arm": arm, "index": len(rows), "values": {"y": float(u + (effect if arm == "treatment" else 0.0) + rng.normal(0, 0.5))}})
         return rows, assign
 
-    def test_repeated_rows_are_rejected_unless_aggregation_is_declared(self):
-        a, rng = Analyzer(settings()), np.random.default_rng(401)
-        rows, assign = self.rows(rng)
-        with self.assertRaises(StatisticalAssumptionError):
-            a.estimate(method="welch_t", design="two_arm", arms=ARMS, rows=rows, assignments=assign, endpoint="y", endpoint_type="continuous", policy="reject")
-
-    def test_aggregation_keeps_the_error_rate_and_pooling_rows_destroys_it(self):
-        a, rng, reps = Analyzer(settings()), np.random.default_rng(402), 600
-        agg = naive = 0
-        for _ in range(reps):
+    def test_pseudoreplication_ensemble_rows_aggregation(self):
+        with self.subTest("repeated rows are rejected unless aggregation is declared"):
+            a, rng = Analyzer(settings()), np.random.default_rng(401)
             rows, assign = self.rows(rng)
-            out = a.estimate(method="welch_t", design="two_arm", arms=ARMS, rows=rows, assignments=assign, endpoint="y", endpoint_type="continuous", policy="aggregate_mean")
-            inf = out["inference"]
-            agg += 2 * min(inf.p_greater(0.0), inf.p_less(0.0)) < 0.05
-            x = np.array([r["values"]["y"] for r in rows if r["arm"] == "control"])
-            y = np.array([r["values"]["y"] for r in rows if r["arm"] == "treatment"])
-            naive += stats.ttest_ind(y, x, equal_var=False).pvalue < 0.05                    # treating 200 rows as 200 independent units
-        self.assertTrue(band(agg / reps, 0.05, reps, k=4.5), agg / reps)
-        self.assertGreater(naive / reps, 0.4)                                                # grossly anti-conservative
+            with self.assertRaises(StatisticalAssumptionError):
+                a.estimate(method="welch_t", design="two_arm", arms=ARMS, rows=rows, assignments=assign, endpoint="y", endpoint_type="continuous", policy="reject")
+        with self.subTest("aggregation keeps the error rate and pooling rows destroys it"):
+            a, rng, reps = Analyzer(settings()), np.random.default_rng(402), 600
+            agg = naive = 0
+            for _ in range(reps):
+                rows, assign = self.rows(rng)
+                out = a.estimate(method="welch_t", design="two_arm", arms=ARMS, rows=rows, assignments=assign, endpoint="y", endpoint_type="continuous", policy="aggregate_mean")
+                inf = out["inference"]
+                agg += 2 * min(inf.p_greater(0.0), inf.p_less(0.0)) < 0.05
+                x = np.array([r["values"]["y"] for r in rows if r["arm"] == "control"])
+                y = np.array([r["values"]["y"] for r in rows if r["arm"] == "treatment"])
+                naive += stats.ttest_ind(y, x, equal_var=False).pvalue < 0.05                    # treating 200 rows as 200 independent units
+            self.assertTrue(band(agg / reps, 0.05, reps, k=4.5), agg / reps)
+            self.assertGreater(naive / reps, 0.4)                                                # grossly anti-conservative
 
 
 class EndToEndEnsembles(unittest.TestCase):

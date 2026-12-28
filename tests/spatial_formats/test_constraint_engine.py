@@ -46,75 +46,66 @@ def test_a_square_is_solved_and_its_dof_are_counted():
     assert np.allclose(r["solution"]["c"][2:], [1.0, 5.0], atol=1e-8)
 
 
-def test_a_redundant_but_consistent_constraint_is_named_and_a_conflicting_one_too():
-    ents = {"p": pt(0, 0), "q": pt(3.5, 0.4)}
-    base = [{"kind": "fixed", "refs": ["p"], "value": [0.0, 0.0]}, {"kind": "distance", "refs": ["p", "q"], "value": 4.0}]
-    r = CE.analyze(ents, base + [{"kind": "distance", "refs": ["q", "p"], "value": 4.0}])          # the same fact twice
-    assert r["status"] == "under_constrained" and r["dof"] == 1                                   # q can still swing round p...
-    assert r["redundant"] == [2] and r["conflicting"] == []                                        # ...and the repeated distance is named as redundant
-    pinned = base + [{"kind": "fixed", "refs": ["q"], "value": [4.0, 0.0]}]
-    r = CE.analyze(ents, pinned)
-    assert r["status"] == "over_constrained_consistent" and r["dof"] == 0 and r["redundant"] == [2]   # fully determined; the last constraint repeats part of what the distance already says (redundancy is read in order)
-    r = CE.analyze(ents, base + [{"kind": "distance", "refs": ["q", "p"], "value": 5.0}])          # a different fact
-    assert r["status"] == "conflicting" and r["conflicting"]
-    assert {c["index"] for c in r["constraints"] if c["status"] == "conflicting"} <= {1, 2}
-    assert not r["converged"] or r["max_residual"] > 1e-6
-
-
-def test_under_constrained_says_which_entities_are_free():
-    ents = {"p": pt(0, 0), "q": pt(3, 1), "r": pt(9, 9)}
-    r = CE.analyze(ents, [{"kind": "distance", "refs": ["p", "q"], "value": 2.0}, {"kind": "fixed", "refs": ["p"], "value": [0, 0]}])
-    assert r["status"] == "under_constrained" and r["dof"] == 1                                  # q can still swing on a circle; r is not in the system
-    assert set(r["free_entities"]) == {"q"}
-
-
-def test_the_input_is_never_changed_and_the_result_is_deterministic():
-    ents, cons = rect()
-    before = {k: list(v["coords"]) for k, v in ents.items()}
-    a = CE.analyze(ents, cons)
-    b = CE.analyze(ents, cons)
-    assert before == {k: list(v["coords"]) for k, v in ents.items()}
-    assert a["solution"] == b["solution"] and a["rank"] == b["rank"]
-
-
-def test_references_report_missing_stale_ambiguous_and_unsupported_instead_of_being_dropped():
-    ents = {"a": seg(0, 0, 1, 0, "wall"), "b": seg(0, 1, 1, 1, "wall"), "p": pt(0, 0)}
-    fp = CE.fingerprint({"kind": "point", "coords": [0, 0, 0]})                                   # made when p was a 3D point
-    cons = [{"kind": "distance", "refs": ["p", "ghost"], "value": 1},
-            {"kind": "distance", "refs": [{"entity": "p", "fingerprint": fp}, {"entity": "a", "part": "end"}], "value": 1},
-            {"kind": "parallel", "refs": [{"name": "wall"}, "a"]},
-            {"kind": "distance", "refs": ["a", "p"], "value": 1},                                   # a whole segment where a point is needed
-            {"kind": "parallel", "refs": ["a", "b"]}]
-    r = CE.analyze(ents, cons, fixed=["a"])
-    states = {u["index"]: u["state"] for u in r["unresolved"]}
-    assert states == {0: "missing", 1: "stale", 2: "ambiguous", 3: "unsupported"}
-    assert [c["index"] for c in r["constraints"]] == [4]                                           # the good one was still analysed
-
-
-def test_three_dimensions():
-    ents = {"a": {"kind": "segment", "coords": [0, 0, 0, 1, 0.1, 0.1]}, "b": {"kind": "segment", "coords": [0, 1, 0, 0.9, 1.1, 0.2]}}
-    cons = [{"kind": "parallel", "refs": ["a", "b"]}, {"kind": "distance", "refs": [{"entity": "a", "part": "start"}, {"entity": "a", "part": "end"}], "value": 2.0},
-            {"kind": "perpendicular", "refs": ["a", "b"]}]
-    r = CE.analyze(ents, cons, fixed=[])
-    assert r["status"] in ("conflicting",)                                                         # parallel and perpendicular cannot both hold
-    cons[2] = {"kind": "angle", "refs": ["a", "b"], "value": 0.0}
-    r = CE.analyze(ents, cons)
-    assert r["status"] != "conflicting" and r["converged"]
-    a, b = np.array(r["solution"]["a"]), np.array(r["solution"]["b"])
-    u, v = a[3:] - a[:3], b[3:] - b[:3]
-    assert math.isclose(np.linalg.norm(u), 2.0, abs_tol=1e-7)
-    assert np.linalg.norm(np.cross(u, v)) / (np.linalg.norm(u) * np.linalg.norm(v)) < 1e-6
-
-
-def test_bad_input_is_refused():
-    with pytest.raises(ValidationError):
-        CE.analyze({"p": {"kind": "circle", "coords": [0, 0, 1]}}, [])
-    with pytest.raises(ValidationError):
-        CE.analyze({"p": pt(0, 0)}, [{"kind": "teleport", "refs": ["p"]}])
-    with pytest.raises(ValidationError):
-        CE.analyze({"p": pt(0, 0), "q": pt(1, 1)}, [{"kind": "distance", "refs": ["p", "q"], "value": -1}])
-    with pytest.raises(ValidationError):
-        CE.analyze({"p": pt(float("nan"), 0)}, [])
+def test_analyze(subtests):
+    with subtests.test("a redundant but consistent constraint is named and a conflicting one too"):
+        ents = {"p": pt(0, 0), "q": pt(3.5, 0.4)}
+        base = [{"kind": "fixed", "refs": ["p"], "value": [0.0, 0.0]}, {"kind": "distance", "refs": ["p", "q"], "value": 4.0}]
+        r = CE.analyze(ents, base + [{"kind": "distance", "refs": ["q", "p"], "value": 4.0}])          # the same fact twice
+        assert r["status"] == "under_constrained" and r["dof"] == 1                                   # q can still swing round p...
+        assert r["redundant"] == [2] and r["conflicting"] == []                                        # ...and the repeated distance is named as redundant
+        pinned = base + [{"kind": "fixed", "refs": ["q"], "value": [4.0, 0.0]}]
+        r = CE.analyze(ents, pinned)
+        assert r["status"] == "over_constrained_consistent" and r["dof"] == 0 and r["redundant"] == [2]   # fully determined; the last constraint repeats part of what the distance already says (redundancy is read in order)
+        r = CE.analyze(ents, base + [{"kind": "distance", "refs": ["q", "p"], "value": 5.0}])          # a different fact
+        assert r["status"] == "conflicting" and r["conflicting"]
+        assert {c["index"] for c in r["constraints"] if c["status"] == "conflicting"} <= {1, 2}
+        assert not r["converged"] or r["max_residual"] > 1e-6
+    with subtests.test("under constrained says which entities are free"):
+        ents = {"p": pt(0, 0), "q": pt(3, 1), "r": pt(9, 9)}
+        r = CE.analyze(ents, [{"kind": "distance", "refs": ["p", "q"], "value": 2.0}, {"kind": "fixed", "refs": ["p"], "value": [0, 0]}])
+        assert r["status"] == "under_constrained" and r["dof"] == 1                                  # q can still swing on a circle; r is not in the system
+        assert set(r["free_entities"]) == {"q"}
+    with subtests.test("the input is never changed and the result is deterministic"):
+        ents, cons = rect()
+        before = {k: list(v["coords"]) for k, v in ents.items()}
+        a = CE.analyze(ents, cons)
+        b = CE.analyze(ents, cons)
+        assert before == {k: list(v["coords"]) for k, v in ents.items()}
+        assert a["solution"] == b["solution"] and a["rank"] == b["rank"]
+    with subtests.test("references report missing stale ambiguous and unsupported instead of being dropped"):
+        ents = {"a": seg(0, 0, 1, 0, "wall"), "b": seg(0, 1, 1, 1, "wall"), "p": pt(0, 0)}
+        fp = CE.fingerprint({"kind": "point", "coords": [0, 0, 0]})                                   # made when p was a 3D point
+        cons = [{"kind": "distance", "refs": ["p", "ghost"], "value": 1},
+                {"kind": "distance", "refs": [{"entity": "p", "fingerprint": fp}, {"entity": "a", "part": "end"}], "value": 1},
+                {"kind": "parallel", "refs": [{"name": "wall"}, "a"]},
+                {"kind": "distance", "refs": ["a", "p"], "value": 1},                                   # a whole segment where a point is needed
+                {"kind": "parallel", "refs": ["a", "b"]}]
+        r = CE.analyze(ents, cons, fixed=["a"])
+        states = {u["index"]: u["state"] for u in r["unresolved"]}
+        assert states == {0: "missing", 1: "stale", 2: "ambiguous", 3: "unsupported"}
+        assert [c["index"] for c in r["constraints"]] == [4]                                           # the good one was still analysed
+    with subtests.test("three dimensions"):
+        ents = {"a": {"kind": "segment", "coords": [0, 0, 0, 1, 0.1, 0.1]}, "b": {"kind": "segment", "coords": [0, 1, 0, 0.9, 1.1, 0.2]}}
+        cons = [{"kind": "parallel", "refs": ["a", "b"]}, {"kind": "distance", "refs": [{"entity": "a", "part": "start"}, {"entity": "a", "part": "end"}], "value": 2.0},
+                {"kind": "perpendicular", "refs": ["a", "b"]}]
+        r = CE.analyze(ents, cons, fixed=[])
+        assert r["status"] in ("conflicting",)                                                         # parallel and perpendicular cannot both hold
+        cons[2] = {"kind": "angle", "refs": ["a", "b"], "value": 0.0}
+        r = CE.analyze(ents, cons)
+        assert r["status"] != "conflicting" and r["converged"]
+        a, b = np.array(r["solution"]["a"]), np.array(r["solution"]["b"])
+        u, v = a[3:] - a[:3], b[3:] - b[:3]
+        assert math.isclose(np.linalg.norm(u), 2.0, abs_tol=1e-7)
+        assert np.linalg.norm(np.cross(u, v)) / (np.linalg.norm(u) * np.linalg.norm(v)) < 1e-6
+    with subtests.test("bad input is refused"):
+        with pytest.raises(ValidationError):
+            CE.analyze({"p": {"kind": "circle", "coords": [0, 0, 1]}}, [])
+        with pytest.raises(ValidationError):
+            CE.analyze({"p": pt(0, 0)}, [{"kind": "teleport", "refs": ["p"]}])
+        with pytest.raises(ValidationError):
+            CE.analyze({"p": pt(0, 0), "q": pt(1, 1)}, [{"kind": "distance", "refs": ["p", "q"], "value": -1}])
+        with pytest.raises(ValidationError):
+            CE.analyze({"p": pt(float("nan"), 0)}, [])
 
 
 def test_sdrw_documents_analyze_and_solve_without_scipy():

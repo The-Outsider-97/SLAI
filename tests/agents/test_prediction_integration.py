@@ -119,26 +119,26 @@ class PersistenceAndProvenanceTests(unittest.TestCase):
         with self.assertRaises(ForecastNotFoundError):
             PredictionEngine(memory_store=store).get_prediction(T, {"forecast_id": result["forecast_id"]})
 
-    def test_the_input_series_is_not_persisted(self):
-        store = SecureMemory(namespace=f"prediction-input-{id(self)}")
-        engine = PredictionEngine(memory_store=store, clock=Clock())
-        data = series()
-        data[10]["value"] = 13.579111
-        result = engine.predict(T, request(data, model="naive"))
-        record = engine.memory.load(T, result["forecast_id"])
-        self.assertNotIn("13.579111", repr(record))
+    def test_persistence_and_provenance(self):
+        with self.subTest("the input series is not persisted"):
+            store = SecureMemory(namespace=f"prediction-input-{id(self)}")
+            engine = PredictionEngine(memory_store=store, clock=Clock())
+            data = series()
+            data[10]["value"] = 13.579111
+            result = engine.predict(T, request(data, model="naive"))
+            record = engine.memory.load(T, result["forecast_id"])
+            self.assertNotIn("13.579111", repr(record))
+        with self.subTest("a failing store is reported not swallowed"):
+            class Failing(SecureMemory):
+                def add(self, *args, **kwargs):
+                    raise OSError("disk full")
 
-    def test_a_failing_store_is_reported_not_swallowed(self):
-        class Failing(SecureMemory):
-            def add(self, *args, **kwargs):
-                raise OSError("disk full")
-
-        engine = PredictionEngine(memory_store=Failing(namespace=f"prediction-fail-{id(self)}"), clock=Clock())
-        with self.assertRaises(PredictionPersistenceError):
-            engine.predict(T, request(model="naive"))
-        self.assertEqual(len(engine.memory), 0)
-        with self.assertRaises(PredictionDependencyError):
-            PredictionEngine(memory_store=object())
+            engine = PredictionEngine(memory_store=Failing(namespace=f"prediction-fail-{id(self)}"), clock=Clock())
+            with self.assertRaises(PredictionPersistenceError):
+                engine.predict(T, request(model="naive"))
+            self.assertEqual(len(engine.memory), 0)
+            with self.assertRaises(PredictionDependencyError):
+                PredictionEngine(memory_store=object())
 
     def test_events_are_recorded_by_the_real_provenance_agent(self):
         directory = tempfile.TemporaryDirectory()

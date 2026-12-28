@@ -81,46 +81,64 @@ class PowerTests(unittest.TestCase):
 
 
 class InferenceTests(unittest.TestCase):
-    def test_welch_t_matches_scipy_p_value_and_interval(self):
-        rng = np.random.default_rng(1)
-        x, y = rng.normal(0, 1, 30), rng.normal(0.8, 1.5, 40)
-        vx, vy = x.var(ddof=1) / 30, y.var(ddof=1) / 40
-        se = math.sqrt(vx + vy)
-        df = (vx + vy) ** 2 / (vx ** 2 / 29 + vy ** 2 / 39)
-        inf = TInference(float(y.mean() - x.mean()), se, df)
-        ref = stats.ttest_ind(y, x, equal_var=False)
-        self.assertAlmostEqual(2 * min(inf.p_greater(0), inf.p_less(0)), float(ref.pvalue), places=12)
-        ci = ref.confidence_interval(0.95)
-        np.testing.assert_allclose(inf.ci(0.95), (ci.low, ci.high), rtol=1e-10)
-
-    def test_newcombe_hybrid_score_matches_the_published_example(self):
-        # Newcombe (1998), Statistics in Medicine 17:873-890, Table II example 1: 56/70 vs 48/80 -> 0.2000 (0.0524, 0.3339)
-        inf = NewcombeInference(56, 70, 48, 80)
-        lo, hi = inf.ci(0.95)
-        self.assertAlmostEqual(inf.effect, 0.2, places=12)
-        self.assertAlmostEqual(lo, 0.0524, delta=6e-4)
-        self.assertAlmostEqual(hi, 0.3339, delta=6e-4)
-        # p-value by interval inversion is consistent with the interval: p < .05 one-sided iff the 90% two-sided interval excludes 0
-        self.assertLess(inf.p_greater(0.0), 0.025 + 1e-3)
-        self.assertGreater(inf.p_greater(0.0), 0.0)
-
-    def test_newcombe_stays_inside_the_unit_range_at_the_boundary(self):
-        lo, hi = NewcombeInference(0, 20, 0, 20).ci(0.95)
-        self.assertLess(lo, 0.0 + 1e-12)
-        self.assertGreater(hi, 0.0)
-        lo, hi = NewcombeInference(20, 20, 0, 20).ci(0.95)
-        self.assertLessEqual(hi, 1.0 + 1e-12)
-        self.assertGreater(lo, 0.5)
-
-    def test_mcnemar_exact_matches_binomial_test(self):
-        b, c = 17, 6
-        inf = ExactSignInference(b, c, 100)
-        ref = stats.binomtest(b, b + c, 0.5, alternative="greater").pvalue
-        self.assertAlmostEqual(inf.p_greater(0.0), ref, places=12)
-        self.assertAlmostEqual(inf.effect, 0.11, places=12)
-        with self.assertRaises(UnsupportedDesignError):
-            inf.p_greater(0.05)                                                  # an exact margin test is not offered; it is not approximated silently
-        self.assertEqual(ExactSignInference(0, 0, 40).p_greater(0.0), 1.0)
+    def test_inference(self):
+        with self.subTest("welch t matches scipy p value and interval"):
+            rng = np.random.default_rng(1)
+            x, y = rng.normal(0, 1, 30), rng.normal(0.8, 1.5, 40)
+            vx, vy = x.var(ddof=1) / 30, y.var(ddof=1) / 40
+            se = math.sqrt(vx + vy)
+            df = (vx + vy) ** 2 / (vx ** 2 / 29 + vy ** 2 / 39)
+            inf = TInference(float(y.mean() - x.mean()), se, df)
+            ref = stats.ttest_ind(y, x, equal_var=False)
+            self.assertAlmostEqual(2 * min(inf.p_greater(0), inf.p_less(0)), float(ref.pvalue), places=12)
+            ci = ref.confidence_interval(0.95)
+            np.testing.assert_allclose(inf.ci(0.95), (ci.low, ci.high), rtol=1e-10)
+        with self.subTest("newcombe hybrid score matches the published example"):
+            # Newcombe (1998), Statistics in Medicine 17:873-890, Table II example 1: 56/70 vs 48/80 -> 0.2000 (0.0524, 0.3339)
+            inf = NewcombeInference(56, 70, 48, 80)
+            lo, hi = inf.ci(0.95)
+            self.assertAlmostEqual(inf.effect, 0.2, places=12)
+            self.assertAlmostEqual(lo, 0.0524, delta=6e-4)
+            self.assertAlmostEqual(hi, 0.3339, delta=6e-4)
+            # p-value by interval inversion is consistent with the interval: p < .05 one-sided iff the 90% two-sided interval excludes 0
+            self.assertLess(inf.p_greater(0.0), 0.025 + 1e-3)
+            self.assertGreater(inf.p_greater(0.0), 0.0)
+        with self.subTest("newcombe stays inside the unit range at the boundary"):
+            lo, hi = NewcombeInference(0, 20, 0, 20).ci(0.95)
+            self.assertLess(lo, 0.0 + 1e-12)
+            self.assertGreater(hi, 0.0)
+            lo, hi = NewcombeInference(20, 20, 0, 20).ci(0.95)
+            self.assertLessEqual(hi, 1.0 + 1e-12)
+            self.assertGreater(lo, 0.5)
+        with self.subTest("mcnemar exact matches binomial test"):
+            b, c = 17, 6
+            inf = ExactSignInference(b, c, 100)
+            ref = stats.binomtest(b, b + c, 0.5, alternative="greater").pvalue
+            self.assertAlmostEqual(inf.p_greater(0.0), ref, places=12)
+            self.assertAlmostEqual(inf.effect, 0.11, places=12)
+            with self.assertRaises(UnsupportedDesignError):
+                inf.p_greater(0.05)                                                  # an exact margin test is not offered; it is not approximated silently
+            self.assertEqual(ExactSignInference(0, 0, 40).p_greater(0.0), 1.0)
+        with self.subTest("non significant results are inconclusive not null accepted"):
+            a = Analyzer(settings())
+            out = a.decide(TInference(0.01, 0.5, 30), kind=HypothesisType.SUPERIORITY, direction="greater", delta=0.2, alpha=0.05, adjusted=False)
+            self.assertEqual(out["decision"], Decision.INCONCLUSIVE)
+            self.assertNotIn("accept", " ".join(d.value for d in Decision))
+            # a precise estimate whose interval excludes the smallest meaningful effect IS evidence against a meaningful effect
+            tight = a.decide(TInference(0.01, 0.02, 500), kind=HypothesisType.SUPERIORITY, direction="greater", delta=0.2, alpha=0.05, adjusted=False)
+            self.assertEqual(tight["decision"], Decision.EVIDENCE_AGAINST_MEANINGFUL_EFFECT)
+        with self.subTest("direction less orients the effect"):
+            a = Analyzer(settings())
+            better = a.decide(TInference(-0.8, 0.1, 100), kind=HypothesisType.SUPERIORITY, direction="less", delta=0.2, alpha=0.05, adjusted=False)
+            worse = a.decide(TInference(0.8, 0.1, 100), kind=HypothesisType.SUPERIORITY, direction="less", delta=0.2, alpha=0.05, adjusted=False)
+            self.assertEqual(better["decision"], Decision.SUPPORTED)
+            self.assertNotEqual(worse["decision"], Decision.SUPPORTED)
+        with self.subTest("non inferiority uses the margin"):
+            a = Analyzer(settings())
+            ok = a.decide(TInference(-0.05, 0.05, 100), kind=HypothesisType.NON_INFERIORITY, direction="greater", delta=0.3, alpha=0.05, adjusted=False)
+            bad = a.decide(TInference(-0.25, 0.1, 100), kind=HypothesisType.NON_INFERIORITY, direction="greater", delta=0.3, alpha=0.05, adjusted=False)
+            self.assertEqual(ok["decision"], Decision.NON_INFERIOR)
+            self.assertEqual(bad["decision"], Decision.INCONCLUSIVE)
 
     def test_tost_equivalence_matches_two_one_sided_tests(self):
         a = Analyzer(settings())
@@ -138,54 +156,30 @@ class InferenceTests(unittest.TestCase):
         wide = a.decide(TInference(0.05, 0.3, 60), kind=HypothesisType.EQUIVALENCE, direction="two_sided", delta=margin, alpha=0.05, adjusted=False)
         self.assertEqual(wide["decision"], Decision.INCONCLUSIVE)
 
-    def test_non_significant_results_are_inconclusive_not_null_accepted(self):
-        a = Analyzer(settings())
-        out = a.decide(TInference(0.01, 0.5, 30), kind=HypothesisType.SUPERIORITY, direction="greater", delta=0.2, alpha=0.05, adjusted=False)
-        self.assertEqual(out["decision"], Decision.INCONCLUSIVE)
-        self.assertNotIn("accept", " ".join(d.value for d in Decision))
-        # a precise estimate whose interval excludes the smallest meaningful effect IS evidence against a meaningful effect
-        tight = a.decide(TInference(0.01, 0.02, 500), kind=HypothesisType.SUPERIORITY, direction="greater", delta=0.2, alpha=0.05, adjusted=False)
-        self.assertEqual(tight["decision"], Decision.EVIDENCE_AGAINST_MEANINGFUL_EFFECT)
-
-    def test_direction_less_orients_the_effect(self):
-        a = Analyzer(settings())
-        better = a.decide(TInference(-0.8, 0.1, 100), kind=HypothesisType.SUPERIORITY, direction="less", delta=0.2, alpha=0.05, adjusted=False)
-        worse = a.decide(TInference(0.8, 0.1, 100), kind=HypothesisType.SUPERIORITY, direction="less", delta=0.2, alpha=0.05, adjusted=False)
-        self.assertEqual(better["decision"], Decision.SUPPORTED)
-        self.assertNotEqual(worse["decision"], Decision.SUPPORTED)
-
-    def test_non_inferiority_uses_the_margin(self):
-        a = Analyzer(settings())
-        ok = a.decide(TInference(-0.05, 0.05, 100), kind=HypothesisType.NON_INFERIORITY, direction="greater", delta=0.3, alpha=0.05, adjusted=False)
-        bad = a.decide(TInference(-0.25, 0.1, 100), kind=HypothesisType.NON_INFERIORITY, direction="greater", delta=0.3, alpha=0.05, adjusted=False)
-        self.assertEqual(ok["decision"], Decision.NON_INFERIOR)
-        self.assertEqual(bad["decision"], Decision.INCONCLUSIVE)
-
 
 class MultiplicityTests(unittest.TestCase):
     P = [0.01, 0.04, 0.03, 0.005]
 
-    def test_adjustments_match_hand_computation(self):
-        self.assertEqual(adjust_pvalues(self.P, "bonferroni"), [0.04, 0.16, 0.12, 0.02])
-        np.testing.assert_allclose(adjust_pvalues(self.P, "holm"), [0.03, 0.06, 0.06, 0.02], atol=1e-12)
-        np.testing.assert_allclose(adjust_pvalues(self.P, "benjamini_hochberg"), [0.02, 0.04, 0.04, 0.02], atol=1e-12)
-
-    def test_adjusted_p_values_never_decrease_and_are_capped(self):
-        rng = np.random.default_rng(3)
-        for _ in range(200):
-            p = list(rng.random(7) ** 3)
-            for method in ("holm", "bonferroni", "benjamini_hochberg"):
-                adj = adjust_pvalues(p, method)
-                self.assertTrue(all(a >= q - 1e-15 for a, q in zip(adj, p)))
-                self.assertTrue(all(0.0 <= a <= 1.0 for a in adj))
-            h = adjust_pvalues(p, "holm")
-            order = np.argsort(p)
-            self.assertTrue(all(h[order[i]] <= h[order[i + 1]] + 1e-15 for i in range(6)))     # monotone in the raw ordering
-            self.assertTrue(all(hh <= b + 1e-12 for hh, b in zip(h, adjust_pvalues(p, "bonferroni"))))  # Holm dominates Bonferroni
-
-    def test_unknown_method_is_rejected(self):
-        with self.assertRaises(UnsupportedDesignError):
-            adjust_pvalues([0.1], "sidak_magic")
+    def test_multiplicity(self):
+        with self.subTest("adjustments match hand computation"):
+            self.assertEqual(adjust_pvalues(self.P, "bonferroni"), [0.04, 0.16, 0.12, 0.02])
+            np.testing.assert_allclose(adjust_pvalues(self.P, "holm"), [0.03, 0.06, 0.06, 0.02], atol=1e-12)
+            np.testing.assert_allclose(adjust_pvalues(self.P, "benjamini_hochberg"), [0.02, 0.04, 0.04, 0.02], atol=1e-12)
+        with self.subTest("adjusted p values never decrease and are capped"):
+            rng = np.random.default_rng(3)
+            for _ in range(200):
+                p = list(rng.random(7) ** 3)
+                for method in ("holm", "bonferroni", "benjamini_hochberg"):
+                    adj = adjust_pvalues(p, method)
+                    self.assertTrue(all(a >= q - 1e-15 for a, q in zip(adj, p)))
+                    self.assertTrue(all(0.0 <= a <= 1.0 for a in adj))
+                h = adjust_pvalues(p, "holm")
+                order = np.argsort(p)
+                self.assertTrue(all(h[order[i]] <= h[order[i + 1]] + 1e-15 for i in range(6)))     # monotone in the raw ordering
+                self.assertTrue(all(hh <= b + 1e-12 for hh, b in zip(h, adjust_pvalues(p, "bonferroni"))))  # Holm dominates Bonferroni
+        with self.subTest("unknown method is rejected"):
+            with self.assertRaises(UnsupportedDesignError):
+                adjust_pvalues([0.1], "sidak_magic")
 
 
 class FactorialTests(unittest.TestCase):
@@ -213,35 +207,34 @@ class FactorialTests(unittest.TestCase):
         self.assertAlmostEqual(eff["A:B"].effect, 1.0, delta=0.1)
         self.assertEqual(out["info"]["residual_df"], 24 - 7)
 
-    def test_fractional_resolution_and_aliasing(self):
-        d = DesignEngine(settings())
-        four = d.parse({"type": "factorial", "factors": [{"name": n, "levels": ["lo", "hi"]} for n in "ABCD"], "generators": ["D=ABC"], "replicates": 2})
-        self.assertEqual(d.resolution(four.factorial), 4)
-        al = d.aliasing(four.factorial)
-        self.assertEqual(al["defining_relation"], ["ABCD"])
-        pairs = {a["effect"]: a["aliased_with"] for a in al["alias_sets"]}
-        self.assertEqual(pairs["A:B"], ["C:D"])
-        five = d.parse({"type": "factorial", "factors": [{"name": n, "levels": ["lo", "hi"]} for n in "ABCDE"], "generators": ["D=AB", "E=AC"], "replicates": 2})
-        self.assertEqual(d.resolution(five.factorial), 3)
-        self.assertEqual(len(five.arms), 8)
-
-    def test_orthogonal_balanced_columns(self):
-        d = DesignEngine(settings())
-        spec = d.parse({"type": "factorial", "factors": [{"name": n, "levels": ["lo", "hi"]} for n in "ABCD"], "replicates": 2})
-        m = d.coded_matrix(spec.factorial)
-        np.testing.assert_allclose(m.T @ m, 16 * np.eye(4), atol=1e-12)
-        self.assertTrue(np.allclose(m.sum(axis=0), 0))
-
-    def test_invalid_factorials_are_rejected(self):
-        d = DesignEngine(settings())
-        for bad in ({"type": "factorial", "factors": [{"name": "A", "levels": ["lo", "hi"]}]},                         # one factor
-                    {"type": "factorial", "factors": [{"name": "A", "levels": ["x", "x"]}, {"name": "B", "levels": ["lo", "hi"]}]},
-                    {"type": "factorial", "factors": [{"name": n, "levels": ["lo", "hi"]} for n in "ABC"], "generators": ["C=AB", "B=AC", "A=BC"]}):
-            with self.assertRaises(Exception):
-                d.parse(bad)
-        for name in ("response_surface", "latin_hypercube", "central_composite"):
-            with self.assertRaises(ExperimentationValidationError):                # unknown design types are rejected, never approximated
-                d.parse({"type": name})
+    def test_factorial(self):
+        with self.subTest("fractional resolution and aliasing"):
+            d = DesignEngine(settings())
+            four = d.parse({"type": "factorial", "factors": [{"name": n, "levels": ["lo", "hi"]} for n in "ABCD"], "generators": ["D=ABC"], "replicates": 2})
+            self.assertEqual(d.resolution(four.factorial), 4)
+            al = d.aliasing(four.factorial)
+            self.assertEqual(al["defining_relation"], ["ABCD"])
+            pairs = {a["effect"]: a["aliased_with"] for a in al["alias_sets"]}
+            self.assertEqual(pairs["A:B"], ["C:D"])
+            five = d.parse({"type": "factorial", "factors": [{"name": n, "levels": ["lo", "hi"]} for n in "ABCDE"], "generators": ["D=AB", "E=AC"], "replicates": 2})
+            self.assertEqual(d.resolution(five.factorial), 3)
+            self.assertEqual(len(five.arms), 8)
+        with self.subTest("orthogonal balanced columns"):
+            d = DesignEngine(settings())
+            spec = d.parse({"type": "factorial", "factors": [{"name": n, "levels": ["lo", "hi"]} for n in "ABCD"], "replicates": 2})
+            m = d.coded_matrix(spec.factorial)
+            np.testing.assert_allclose(m.T @ m, 16 * np.eye(4), atol=1e-12)
+            self.assertTrue(np.allclose(m.sum(axis=0), 0))
+        with self.subTest("invalid factorials are rejected"):
+            d = DesignEngine(settings())
+            for bad in ({"type": "factorial", "factors": [{"name": "A", "levels": ["lo", "hi"]}]},                         # one factor
+                        {"type": "factorial", "factors": [{"name": "A", "levels": ["x", "x"]}, {"name": "B", "levels": ["lo", "hi"]}]},
+                        {"type": "factorial", "factors": [{"name": n, "levels": ["lo", "hi"]} for n in "ABC"], "generators": ["C=AB", "B=AC", "A=BC"]}):
+                with self.assertRaises(Exception):
+                    d.parse(bad)
+            for name in ("response_surface", "latin_hypercube", "central_composite"):
+                with self.assertRaises(ExperimentationValidationError):                # unknown design types are rejected, never approximated
+                    d.parse({"type": name})
 
 
 class SequentialTests(unittest.TestCase):
@@ -276,32 +269,30 @@ class SequentialTests(unittest.TestCase):
 
 
 class InformationGainTests(unittest.TestCase):
-    def test_normal_mean_closed_form(self):
-        for prior_sd, noise_sd, n in ((1.0, 1.0, 1), (2.0, 0.5, 10), (0.3, 3.0, 400)):
-            self.assertAlmostEqual(normal_mean_eig(prior_sd, noise_sd, n), 0.5 * math.log(1 + n * prior_sd ** 2 / noise_sd ** 2), places=12)
-
-    def test_beta_bernoulli_matches_brute_force(self):
-        a, b, n = 2.0, 3.0, 12
-        prior = stats.beta(a, b)
-        total = 0.0
-        for k in range(n + 1):
-            pred = math.comb(n, k) * math.exp(math.lgamma(a + k) + math.lgamma(b + n - k) - math.lgamma(a + b + n) - (math.lgamma(a) + math.lgamma(b) - math.lgamma(a + b)))
-            post = stats.beta(a + k, b + n - k)
-            grid = np.linspace(1e-9, 1 - 1e-9, 400001)
-            kl = _trapezoid(post.pdf(grid) * (np.log(post.pdf(grid)) - np.log(prior.pdf(grid))), grid)
-            total += pred * kl
-        self.assertAlmostEqual(beta_bernoulli_eig(a, b, n), total, places=4)
-
-    def test_discrete_noiseless_and_uninformative_channels(self):
-        self.assertAlmostEqual(discrete_eig([0.5, 0.5], [[1, 0], [0, 1]], 1e-12), math.log(2), places=9)      # perfect observation
-        self.assertAlmostEqual(discrete_eig([0.5, 0.5], [[0.5, 0.5], [0.5, 0.5]], 1e-12), 0.0, places=9)      # uninformative
-        bsc = discrete_eig([0.5, 0.5], [[0.9, 0.1], [0.1, 0.9]], 1e-12)
-        self.assertAlmostEqual(bsc, math.log(2) + 0.9 * math.log(0.9) + 0.1 * math.log(0.1), places=9)         # I(X;Y) of a binary symmetric channel
-
-    def test_eig_is_nonnegative_and_monotone_in_sample_size(self):
-        vals = [beta_bernoulli_eig(1, 1, n) for n in (1, 5, 20, 80)]
-        self.assertTrue(all(v >= 0 for v in vals))
-        self.assertEqual(vals, sorted(vals))
+    def test_information_gain(self):
+        with self.subTest("normal mean closed form"):
+            for prior_sd, noise_sd, n in ((1.0, 1.0, 1), (2.0, 0.5, 10), (0.3, 3.0, 400)):
+                self.assertAlmostEqual(normal_mean_eig(prior_sd, noise_sd, n), 0.5 * math.log(1 + n * prior_sd ** 2 / noise_sd ** 2), places=12)
+        with self.subTest("beta bernoulli matches brute force"):
+            a, b, n = 2.0, 3.0, 12
+            prior = stats.beta(a, b)
+            total = 0.0
+            for k in range(n + 1):
+                pred = math.comb(n, k) * math.exp(math.lgamma(a + k) + math.lgamma(b + n - k) - math.lgamma(a + b + n) - (math.lgamma(a) + math.lgamma(b) - math.lgamma(a + b)))
+                post = stats.beta(a + k, b + n - k)
+                grid = np.linspace(1e-9, 1 - 1e-9, 400001)
+                kl = _trapezoid(post.pdf(grid) * (np.log(post.pdf(grid)) - np.log(prior.pdf(grid))), grid)
+                total += pred * kl
+            self.assertAlmostEqual(beta_bernoulli_eig(a, b, n), total, places=4)
+        with self.subTest("discrete noiseless and uninformative channels"):
+            self.assertAlmostEqual(discrete_eig([0.5, 0.5], [[1, 0], [0, 1]], 1e-12), math.log(2), places=9)      # perfect observation
+            self.assertAlmostEqual(discrete_eig([0.5, 0.5], [[0.5, 0.5], [0.5, 0.5]], 1e-12), 0.0, places=9)      # uninformative
+            bsc = discrete_eig([0.5, 0.5], [[0.9, 0.1], [0.1, 0.9]], 1e-12)
+            self.assertAlmostEqual(bsc, math.log(2) + 0.9 * math.log(0.9) + 0.1 * math.log(0.1), places=9)         # I(X;Y) of a binary symmetric channel
+        with self.subTest("eig is nonnegative and monotone in sample size"):
+            vals = [beta_bernoulli_eig(1, 1, n) for n in (1, 5, 20, 80)]
+            self.assertTrue(all(v >= 0 for v in vals))
+            self.assertEqual(vals, sorted(vals))
 
 
 class SynthesisTests(unittest.TestCase):
@@ -321,24 +312,24 @@ class SynthesisTests(unittest.TestCase):
         self.assertAlmostEqual(out["random_effects"]["estimate"], float(np.sum(wr * eff) / wr.sum()), places=12)
         self.assertTrue(any(f["code"] == "heterogeneity" for f in out["findings"]))
 
-    def test_two_studies_get_no_random_effects_and_incomparable_studies_fail_closed(self):
-        r = ReplicationEngine(settings())
-        two = r.synthesize([{"id": "a", "effect": 0.4, "standard_error": 0.1, "estimand_digest": "E"}, {"id": "b", "effect": 0.45, "standard_error": 0.1, "estimand_digest": "E"}])
-        self.assertIsNone(two["random_effects"])
-        with self.assertRaises(StatisticalAssumptionError):
-            r.synthesize([{"id": "a", "effect": 0.4, "standard_error": 0.1, "estimand_digest": "E1"}, {"id": "b", "effect": 0.45, "standard_error": 0.1, "estimand_digest": "E2"}])
-        with self.assertRaises(StatisticalAssumptionError):
-            r.synthesize([{"id": "a", "effect": 0.4, "standard_error": 0.1, "estimand_digest": "E", "unit_ids": ["u1"]}, {"id": "b", "effect": 0.45, "standard_error": 0.1, "estimand_digest": "E", "unit_ids": ["u1"]}])
-
-    def test_replication_comparison_criteria(self):
-        r = ReplicationEngine(settings())
-        orig = {"id": "o", "effect": 0.5, "standard_error": 0.1, "estimand_digest": "E"}
-        self.assertEqual(r.compare(orig, {"id": "r", "effect": 0.42, "standard_error": 0.08, "estimand_digest": "E"})["verdict"], "consistent")
-        self.assertEqual(r.compare(orig, {"id": "r", "effect": -0.2, "standard_error": 0.1, "estimand_digest": "E"})["verdict"], "contradicts")
-        self.assertEqual(r.compare(orig, {"id": "r", "effect": 0.05, "standard_error": 0.05, "estimand_digest": "E"})["verdict"], "inconsistent_magnitude")
-        self.assertEqual(r.compare(orig, {"id": "r", "effect": 0.2, "standard_error": 0.3, "estimand_digest": "E"})["verdict"], "consistent_but_imprecise")
-        with self.assertRaises(StatisticalAssumptionError):
-            r.compare(orig, {"id": "r", "effect": 0.4, "standard_error": 0.1, "estimand_digest": "OTHER"})
+    def test_synthesis(self):
+        with self.subTest("two studies get no random effects and incomparable studies fail closed"):
+            r = ReplicationEngine(settings())
+            two = r.synthesize([{"id": "a", "effect": 0.4, "standard_error": 0.1, "estimand_digest": "E"}, {"id": "b", "effect": 0.45, "standard_error": 0.1, "estimand_digest": "E"}])
+            self.assertIsNone(two["random_effects"])
+            with self.assertRaises(StatisticalAssumptionError):
+                r.synthesize([{"id": "a", "effect": 0.4, "standard_error": 0.1, "estimand_digest": "E1"}, {"id": "b", "effect": 0.45, "standard_error": 0.1, "estimand_digest": "E2"}])
+            with self.assertRaises(StatisticalAssumptionError):
+                r.synthesize([{"id": "a", "effect": 0.4, "standard_error": 0.1, "estimand_digest": "E", "unit_ids": ["u1"]}, {"id": "b", "effect": 0.45, "standard_error": 0.1, "estimand_digest": "E", "unit_ids": ["u1"]}])
+        with self.subTest("replication comparison criteria"):
+            r = ReplicationEngine(settings())
+            orig = {"id": "o", "effect": 0.5, "standard_error": 0.1, "estimand_digest": "E"}
+            self.assertEqual(r.compare(orig, {"id": "r", "effect": 0.42, "standard_error": 0.08, "estimand_digest": "E"})["verdict"], "consistent")
+            self.assertEqual(r.compare(orig, {"id": "r", "effect": -0.2, "standard_error": 0.1, "estimand_digest": "E"})["verdict"], "contradicts")
+            self.assertEqual(r.compare(orig, {"id": "r", "effect": 0.05, "standard_error": 0.05, "estimand_digest": "E"})["verdict"], "inconsistent_magnitude")
+            self.assertEqual(r.compare(orig, {"id": "r", "effect": 0.2, "standard_error": 0.3, "estimand_digest": "E"})["verdict"], "consistent_but_imprecise")
+            with self.assertRaises(StatisticalAssumptionError):
+                r.compare(orig, {"id": "r", "effect": 0.4, "standard_error": 0.1, "estimand_digest": "OTHER"})
 
 
 if __name__ == "__main__":

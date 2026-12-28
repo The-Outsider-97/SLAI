@@ -43,44 +43,54 @@ def test_boolean_box_volumes_and_manifold_edges(op, volume):
     assert all(count == 2 for count in counts.values())
 
 
-def test_empty_and_unsupported_box_booleans():
-    distant = {"kind": "box", "center": [10, 0, 0], "size": [1, 1, 1]}
-    assert boolean_boxes(BOX_A, distant, "intersection") is None
-    assert boolean_boxes(BOX_A, BOX_A, "difference") is None
-    with pytest.raises(UnsupportedFeatureError):
-        boolean_boxes({"kind": "sphere", "center": [0, 0, 0], "radius": 1}, BOX_A, "union")
-    edge_touch = {"kind": "box", "center": [2, 2, 0], "size": [2, 2, 2]}
-    with pytest.raises(UnsupportedFeatureError, match="non-manifold"):
-        boolean_boxes(BOX_A, edge_touch, "union")
+def test_boolean_boxes(subtests):
+    with subtests.test("empty and unsupported box booleans"):
+        distant = {"kind": "box", "center": [10, 0, 0], "size": [1, 1, 1]}
+        assert boolean_boxes(BOX_A, distant, "intersection") is None
+        assert boolean_boxes(BOX_A, BOX_A, "difference") is None
+        with pytest.raises(UnsupportedFeatureError):
+            boolean_boxes({"kind": "sphere", "center": [0, 0, 0], "radius": 1}, BOX_A, "union")
+        edge_touch = {"kind": "box", "center": [2, 2, 0], "size": [2, 2, 2]}
+        with pytest.raises(UnsupportedFeatureError, match="non-manifold"):
+            boolean_boxes(BOX_A, edge_touch, "union")
+    with subtests.test("document box boolean atomic and transforms"):
+        doc = SceneDocument.new()
+        a = doc.add_box(size=[2, 2, 2], position=(3, 0, 0))
+        b = doc.add_box(size=[2, 2, 2], position=(4, 0, 0))
+        rev = doc.revision
+        created = doc.boolean_boxes(a, b, "difference", name="rectilinear cut")
+        assert doc.revision == rev + 1
+        assert _volume(doc.get(created)["geometry"]) == pytest.approx(4)
+        original = doc.as_dict()
+        doc.set_transform(b, from_axis_angle((0, 0, 1), 0.2))
+        with pytest.raises(UnsupportedFeatureError):
+            doc.boolean_boxes(a, b, "union")
+        assert len(doc.as_dict()["objects"]) == len(original["objects"])
 
 
-def test_document_box_boolean_atomic_and_transforms():
-    doc = SceneDocument.new()
-    a = doc.add_box(size=[2, 2, 2], position=(3, 0, 0))
-    b = doc.add_box(size=[2, 2, 2], position=(4, 0, 0))
-    rev = doc.revision
-    created = doc.boolean_boxes(a, b, "difference", name="rectilinear cut")
-    assert doc.revision == rev + 1
-    assert _volume(doc.get(created)["geometry"]) == pytest.approx(4)
-    original = doc.as_dict()
-    doc.set_transform(b, from_axis_angle((0, 0, 1), 0.2))
-    with pytest.raises(UnsupportedFeatureError):
-        doc.boolean_boxes(a, b, "union")
-    assert len(doc.as_dict()["objects"]) == len(original["objects"])
-
-
-def test_mitered_box_offset_and_collapse_rollback():
-    doc = SceneDocument.new()
-    oid = doc.add_box(size=[2, 3, 4])
-    new_id = doc.offset_box_faces(oid, 0.5)
-    assert doc.get(new_id)["geometry"]["size"] == pytest.approx([3, 4, 5])
-    assert doc.get(oid)["geometry"]["size"] == [2, 3, 4]
-    previous = doc.as_dict()
-    with pytest.raises(ValidationError, match="collapses"):
-        doc.offset_box_faces(oid, -1)
-    assert doc.as_dict() == previous
-    with pytest.raises(UnsupportedFeatureError):
-        offset_box_faces({"kind": "sphere", "center": [0, 0, 0], "radius": 1}, 0.2)
+def test_new(subtests):
+    with subtests.test("mitered box offset and collapse rollback"):
+        doc = SceneDocument.new()
+        oid = doc.add_box(size=[2, 3, 4])
+        new_id = doc.offset_box_faces(oid, 0.5)
+        assert doc.get(new_id)["geometry"]["size"] == pytest.approx([3, 4, 5])
+        assert doc.get(oid)["geometry"]["size"] == [2, 3, 4]
+        previous = doc.as_dict()
+        with pytest.raises(ValidationError, match="collapses"):
+            doc.offset_box_faces(oid, -1)
+        assert doc.as_dict() == previous
+        with pytest.raises(UnsupportedFeatureError):
+            offset_box_faces({"kind": "sphere", "center": [0, 0, 0], "radius": 1}, 0.2)
+    with subtests.test("temporal narrow phase uses existing primitive collision engine"):
+        doc = SceneDocument.new()
+        a = doc.add_box(size=[1, 1, 1])
+        b = doc.add_box(size=[1, 1, 1], position=(3, 0, 0))
+        doc.set_animation(_animation(b, values=((0, [0, 0, 0]), (2, [-3, 0, 0]))))
+        queries = TemporalSpatialQueries(doc)
+        assert queries.collision_at(a, b, 0).classification == "verified_separation"
+        assert queries.collision_at(a, b, 2).classification == "verified_collision"
+        sphere = doc.add_sphere(0.5, position=(0, 0, 0))
+        assert queries.collision_at(a, sphere, 0).classification == "verified_collision"
 
 
 def test_rectilinear_boolean_randomized_volume_against_independent_analytic_formula():
@@ -175,18 +185,6 @@ def test_parameter_rotation_visibility_and_temporal_classification():
     assert all(item.classification == "potential_overlap" for item in queries.find_intersections_at(2))
     doc.set_animation(_animation(b, prop="visibility", values=((0, True), (2, False))))
     assert b not in doc.evaluate(2).ids()
-
-
-def test_temporal_narrow_phase_uses_existing_primitive_collision_engine():
-    doc = SceneDocument.new()
-    a = doc.add_box(size=[1, 1, 1])
-    b = doc.add_box(size=[1, 1, 1], position=(3, 0, 0))
-    doc.set_animation(_animation(b, values=((0, [0, 0, 0]), (2, [-3, 0, 0]))))
-    queries = TemporalSpatialQueries(doc)
-    assert queries.collision_at(a, b, 0).classification == "verified_separation"
-    assert queries.collision_at(a, b, 2).classification == "verified_collision"
-    sphere = doc.add_sphere(0.5, position=(0, 0, 0))
-    assert queries.collision_at(a, sphere, 0).classification == "verified_collision"
 
 
 def test_animated_family_parameter_regeneration():

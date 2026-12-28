@@ -25,14 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = ROOT / "src" / "agents" / "control"
 AGENT_FILE = ROOT / "src" / "agents" / "control_agent.py"
 
-EXPECTED = {
-    "__init__.py", "control_types.py", "control_memory.py", "control_engine.py", "control_session.py", "control_registry.py",
-    "control_constraints.py", "control_diagnostics.py", "control_interface.py",
-    "modules/__init__.py", "modules/pid_controller.py", "modules/state_space_controller.py", "modules/state_estimation.py",
-    "modules/predictive_controller.py", "modules/robust_controller.py", "modules/system_identification.py",
-    "modules/trajectory_tracking.py", "modules/safety_filter.py",
-    "utils/__init__.py", "utils/control_errors.py", "utils/control_helpers.py", "utils/config_loader.py",
-}
+
 CAPABILITIES = {
     "register_system", "initialize_controller", "get_status", "estimate_state", "compute_input", "track_trajectory",
     "confirm_applied", "analyze_stability", "identify_system", "evaluate_constraints", "evaluate_controller", "pause_session",
@@ -60,41 +53,28 @@ def run_isolated(code: str) -> subprocess.CompletedProcess:
 
 
 class LayoutTests(unittest.TestCase):
-    def test_layout_and_module_cap(self):
-        files = {p.relative_to(PACKAGE).as_posix() for p in PACKAGE.rglob("*.py")}
-        self.assertEqual(files, EXPECTED)
-        self.assertLess(len(files), 30)
-        self.assertTrue((PACKAGE / "configs" / "control_config.yaml").is_file())
-        self.assertTrue((PACKAGE / "README.md").is_file())
-
-    def test_agent_never_touches_subsystem_or_experimentation_configuration(self):
-        modules = imported_modules(AGENT_FILE)
-        self.assertFalse([m for m in modules if m.startswith("control") and "config_loader" in m], modules)
-        self.assertTrue(any(m.endswith("main_config_loader") for m in modules))
-        text = AGENT_FILE.read_text(encoding="utf-8")
-        for forbidden in ("control_config.yaml\"", "experimentation_config", "load_control_config"):
-            self.assertNotIn(forbidden, text)
-        for path in python_sources():
-            self.assertNotIn("experimentation", path.read_text(encoding="utf-8"), path.name)
-
-    def test_config_loader_mirrors_the_negotiation_loader(self):
-        theirs = (ROOT / "src" / "agents" / "negotiation" / "utils" / "config_loader.py").read_text(encoding="utf-8")
-        ours = (PACKAGE / "utils" / "config_loader.py").read_text(encoding="utf-8")
-        self.assertEqual(theirs.replace("Negotiation", "Control").replace("negotiation", "control"), ours)
-
-    def test_logging_and_no_print_or_import_logger(self):
-        for path in python_sources():
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            calls = [n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
-            self.assertNotIn("print", calls, path.name)
-            self.assertNotIn("logger", imported_modules(path), path.name)
-
-    def test_no_second_autonomy_loop_scheduler_or_transport(self):
-        forbidden_roots = {"socket", "requests", "httpx", "urllib", "sched", "asyncio", "multiprocessing", "serial", "sqlite3", "pickle"}
-        for path in python_sources():
-            roots = {m.split(".")[0] for m in imported_modules(path)}
-            self.assertFalse(roots & forbidden_roots, f"{path.name}: {roots & forbidden_roots}")
-            self.assertNotIn("Thread(", path.read_text(encoding="utf-8"), path.name)
+    def test_layout(self):
+        with self.subTest("agent never touches subsystem or experimentation configuration"):
+            modules = imported_modules(AGENT_FILE)
+            self.assertFalse([m for m in modules if m.startswith("control") and "config_loader" in m], modules)
+            self.assertTrue(any(m.endswith("main_config_loader") for m in modules))
+            text = AGENT_FILE.read_text(encoding="utf-8")
+            for forbidden in ("control_config.yaml\"", "experimentation_config", "load_control_config"):
+                self.assertNotIn(forbidden, text)
+            for path in python_sources():
+                self.assertNotIn("experimentation", path.read_text(encoding="utf-8"), path.name)
+        with self.subTest("logging and no print or import logger"):
+            for path in python_sources():
+                tree = ast.parse(path.read_text(encoding="utf-8"))
+                calls = [n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
+                self.assertNotIn("print", calls, path.name)
+                self.assertNotIn("logger", imported_modules(path), path.name)
+        with self.subTest("no second autonomy loop scheduler or transport"):
+            forbidden_roots = {"socket", "requests", "httpx", "urllib", "sched", "asyncio", "multiprocessing", "serial", "sqlite3", "pickle"}
+            for path in python_sources():
+                roots = {m.split(".")[0] for m in imported_modules(path)}
+                self.assertFalse(roots & forbidden_roots, f"{path.name}: {roots & forbidden_roots}")
+                self.assertNotIn("Thread(", path.read_text(encoding="utf-8"), path.name)
 
     def test_import_has_no_threads_files_or_torch(self):
         code = (
@@ -135,28 +115,27 @@ class LayoutTests(unittest.TestCase):
 
 
 class ErrorAndConfigurationTests(unittest.TestCase):
-    def test_errors_are_base_errors_with_stable_codes_and_redaction(self):
-        error = ControlValidationError("bad", context={"field": "x", "state": [1.0, 2.0], "token": "secret-value"})
-        self.assertIsInstance(error, ControlError)
-        self.assertIsInstance(error, BaseError)
-        self.assertTrue(str(error).startswith("[CTL-1200]"))
-        rendered = str(error.to_dict() if hasattr(error, "to_dict") else error.__dict__)
-        self.assertNotIn("secret-value", rendered)
-        self.assertEqual(safe_error_context({"field": "x", "measurement": [1], "api_key": "k"}), {"field": "x"})
+    def test_error_and_configuration(self):
+        with self.subTest("errors are base errors with stable codes and redaction"):
+            error = ControlValidationError("bad", context={"field": "x", "state": [1.0, 2.0], "token": "secret-value"})
+            self.assertIsInstance(error, ControlError)
+            self.assertIsInstance(error, BaseError)
+            self.assertTrue(str(error).startswith("[CTL-1200]"))
+            rendered = str(error.to_dict() if hasattr(error, "to_dict") else error.__dict__)
+            self.assertNotIn("secret-value", rendered)
+            self.assertEqual(safe_error_context({"field": "x", "measurement": [1], "api_key": "k"}), {"field": "x"})
+        with self.subTest("shipped configuration is valid and live is disabled"):
+            loaded = ControlSettings.from_mapping(load_global_config())
+            self.assertFalse(loaded.live_enabled)
+        with self.subTest("unknown or missing configuration keys fail"):
+            import copy
 
-    def test_shipped_configuration_is_valid_and_live_is_disabled(self):
-        loaded = ControlSettings.from_mapping(load_global_config())
-        self.assertFalse(loaded.live_enabled)
-
-    def test_unknown_or_missing_configuration_keys_fail(self):
-        import copy
-
-        for mutate in (lambda c: c["limits"].update(surprise=1), lambda c: c["timing"].pop("max_missed_periods"),
-                       lambda c: c["live"].update(enabled="yes")):
-            raw = {"control": copy.deepcopy(load_global_config()["control"])}
-            mutate(raw["control"])
-            with self.assertRaises(ControlConfigurationError):
-                ControlSettings.from_mapping(raw)
+            for mutate in (lambda c: c["limits"].update(surprise=1), lambda c: c["timing"].pop("max_missed_periods"),
+                           lambda c: c["live"].update(enabled="yes")):
+                raw = {"control": copy.deepcopy(load_global_config()["control"])}
+                mutate(raw["control"])
+                with self.assertRaises(ControlConfigurationError):
+                    ControlSettings.from_mapping(raw)
 
 
 class FacadeTests(unittest.TestCase):

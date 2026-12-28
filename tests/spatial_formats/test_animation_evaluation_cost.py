@@ -34,25 +34,24 @@ def test_an_evaluation_validates_the_scene_twice_not_four_times(monkeypatch):
     assert len(calls) == 2, "validation of the same scene state must not be repeated by the exposed matrices and bounds"
 
 
-def test_the_exposed_matrices_and_bounds_equal_the_public_scene_queries():
-    scene = chain_scene()
-    evaluated = evaluate_scene(scene, 1.0)
-    detached = evaluated.snapshot()
-    expected_matrices = detached.world_transforms()
-    expected_bounds = detached.bounds_by_object()
-    for object_id in evaluated.ids():
-        assert evaluated.world_transform(object_id) == expected_matrices[object_id]
-    for object_id in evaluated.geometric_ids():
-        assert evaluated.world_bounds(object_id) == expected_bounds[object_id]
-    last = evaluated.ids()[-1]
-    assert evaluated.world_transform(last)[3] == pytest.approx(6.0)             # six links of 1 along x
-    assert evaluated.world_transform(last)[7] == pytest.approx(sum(range(6)) / 2)   # y offsets 0..5 at half time
-
-
-def test_the_live_scene_is_never_changed_by_an_evaluation():
-    scene = chain_scene()
-    before = scene.as_dict()
-    evaluated = evaluate_scene(scene, 1.5)
-    evaluated.snapshot().objects[0]["name"] = "changed in the copy"
-    assert scene.as_dict() == before
-    assert scene.revision == before["revision"]
+def test_snapshot_scene(subtests):
+    with subtests.test("the exposed matrices and bounds equal the public scene queries"):
+        scene = chain_scene()
+        evaluated = evaluate_scene(scene, 1.0)
+        detached = evaluated.snapshot()
+        expected_matrices = detached.world_transforms()
+        expected_bounds = detached.bounds_by_object()
+        for object_id in evaluated.ids():
+            assert evaluated.world_transform(object_id) == expected_matrices[object_id]
+        for object_id in evaluated.geometric_ids():
+            assert evaluated.world_bounds(object_id) == expected_bounds[object_id]
+        last = evaluated.ids()[-1]
+        assert evaluated.world_transform(last)[3] == pytest.approx(6.0)             # six links of 1 along x
+        assert evaluated.world_transform(last)[7] == pytest.approx(sum(range(6)) / 2)   # y offsets 0..5 at half time
+    with subtests.test("the live scene is never changed by an evaluation"):
+        scene = chain_scene()
+        before = scene.as_dict()
+        evaluated = evaluate_scene(scene, 1.5)
+        evaluated.snapshot().objects[0]["name"] = "changed in the copy"
+        assert scene.as_dict() == before
+        assert scene.revision == before["revision"]

@@ -32,17 +32,32 @@ def test_mesh_asset_serialization_and_hydration(tmp_path):
     assert loaded.objects==scene.objects
     assert loaded.objects[0]["geometry"]==loaded.objects[1]["geometry"]
 
-def test_missing_or_tampered_binary_resource_refused():
-    scene=Scene()
-    scene.add_object(geometry=MESH)
-    serialized,assets=externalize_scene(scene.as_dict())
-    with pytest.raises(IntegrityError):
-        hydrate_scene(serialized,{})
-    for key in assets:
-        tampered=dict(assets)
-        tampered[key]=b"bad"
+def test_add_object(subtests):
+    with subtests.test("missing or tampered binary resource refused"):
+        scene=Scene()
+        scene.add_object(geometry=MESH)
+        serialized,assets=externalize_scene(scene.as_dict())
         with pytest.raises(IntegrityError):
-            hydrate_scene(serialized,tampered)
+            hydrate_scene(serialized,{})
+        for key in assets:
+            tampered=dict(assets)
+            tampered[key]=b"bad"
+            with pytest.raises(IntegrityError):
+                hydrate_scene(serialized,tampered)
+    with subtests.test("scene batch rollback on invalid reparent"):
+        scene=Scene()
+        a=scene.add_object(name="A",geometry=MESH)
+        b=scene.add_object(name="B",parent=a,geometry=MESH)
+        original=scene.as_dict()
+        with pytest.raises(ValidationError):
+            apply_scene_operations(scene,[{"op":"rename","id":a,"value":"renamed"},
+                                          {"op":"reparent","id":a,"value":b}])
+        assert scene.as_dict()==original
+    with subtests.test("query broad phase only"):
+        scene=Scene()
+        oid=scene.add_object(geometry={"kind":"sphere","center":[0,0,0],"radius":1})
+        assert objects_within_bounds(scene,(-0.5,-0.5,-0.5),(0.5,0.5,0.5))==[oid]
+        assert objects_within_bounds(scene,(20,20,20),(21,21,21))==[]
 
 def test_scene_batch_commit_and_conflict():
     scene=Scene()
@@ -60,37 +75,21 @@ def test_scene_batch_commit_and_conflict():
                                expected_revision=old)
     assert scene.as_dict()==before_conflict
 
-def test_scene_batch_rollback_on_invalid_reparent():
-    scene=Scene()
-    a=scene.add_object(name="A",geometry=MESH)
-    b=scene.add_object(name="B",parent=a,geometry=MESH)
-    original=scene.as_dict()
-    with pytest.raises(ValidationError):
-        apply_scene_operations(scene,[{"op":"rename","id":a,"value":"renamed"},
-                                      {"op":"reparent","id":a,"value":b}])
-    assert scene.as_dict()==original
-
-def test_query_broad_phase_only():
-    scene=Scene()
-    oid=scene.add_object(geometry={"kind":"sphere","center":[0,0,0],"radius":1})
-    assert objects_within_bounds(scene,(-0.5,-0.5,-0.5),(0.5,0.5,0.5))==[oid]
-    assert objects_within_bounds(scene,(20,20,20),(21,21,21))==[]
-
-def test_geometric_constraints_residuals():
-    a=make_entity("line",{"start":[0,0],"end":[3,0]})
-    b=make_entity("line",{"start":[0,0],"end":[0,2]})
-    p=make_entity("point",{"position":[0,0]})
-    q=make_entity("point",{"position":[3,4]})
-    result=check_constraints([a,b,p,q],[
-        {"kind":"perpendicular","entities":[a["id"],b["id"]]},
-        {"kind":"horizontal","entities":[a["id"]]},
-        {"kind":"distance","entities":[p["id"],q["id"]],"value":5},
-        {"kind":"equal_length","entities":[a["id"],b["id"]]},
-    ])
-    assert [x.satisfied for x in result]==[True,True,True,False]
-    assert result[3].residual==pytest.approx(1)
-
-def test_geometric_constraints_reject_broken_references():
-    a=make_entity("line",{"start":[0,0],"end":[1,0]})
-    with pytest.raises(ValidationError):
-        check_constraints([a],[{"kind":"parallel","entities":[a["id"],new_id()]}])
+def test_check_constraints_geometric(subtests):
+    with subtests.test("geometric constraints residuals"):
+        a=make_entity("line",{"start":[0,0],"end":[3,0]})
+        b=make_entity("line",{"start":[0,0],"end":[0,2]})
+        p=make_entity("point",{"position":[0,0]})
+        q=make_entity("point",{"position":[3,4]})
+        result=check_constraints([a,b,p,q],[
+            {"kind":"perpendicular","entities":[a["id"],b["id"]]},
+            {"kind":"horizontal","entities":[a["id"]]},
+            {"kind":"distance","entities":[p["id"],q["id"]],"value":5},
+            {"kind":"equal_length","entities":[a["id"],b["id"]]},
+        ])
+        assert [x.satisfied for x in result]==[True,True,True,False]
+        assert result[3].residual==pytest.approx(1)
+    with subtests.test("geometric constraints reject broken references"):
+        a=make_entity("line",{"start":[0,0],"end":[1,0]})
+        with pytest.raises(ValidationError):
+            check_constraints([a],[{"kind":"parallel","entities":[a["id"],new_id()]}])

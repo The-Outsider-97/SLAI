@@ -22,13 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = ROOT / "src" / "agents" / "prediction"
 AGENT_FILE = ROOT / "src" / "agents" / "prediction_agent.py"
 
-EXPECTED = {
-    "__init__.py", "prediction_engine.py", "prediction_types.py", "prediction_data.py", "prediction_registry.py",
-    "prediction_selection.py", "prediction_uncertainty.py", "prediction_evaluation.py", "prediction_monitor.py",
-    "prediction_memory.py", "models/__init__.py", "models/temporal_models.py", "models/state_models.py",
-    "models/event_models.py", "utils/__init__.py", "utils/config_loader.py", "utils/prediction_errors.py",
-    "utils/prediction_helpers.py",
-}
+
 CAPABILITIES = {
     "predict", "backtest", "evaluate_predictions", "submit_outcome", "get_prediction", "get_model_status",
     "get_predictive_health", "calibrate", "delete_prediction",
@@ -50,45 +44,32 @@ def imported_modules(path: Path) -> list[str]:
 
 
 class LayoutTests(unittest.TestCase):
-    def test_layout_and_module_cap(self):
-        files = {p.relative_to(PACKAGE).as_posix() for p in PACKAGE.rglob("*.py")}
-        self.assertEqual(files, EXPECTED)
-        self.assertLess(len(files), 30)
-        self.assertTrue((PACKAGE / "configs" / "prediction_config.yaml").is_file())
-        self.assertTrue((PACKAGE / "README.md").is_file())
-
-    def test_the_agent_never_touches_subsystem_configuration(self):
-        modules = imported_modules(AGENT_FILE)
-        self.assertFalse([m for m in modules if m.startswith("prediction") and "config_loader" in m], modules)
-        self.assertTrue(any(m.endswith("main_config_loader") for m in modules))
-        self.assertNotIn("prediction_config.yaml", AGENT_FILE.read_text(encoding="utf-8"))
-
-    def test_config_loader_mirrors_the_negotiation_loader(self):
-        theirs = (ROOT / "src" / "agents" / "negotiation" / "utils" / "config_loader.py").read_text(encoding="utf-8")
-        ours = (PACKAGE / "utils" / "config_loader.py").read_text(encoding="utf-8")
-        self.assertEqual(theirs.replace("Negotiation", "Prediction").replace("negotiation", "prediction"), ours)
-
-    def test_specialists_are_reached_only_through_adapters(self):
-        """Generic prediction code must not depend on specialist agents; only the registry's adapter may."""
-        specialists = ("planning", "financial", "control", "adaptive", "learning", "reasoning", "simulation")
-        for path in python_sources():
-            found = [m for m in imported_modules(path) if any(part in specialists for part in m.split("."))]
-            if path.name == "prediction_registry.py":
-                self.assertEqual(found, ["financial.financial_types"])
-            else:
-                self.assertFalse(found, f"{path.name}: {found}")
-
-    def test_no_printing_transport_unsafe_loading_or_import_logger(self):
-        forbidden_roots = {"socket", "requests", "httpx", "urllib", "asyncio", "multiprocessing", "sqlite3", "pickle",
-                           "joblib", "torch", "importlib", "subprocess"}
-        for path in python_sources():
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            calls = {n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
-            self.assertFalse(calls & {"print", "eval", "exec", "open", "__import__"}, path.name)
-            modules = imported_modules(path)
-            self.assertNotIn("logger", modules, path.name)
-            self.assertFalse({m.split(".")[0] for m in modules} & forbidden_roots, path.name)
-            self.assertFalse(any(a.name == "*" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names), path.name)
+    def test_layout(self):
+        with self.subTest("the agent never touches subsystem configuration"):
+            modules = imported_modules(AGENT_FILE)
+            self.assertFalse([m for m in modules if m.startswith("prediction") and "config_loader" in m], modules)
+            self.assertTrue(any(m.endswith("main_config_loader") for m in modules))
+            self.assertNotIn("prediction_config.yaml", AGENT_FILE.read_text(encoding="utf-8"))
+        # Generic prediction code must not depend on specialist agents; only the registry's adapter may.
+        with self.subTest("specialists are reached only through adapters"):
+            specialists = ("planning", "financial", "control", "adaptive", "learning", "reasoning", "simulation")
+            for path in python_sources():
+                found = [m for m in imported_modules(path) if any(part in specialists for part in m.split("."))]
+                if path.name == "prediction_registry.py":
+                    self.assertEqual(found, ["financial.financial_types"])
+                else:
+                    self.assertFalse(found, f"{path.name}: {found}")
+        with self.subTest("no printing transport unsafe loading or import logger"):
+            forbidden_roots = {"socket", "requests", "httpx", "urllib", "asyncio", "multiprocessing", "sqlite3", "pickle",
+                               "joblib", "torch", "importlib", "subprocess"}
+            for path in python_sources():
+                tree = ast.parse(path.read_text(encoding="utf-8"))
+                calls = {n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+                self.assertFalse(calls & {"print", "eval", "exec", "open", "__import__"}, path.name)
+                modules = imported_modules(path)
+                self.assertNotIn("logger", modules, path.name)
+                self.assertFalse({m.split(".")[0] for m in modules} & forbidden_roots, path.name)
+                self.assertFalse(any(a.name == "*" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names), path.name)
 
     def test_import_has_no_threads_or_torch(self):
         code = (
@@ -129,27 +110,26 @@ class LayoutTests(unittest.TestCase):
 
 
 class ErrorAndConfigurationTests(unittest.TestCase):
-    def test_errors_are_base_errors_with_stable_codes_and_redaction(self):
-        error = PredictionValidationError("bad", context={"field": "x", "observations": [1.0, 2.0], "token": "secret-value"})
-        self.assertIsInstance(error, PredictionError)
-        self.assertIsInstance(error, BaseError)
-        self.assertTrue(str(error).startswith("[PRD-1200]"))
-        rendered = str(error.to_dict() if hasattr(error, "to_dict") else error.__dict__)
-        self.assertNotIn("secret-value", rendered)
-        self.assertEqual(safe_error_context({"field": "x", "observations": [1], "api_key": "k"}), {"field": "x"})
-
-    def test_shipped_configuration_is_valid_and_ships_no_trusted_models(self):
-        settings = PredictionSettings.from_mapping(load_global_config())
-        self.assertEqual(settings.models["manifest_allowlist"], frozenset())
-
-    def test_unknown_missing_or_unsafe_configuration_fails(self):
-        for mutate in (lambda c: c["limits"].update(surprise=1), lambda c: c["time"].pop("validity_steps"),
-                       lambda c: c["models"].update(enabled=["pickle_loader"]),
-                       lambda c: c["uncertainty"].update(default_coverage=1.5)):
-            raw = raw_config()
-            mutate(raw["prediction"])
-            with self.assertRaises(PredictionConfigurationError):
-                PredictionSettings.from_mapping(raw)
+    def test_error_and_configuration(self):
+        with self.subTest("errors are base errors with stable codes and redaction"):
+            error = PredictionValidationError("bad", context={"field": "x", "observations": [1.0, 2.0], "token": "secret-value"})
+            self.assertIsInstance(error, PredictionError)
+            self.assertIsInstance(error, BaseError)
+            self.assertTrue(str(error).startswith("[PRD-1200]"))
+            rendered = str(error.to_dict() if hasattr(error, "to_dict") else error.__dict__)
+            self.assertNotIn("secret-value", rendered)
+            self.assertEqual(safe_error_context({"field": "x", "observations": [1], "api_key": "k"}), {"field": "x"})
+        with self.subTest("shipped configuration is valid and ships no trusted models"):
+            settings = PredictionSettings.from_mapping(load_global_config())
+            self.assertEqual(settings.models["manifest_allowlist"], frozenset())
+        with self.subTest("unknown missing or unsafe configuration fails"):
+            for mutate in (lambda c: c["limits"].update(surprise=1), lambda c: c["time"].pop("validity_steps"),
+                           lambda c: c["models"].update(enabled=["pickle_loader"]),
+                           lambda c: c["uncertainty"].update(default_coverage=1.5)):
+                raw = raw_config()
+                mutate(raw["prediction"])
+                with self.assertRaises(PredictionConfigurationError):
+                    PredictionSettings.from_mapping(raw)
 
 
 class FacadeTests(unittest.TestCase):

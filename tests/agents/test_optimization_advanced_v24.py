@@ -84,20 +84,48 @@ def test_quaternion_orientation_uses_spatial_so3_math():
         orientation_path_metrics((identity,), 1.0)
 
 
-def test_expected_scenario_loss_with_scaled_probabilities():
-    variables = (Variable("x", VariableDomain.real(-3., 3.)),)
-    problem = expected_scenario_problem(
-        "expected", variables=variables,
-        scenario_losses=(lambda p: (p["x"] - 1.)**2, lambda p: (p["x"] + 1.)**2),
-        probabilities=(1e308, 1e308),
-    )
-    assert evaluate_objective(problem.objectives[0], {"x": 0.0}) == pytest.approx(1.0)
-    assert problem.metadata["scenario_probabilities"] == pytest.approx((0.5, 0.5))
-    with pytest.raises(OptimizationValidationError):
-        expected_scenario_problem(
-            "invalid", variables=variables,
-            scenario_losses=(lambda p: p["x"],), probabilities=(0.,),
+def test_variable(subtests):
+    with subtests.test("expected scenario loss with scaled probabilities"):
+        variables = (Variable("x", VariableDomain.real(-3., 3.)),)
+        problem = expected_scenario_problem(
+            "expected", variables=variables,
+            scenario_losses=(lambda p: (p["x"] - 1.)**2, lambda p: (p["x"] + 1.)**2),
+            probabilities=(1e308, 1e308),
         )
+        assert evaluate_objective(problem.objectives[0], {"x": 0.0}) == pytest.approx(1.0)
+        assert problem.metadata["scenario_probabilities"] == pytest.approx((0.5, 0.5))
+        with pytest.raises(OptimizationValidationError):
+            expected_scenario_problem(
+                "invalid", variables=variables,
+                scenario_losses=(lambda p: p["x"],), probabilities=(0.,),
+            )
+    with subtests.test("gradient check uses stem differentiation and detects bad gradient"):
+        variable = Variable("x", VariableDomain.real(-5, 5), initial=1.5)
+        objective = Objective(
+            "quadratic", function=lambda p: (p["x"] - 3.)**2,
+            gradient=lambda p: {"x": 2. * (p["x"] - 3.)},
+        )
+        problem = OptimizationProblem("gradient", (variable,), (objective,))
+        evidence = verify_objective_gradient(problem, {"x": 1.5})
+        assert evidence["passes"]
+        assert evidence["variables"]["x"]["numerical"] == pytest.approx(-3., abs=1e-4)
+        bad_problem = OptimizationProblem("bad_gradient", (variable,),
+            (Objective("quadratic", function=objective.function,
+                       gradient=lambda p: {"x": 123.}),))
+        assert not verify_objective_gradient(bad_problem, {"x": 1.5})["passes"]
+    # Regression: the cache helper must resolve without checkpoint_path.
+    with subtests.test("black box without checkpoint does not shadow fingerprint import"):
+        problem = OptimizationProblem(
+            "fingerprint_scope",
+            variables=(Variable("x", VariableDomain.real(-1, 1), initial=0.),),
+            objectives=(Objective("loss", function=lambda p: (p["x"] - 0.25)**2),),
+            problem_class=ProblemClass.BLACK_BOX,
+        )
+        result = BlackBoxSolver({"method": "pattern_search", "max_evaluations": 50}).solve(
+            problem, method="pattern_search", max_evaluations=50,
+        )
+        assert result.primal_solution is not None
+        assert result.feasibility.value == "feasible"
 
 
 def test_cvar_epigraph_matches_finite_empirical_distribution():
@@ -189,38 +217,6 @@ def test_de_resume_requires_an_existing_checkpoint(tmp_path):
                      resume=True, checkpoint_path=path,
                      evaluator_revision="v1")
     assert not path.exists()
-
-
-def test_gradient_check_uses_stem_differentiation_and_detects_bad_gradient():
-    variable = Variable("x", VariableDomain.real(-5, 5), initial=1.5)
-    objective = Objective(
-        "quadratic", function=lambda p: (p["x"] - 3.)**2,
-        gradient=lambda p: {"x": 2. * (p["x"] - 3.)},
-    )
-    problem = OptimizationProblem("gradient", (variable,), (objective,))
-    evidence = verify_objective_gradient(problem, {"x": 1.5})
-    assert evidence["passes"]
-    assert evidence["variables"]["x"]["numerical"] == pytest.approx(-3., abs=1e-4)
-    bad_problem = OptimizationProblem("bad_gradient", (variable,),
-        (Objective("quadratic", function=objective.function,
-                   gradient=lambda p: {"x": 123.}),))
-    assert not verify_objective_gradient(bad_problem, {"x": 1.5})["passes"]
-
-
-
-def test_black_box_without_checkpoint_does_not_shadow_fingerprint_import():
-    """Regression: the cache helper must resolve without checkpoint_path."""
-    problem = OptimizationProblem(
-        "fingerprint_scope",
-        variables=(Variable("x", VariableDomain.real(-1, 1), initial=0.),),
-        objectives=(Objective("loss", function=lambda p: (p["x"] - 0.25)**2),),
-        problem_class=ProblemClass.BLACK_BOX,
-    )
-    result = BlackBoxSolver({"method": "pattern_search", "max_evaluations": 50}).solve(
-        problem, method="pattern_search", max_evaluations=50,
-    )
-    assert result.primal_solution is not None
-    assert result.feasibility.value == "feasible"
 
 
 

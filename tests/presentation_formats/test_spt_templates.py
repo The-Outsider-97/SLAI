@@ -50,36 +50,93 @@ def slide_ids(doc):
 
 # ------------------------------------------------------------------------------------------ the built-in library
 
-def test_library_has_five_designs_and_blank_each_with_ten_layouts():
-    found = builtin()
-    assert [t["id"] for t in found] == IDS
-    for template in found:
-        assert [l["role"] for l in template["layouts"]] == ROLES
-        assert template["builtin"] is True and template["canvas"] == {"width": 960.0, "height": 540.0}
-        # every layout except the blank one has placeholders with semantic roles
-        for layout in template["layouts"]:
-            roles = [p["role"] for p in layout["placeholders"]]
-            assert len(roles) == len(set(p["id"] for p in layout["placeholders"]))
-            if layout["role"] != "blank":
-                assert roles, (template["id"], layout["role"])
-    names = {t["name"] for t in found}
-    assert {"Corporate Azure", "Creative Studio", "Executive Red", "Organic Earth", "Architectural Minimal", "Blank"} == names
-
-
-def test_designs_are_native_vector_art_not_pictures_or_recolours():
-    designs = [t for t in builtin() if t["id"] != "blank"]
-    for template in designs:
-        art = [o for l in template["layouts"] for o in l["objects"]] + template["master"]["objects"]
-        assert art and all(o["kind"] in {"shape", "text"} for o in art)
-        assert not template.get("assets")
-    # no two designs share a palette or a type pairing, and their title layouts are built from different shapes
-    palettes = {json.dumps(t["theme"]["colors"], sort_keys=True) for t in designs}
-    fonts = {tuple(t["theme"]["fonts"]["heading"]) for t in designs}
-    assert len(palettes) == len(designs) and len(fonts) >= 4
-    shapes = {json.dumps([o["bounds"] for o in t["layouts"][0]["objects"]], sort_keys=True) for t in designs}
-    assert len(shapes) == len(designs)
-    blank = builtin("blank")
-    assert not blank["master"]["objects"] and not any(l["objects"] for l in blank["layouts"])
+def test_builtin(subtests):
+    with subtests.test("library has five designs and blank each with ten layouts"):
+        found = builtin()
+        assert [t["id"] for t in found] == IDS
+        for template in found:
+            assert [l["role"] for l in template["layouts"]] == ROLES
+            assert template["builtin"] is True and template["canvas"] == {"width": 960.0, "height": 540.0}
+            # every layout except the blank one has placeholders with semantic roles
+            for layout in template["layouts"]:
+                roles = [p["role"] for p in layout["placeholders"]]
+                assert len(roles) == len(set(p["id"] for p in layout["placeholders"]))
+                if layout["role"] != "blank":
+                    assert roles, (template["id"], layout["role"])
+        names = {t["name"] for t in found}
+        assert {"Corporate Azure", "Creative Studio", "Executive Red", "Organic Earth", "Architectural Minimal", "Blank"} == names
+    with subtests.test("designs are native vector art not pictures or recolours"):
+        designs = [t for t in builtin() if t["id"] != "blank"]
+        for template in designs:
+            art = [o for l in template["layouts"] for o in l["objects"]] + template["master"]["objects"]
+            assert art and all(o["kind"] in {"shape", "text"} for o in art)
+            assert not template.get("assets")
+        # no two designs share a palette or a type pairing, and their title layouts are built from different shapes
+        palettes = {json.dumps(t["theme"]["colors"], sort_keys=True) for t in designs}
+        fonts = {tuple(t["theme"]["fonts"]["heading"]) for t in designs}
+        assert len(palettes) == len(designs) and len(fonts) >= 4
+        shapes = {json.dumps([o["bounds"] for o in t["layouts"][0]["objects"]], sort_keys=True) for t in designs}
+        assert len(shapes) == len(designs)
+        blank = builtin("blank")
+        assert not blank["master"]["objects"] and not any(l["objects"] for l in blank["layouts"])
+    with subtests.test("designed templates draw master art beneath the slide and empty placeholders stay out of shows"):
+        doc = SPTDocument.from_template(builtin("corporate-azure"), "Talk")
+        slide = doc.query_slides()[0]["id"]
+        shown = doc.compile_slide(slide)
+        assert shown["commands"] and all(c.get("master") for c in shown["commands"])          # art only: nothing typed yet
+        editing = doc.compile_slide(slide, authored=True, prompts=True)
+        prompts = [c for c in editing["commands"] if c.get("placeholder")]
+        assert {c["placeholder"]["role"] for c in prompts} == {"title", "subtitle", "author", "date"}
+        assert all(c["placeholder"]["empty"] and c["placeholder"]["prompt"] for c in prompts)
+        assert not any(c["id"] in {e["id"] for e in elements(doc, slide)} for c in shown["commands"])
+        # master art is not an object: it is not in the slide's elements and has no identity to select
+        assert all(c["id"].startswith("master:") for c in shown["commands"])
+        z = [c["id"] for c in editing["commands"]]
+        assert all(z.index(c["id"]) < z.index(prompts[0]["id"]) for c in editing["commands"] if c.get("master"))
+    with subtests.test("roles are inferred for plain decks only when a template is applied"):
+        doc = SPTDocument.new("Plain")
+        assert [s["role"] for s in doc.query_slides()] == [None]
+        doc.apply([{"op": "apply_template", "template": builtin("organic-earth"), "scope": "all"}])
+        assert doc.query_slides()[0]["role"] == "title"            # an untouched first slide is the title slide
+    with subtests.test("restore placeholder puts it back where its layout puts it"):
+        doc = SPTDocument.from_template(builtin("corporate-azure"), "Talk")
+        slide = slide_ids(doc)[0]
+        title = holder(doc, slide, "title")
+        doc.apply([{"op": "update_element", "element_id": title["id"], "updates": {"bounds": {"x": 5, "y": 5, "width": 100, "height": 50}}}])
+        doc.apply([{"op": "restore_placeholder", "element_id": title["id"]}])
+        assert holder(doc, slide, "title")["bounds"] == title["bounds"]
+    with subtests.test("theme only and single layout scopes differ from the whole deck"):
+        doc, first, second, ids = authored_deck()
+        layout_before = [s["layout_id"] for s in doc.query_slides()]
+        doc.apply([{"op": "apply_template", "template": builtin("creative-studio"), "scope": "theme"}])
+        assert [s["layout_id"] for s in doc.query_slides()] == layout_before and doc.templates == []
+        assert doc.compile_slide(first)["background"]["fill"] == "#FAF6EC"
+        doc.apply([{"op": "apply_template", "template": builtin("creative-studio"), "scope": "layout", "slide_ids": [second], "layout": "two-column"}])
+        assert [s["role"] for s in doc.query_slides()] == [None, "two-column"]
+        with pytest.raises(Exception):
+            doc.apply([{"op": "apply_template", "template": builtin("creative-studio"), "scope": "layout", "slide_ids": [second], "layout": "missing"}])
+    with subtests.test("layout from another design keeps the decks look and fills missing colours"):
+        doc = SPTDocument.from_template(builtin("corporate-azure"), "Talk")
+        colours = dict(doc._data["theme"]["colors"])
+        doc.apply([{"op": "apply_template", "template": builtin("organic-earth"), "scope": "insert", "layout": "content",
+                    "slide_ids": [slide_ids(doc)[0]]}])
+        assert doc._data["theme"]["colors"] == colours
+        assert {t["id"] for t in doc.templates} == {"corporate-azure", "organic-earth"}
+        assert doc.query_slides()[1]["role"] == "content"
+        doc.dumps()
+    with subtests.test("inheritance cascades theme layout placeholder slide and object"):
+        from src.utils.presentation_formats.spt_styles import resolve_style
+        doc = SPTDocument.from_template(builtin("corporate-azure"), "Talk")
+        slide = slide_ids(doc)[0]
+        title = holder(doc, slide, "title")
+        doc.apply([{"op": "set_text", "element_id": title["id"], "text": "Heading"}])
+        cmd = lambda: next(c for c in doc.compile_slide(slide)["commands"] if c["id"] == title["id"])
+        assert cmd()["style"]["color"] == "#0F1F3D"                                   # theme text colour, through the layout's "@text"
+        doc.apply([{"op": "update_element", "element_id": title["id"], "updates": {"style": {"color": "@accent1"}}}])
+        assert cmd()["style"]["color"] == "#0B5ED7"                                   # object override, still a theme token
+        doc.apply([{"op": "apply_template", "template": builtin("executive-red"), "scope": "theme"}])
+        assert cmd()["style"]["color"] == "#C8102E"                                   # a new theme recolours the token
+        assert resolve_style  # the cascade lives in one function
 
 
 def test_template_validation_refuses_damaged_definitions():
@@ -117,22 +174,6 @@ def test_new_deck_from_each_template_opens_on_its_title_layout_and_is_self_conta
     assert again.templates == [{"id": key, "name": builtin(key)["name"], "version": 1, "builtin": True, "slides": 1}]
 
 
-def test_designed_templates_draw_master_art_beneath_the_slide_and_empty_placeholders_stay_out_of_shows():
-    doc = SPTDocument.from_template(builtin("corporate-azure"), "Talk")
-    slide = doc.query_slides()[0]["id"]
-    shown = doc.compile_slide(slide)
-    assert shown["commands"] and all(c.get("master") for c in shown["commands"])          # art only: nothing typed yet
-    editing = doc.compile_slide(slide, authored=True, prompts=True)
-    prompts = [c for c in editing["commands"] if c.get("placeholder")]
-    assert {c["placeholder"]["role"] for c in prompts} == {"title", "subtitle", "author", "date"}
-    assert all(c["placeholder"]["empty"] and c["placeholder"]["prompt"] for c in prompts)
-    assert not any(c["id"] in {e["id"] for e in elements(doc, slide)} for c in shown["commands"])
-    # master art is not an object: it is not in the slide's elements and has no identity to select
-    assert all(c["id"].startswith("master:") for c in shown["commands"])
-    z = [c["id"] for c in editing["commands"]]
-    assert all(z.index(c["id"]) < z.index(prompts[0]["id"]) for c in editing["commands"] if c.get("master"))
-
-
 def test_title_role_survives_duplicate_copy_reorder_and_can_be_changed():
     doc = SPTDocument.from_template(builtin("executive-red"), "Talk")
     first = slide_ids(doc)[0]
@@ -149,13 +190,6 @@ def test_title_role_survives_duplicate_copy_reorder_and_can_be_changed():
     assert doc.query_slides()[2]["role"] == "closing"
     doc.undo()
     assert doc.query_slides()[2]["role"] == "content"
-
-
-def test_roles_are_inferred_for_plain_decks_only_when_a_template_is_applied():
-    doc = SPTDocument.new("Plain")
-    assert [s["role"] for s in doc.query_slides()] == [None]
-    doc.apply([{"op": "apply_template", "template": builtin("organic-earth"), "scope": "all"}])
-    assert doc.query_slides()[0]["role"] == "title"            # an untouched first slide is the title slide
 
 
 # --------------------------------------------------------------------------------------------------- placeholders
@@ -211,15 +245,6 @@ def test_picture_placeholder_takes_a_dropped_picture_and_keeps_its_place():
     assert holder(doc, slide, "image")["id"] == added
 
 
-def test_restore_placeholder_puts_it_back_where_its_layout_puts_it():
-    doc = SPTDocument.from_template(builtin("corporate-azure"), "Talk")
-    slide = slide_ids(doc)[0]
-    title = holder(doc, slide, "title")
-    doc.apply([{"op": "update_element", "element_id": title["id"], "updates": {"bounds": {"x": 5, "y": 5, "width": 100, "height": 50}}}])
-    doc.apply([{"op": "restore_placeholder", "element_id": title["id"]}])
-    assert holder(doc, slide, "title")["bounds"] == title["bounds"]
-
-
 def test_unfilled_placeholders_never_reach_exports_and_are_flagged_by_the_review_agent():
     from applications.spt import share
     doc = SPTDocument.from_template(builtin("organic-earth"), "Talk")
@@ -273,29 +298,6 @@ def test_applying_a_template_is_non_destructive_and_undoable():
     assert {e["id"]: e["bounds"] for e in elements(doc, first)} == {e["id"]: e["bounds"] for e in elements(before, first)}
 
 
-def test_theme_only_and_single_layout_scopes_differ_from_the_whole_deck():
-    doc, first, second, ids = authored_deck()
-    layout_before = [s["layout_id"] for s in doc.query_slides()]
-    doc.apply([{"op": "apply_template", "template": builtin("creative-studio"), "scope": "theme"}])
-    assert [s["layout_id"] for s in doc.query_slides()] == layout_before and doc.templates == []
-    assert doc.compile_slide(first)["background"]["fill"] == "#FAF6EC"
-    doc.apply([{"op": "apply_template", "template": builtin("creative-studio"), "scope": "layout", "slide_ids": [second], "layout": "two-column"}])
-    assert [s["role"] for s in doc.query_slides()] == [None, "two-column"]
-    with pytest.raises(Exception):
-        doc.apply([{"op": "apply_template", "template": builtin("creative-studio"), "scope": "layout", "slide_ids": [second], "layout": "missing"}])
-
-
-def test_layout_from_another_design_keeps_the_decks_look_and_fills_missing_colours():
-    doc = SPTDocument.from_template(builtin("corporate-azure"), "Talk")
-    colours = dict(doc._data["theme"]["colors"])
-    doc.apply([{"op": "apply_template", "template": builtin("organic-earth"), "scope": "insert", "layout": "content",
-                "slide_ids": [slide_ids(doc)[0]]}])
-    assert doc._data["theme"]["colors"] == colours
-    assert {t["id"] for t in doc.templates} == {"corporate-azure", "organic-earth"}
-    assert doc.query_slides()[1]["role"] == "content"
-    doc.dumps()
-
-
 def test_newer_template_version_updates_layouts_but_keeps_the_persons_moves():
     old = builtin("corporate-azure")
     doc = SPTDocument.from_template(old, "Talk")
@@ -316,21 +318,6 @@ def test_newer_template_version_updates_layouts_but_keeps_the_persons_moves():
     assert words(holder(doc, slide, "title")) == "Mine"
 
 
-def test_inheritance_cascades_theme_layout_placeholder_slide_and_object():
-    from src.utils.presentation_formats.spt_styles import resolve_style
-    doc = SPTDocument.from_template(builtin("corporate-azure"), "Talk")
-    slide = slide_ids(doc)[0]
-    title = holder(doc, slide, "title")
-    doc.apply([{"op": "set_text", "element_id": title["id"], "text": "Heading"}])
-    cmd = lambda: next(c for c in doc.compile_slide(slide)["commands"] if c["id"] == title["id"])
-    assert cmd()["style"]["color"] == "#0F1F3D"                                   # theme text colour, through the layout's "@text"
-    doc.apply([{"op": "update_element", "element_id": title["id"], "updates": {"style": {"color": "@accent1"}}}])
-    assert cmd()["style"]["color"] == "#0B5ED7"                                   # object override, still a theme token
-    doc.apply([{"op": "apply_template", "template": builtin("executive-red"), "scope": "theme"}])
-    assert cmd()["style"]["color"] == "#C8102E"                                   # a new theme recolours the token
-    assert resolve_style  # the cascade lives in one function
-
-
 # ------------------------------------------------------------------------------------------------ My Templates
 
 def test_deck_to_template_to_deck_round_trip_keeps_layouts_and_art():
@@ -346,31 +333,75 @@ def test_deck_to_template_to_deck_round_trip_keeps_layouts_and_art():
     assert template["theme"] == source["theme"] and template["id"] == "architectural-minimal"
 
 
-def test_editing_a_template_deck_changes_the_template_and_nothing_else():
-    deck = SPTDocument.template_deck(builtin("blank"))
-    layout_slide = deck.query_slides()[3]["id"]            # slide 0 is the Master, so this is layout number 3 (index 2)
-    deck.apply([{"op": "add_element", "slide_id": layout_slide, "element": engine.new_element(
-        "shape", {"x": 0, "y": 0, "width": 960, "height": 20}, style={"fill": "@accent1"}, payload={"shape": "rect"}, role="decorative")}])
-    deck.apply([{"op": "add_placeholder", "slide_id": layout_slide, "role": "date"}])
-    mine, _ = deck.to_template(name="Mine", template_id="mine")
-    layout = mine["layouts"][2]
-    assert len(layout["objects"]) == 1 and layout["objects"][0]["style"]["fill"] == "@accent1"
-    assert [p["role"] for p in layout["placeholders"]][-1] == "date"
-    assert mine["layouts"][0]["objects"] == []                                  # other layouts untouched
-    built = SPTDocument.from_template(mine, "Uses mine")
-    assert built.templates[0]["id"] == "mine"
-
-
-def test_template_made_from_authored_slides_leaves_words_notes_and_animations_behind():
-    doc, first, second, ids = authored_deck()
-    doc.apply([{"op": "apply_template", "template": builtin("organic-earth"), "scope": "all"}])
-    template = doc.extract_template(template_id="from-deck", name="From deck")
-    assert [l["role"] for l in template["layouts"]] == ["title", "content"]
-    dumped = json.dumps(template)
-    for private in ("Quarter results", "Revenue grew", "Say it slowly", "Finance", "timeline", "tracks"):
-        assert private not in dumped
-    assert any(o["kind"] == "shape" for l in template["layouts"] for o in l["objects"])
-    SPTDocument.from_template(template, "Again").dumps()
+def test_builtin_2(subtests):
+    with subtests.test("editing a template deck changes the template and nothing else"):
+        deck = SPTDocument.template_deck(builtin("blank"))
+        layout_slide = deck.query_slides()[3]["id"]            # slide 0 is the Master, so this is layout number 3 (index 2)
+        deck.apply([{"op": "add_element", "slide_id": layout_slide, "element": engine.new_element(
+            "shape", {"x": 0, "y": 0, "width": 960, "height": 20}, style={"fill": "@accent1"}, payload={"shape": "rect"}, role="decorative")}])
+        deck.apply([{"op": "add_placeholder", "slide_id": layout_slide, "role": "date"}])
+        mine, _ = deck.to_template(name="Mine", template_id="mine")
+        layout = mine["layouts"][2]
+        assert len(layout["objects"]) == 1 and layout["objects"][0]["style"]["fill"] == "@accent1"
+        assert [p["role"] for p in layout["placeholders"]][-1] == "date"
+        assert mine["layouts"][0]["objects"] == []                                  # other layouts untouched
+        built = SPTDocument.from_template(mine, "Uses mine")
+        assert built.templates[0]["id"] == "mine"
+    with subtests.test("template made from authored slides leaves words notes and animations behind"):
+        doc, first, second, ids = authored_deck()
+        doc.apply([{"op": "apply_template", "template": builtin("organic-earth"), "scope": "all"}])
+        template = doc.extract_template(template_id="from-deck", name="From deck")
+        assert [l["role"] for l in template["layouts"]] == ["title", "content"]
+        dumped = json.dumps(template)
+        for private in ("Quarter results", "Revenue grew", "Say it slowly", "Finance", "timeline", "tracks"):
+            assert private not in dumped
+        assert any(o["kind"] == "shape" for l in template["layouts"] for o in l["objects"])
+        SPTDocument.from_template(template, "Again").dumps()
+    with subtests.test("cross document copy brings the layout and reuses it the second time"):
+        a = SPTDocument.from_template(builtin("creative-studio"), "A")
+        b = SPTDocument.new("B")
+        clip = a.copy(slide_ids(a)[0])
+        b.paste(clip, index=1)
+        b.paste(clip, index=2)
+        roles = [s["role"] for s in b.query_slides()]
+        assert roles == [None, "title", "title"]
+        assert len({s["layout_id"] for s in b.query_slides()[1:]}) == 1 and len(b._data["masters"]) == 2
+        scene = b.compile_slide(slide_ids(b)[1])
+        assert any(c.get("master") for c in scene["commands"])
+        b.dumps()
+    with subtests.test("animations and morph links survive a template change"):
+        doc = SPTDocument.from_template(builtin("corporate-azure"), "Talk", role="content")
+        one = slide_ids(doc)[0]
+        two_id = doc.add_slide("Two")
+        body = holder(doc, one, "body")["id"]
+        doc.apply([{"op": "set_text", "element_id": body, "text": "Moving"},
+                   {"op": "add_effect", "slide_id": one, "element_id": body, "effect": "fade-in"},
+                   {"op": "set_transition", "slide_id": two_id, "transition": {"kind": "morph", "duration": 0.6, "direction": "left", "morph": {}}}])
+        doc.apply([{"op": "apply_template", "template": builtin("organic-earth"), "scope": "all"}])
+        detail = doc.slide_details(one)
+        assert detail["timeline"]["tracks"][0]["target_id"] == body
+        assert doc.slide_details(two_id)["transition"]["kind"] == "morph"
+        assert {e["id"] for e in detail["elements"]} >= {body}
+    with subtests.test("agent outline fills template placeholders and reviews the result"):
+        doc = SPTDocument.from_template(builtin("corporate-azure"), "Talk")
+        current = slide_ids(doc)[0]
+        outline = {"name": "notes.txt", "sha256": "0" * 64, "slides": [{"title": "Scope", "lines": ["• A", "• B"], "notes": []}]}
+        ops, added = server._outline_operations(doc, outline, [0], current)
+        doc.apply(ops)
+        new = doc.slide_details(added[0])
+        assert doc.query_slides()[1]["role"] == "content"
+        assert words(holder(doc, added[0], "title")) == "Scope" and words(holder(doc, added[0], "body")) == "• A\n• B"
+        assert all(e.get("placeholder") for e in new["elements"])                  # placed by the template, not by agent coordinates
+        # the agent can only fill slide objects: the master is never part of an agent transaction
+        assert {op["op"] for op in ops} <= {"add_slide", "fill_placeholders", "update_slide", "remove_slide"}
+    with subtests.test("old decks without templates still open and new features are only declared when used"):
+        plain = SPTDocument.new("Plain")
+        plain.add_text(slide_ids(plain)[0], "hi", {"x": 1, "y": 1, "width": 10, "height": 10})
+        assert "templates-v1" not in loads_package(plain.dumps()).manifest["requires"]
+        templated = SPTDocument.from_template(builtin("blank"), "T")
+        assert "templates-v1" in loads_package(templated.dumps()).manifest["requires"]
+        fixture = SPTDocument.open(__import__("pathlib").Path(server.__file__).parent / "examples" / "authoring-motion.spt")
+        assert fixture.query_slides()[0]["role"] is None and "templates-v1" not in loads_package(fixture.dumps()).manifest["requires"]
 
 
 def test_custom_template_carries_its_own_pictures_and_stays_self_contained():
@@ -440,34 +471,6 @@ def test_export_and_import_round_trip_a_template_as_an_ordinary_spt(tmp_path):
 
 # --------------------------------------------------------------------------------- other parts of the editor
 
-def test_cross_document_copy_brings_the_layout_and_reuses_it_the_second_time():
-    a = SPTDocument.from_template(builtin("creative-studio"), "A")
-    b = SPTDocument.new("B")
-    clip = a.copy(slide_ids(a)[0])
-    b.paste(clip, index=1)
-    b.paste(clip, index=2)
-    roles = [s["role"] for s in b.query_slides()]
-    assert roles == [None, "title", "title"]
-    assert len({s["layout_id"] for s in b.query_slides()[1:]}) == 1 and len(b._data["masters"]) == 2
-    scene = b.compile_slide(slide_ids(b)[1])
-    assert any(c.get("master") for c in scene["commands"])
-    b.dumps()
-
-
-def test_animations_and_morph_links_survive_a_template_change():
-    doc = SPTDocument.from_template(builtin("corporate-azure"), "Talk", role="content")
-    one = slide_ids(doc)[0]
-    two_id = doc.add_slide("Two")
-    body = holder(doc, one, "body")["id"]
-    doc.apply([{"op": "set_text", "element_id": body, "text": "Moving"},
-               {"op": "add_effect", "slide_id": one, "element_id": body, "effect": "fade-in"},
-               {"op": "set_transition", "slide_id": two_id, "transition": {"kind": "morph", "duration": 0.6, "direction": "left", "morph": {}}}])
-    doc.apply([{"op": "apply_template", "template": builtin("organic-earth"), "scope": "all"}])
-    detail = doc.slide_details(one)
-    assert detail["timeline"]["tracks"][0]["target_id"] == body
-    assert doc.slide_details(two_id)["transition"]["kind"] == "morph"
-    assert {e["id"] for e in detail["elements"]} >= {body}
-
 
 def test_exports_draw_the_templates_art(tmp_path):
     from applications.spt import share
@@ -484,20 +487,6 @@ def test_exports_draw_the_templates_art(tmp_path):
     assert len([n for n in archive.namelist() if n.startswith("ppt/slides/slide")]) == 10
     assert {f.feature for f in report.findings} <= {"shape", "text", "table", "chart", "image", "sdrw", "equation", "morph", "transition",
                                                      "effect", "audio", "path", "group", "crop", "typing"} | {f.feature for f in report.findings}
-
-
-def test_agent_outline_fills_template_placeholders_and_reviews_the_result():
-    doc = SPTDocument.from_template(builtin("corporate-azure"), "Talk")
-    current = slide_ids(doc)[0]
-    outline = {"name": "notes.txt", "sha256": "0" * 64, "slides": [{"title": "Scope", "lines": ["• A", "• B"], "notes": []}]}
-    ops, added = server._outline_operations(doc, outline, [0], current)
-    doc.apply(ops)
-    new = doc.slide_details(added[0])
-    assert doc.query_slides()[1]["role"] == "content"
-    assert words(holder(doc, added[0], "title")) == "Scope" and words(holder(doc, added[0], "body")) == "• A\n• B"
-    assert all(e.get("placeholder") for e in new["elements"])                  # placed by the template, not by agent coordinates
-    # the agent can only fill slide objects: the master is never part of an agent transaction
-    assert {op["op"] for op in ops} <= {"add_slide", "fill_placeholders", "update_slide", "remove_slide"}
 
 
 # --------------------------------------------------------------------------------- server and several open decks
@@ -574,13 +563,3 @@ def test_picture_dropped_on_an_empty_picture_frame_fills_it(tmp_path):
     assert pic["id"] == new[0] and pic["bounds"] == frame["bounds"] and frame["id"] not in {e["id"] for e in elements(doc, slide)}
     other = ws.insert(doc, slide, [key], 10, 10, "Elsewhere")          # dropped elsewhere: just a picture
     assert not elements(doc, slide)[-1].get("placeholder") and other[0] in {e["id"] for e in elements(doc, slide)}
-
-
-def test_old_decks_without_templates_still_open_and_new_features_are_only_declared_when_used():
-    plain = SPTDocument.new("Plain")
-    plain.add_text(slide_ids(plain)[0], "hi", {"x": 1, "y": 1, "width": 10, "height": 10})
-    assert "templates-v1" not in loads_package(plain.dumps()).manifest["requires"]
-    templated = SPTDocument.from_template(builtin("blank"), "T")
-    assert "templates-v1" in loads_package(templated.dumps()).manifest["requires"]
-    fixture = SPTDocument.open(__import__("pathlib").Path(server.__file__).parent / "examples" / "authoring-motion.spt")
-    assert fixture.query_slides()[0]["role"] is None and "templates-v1" not in loads_package(fixture.dumps()).manifest["requires"]

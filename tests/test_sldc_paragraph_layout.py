@@ -26,25 +26,25 @@ class ParagraphLayout(unittest.TestCase):
         reopened = sldc.loads_package(sldc.dumps_package(package))
         self.assertEqual(reopened.document["blocks"][0]["attributes"], values)
 
-    def test_invalid_direct_paragraph_values_are_rejected(self):
-        for key, values in {
-            "line_height": (-1, 0.49, 5.1, True, float("nan")),
-            "space_before_pt": (-1, 1001, "10", float("inf")),
-            "space_after_pt": (-1, 1001, False),
-            "indent_mm": (-1, 1001, "2"),
-            "first_line_indent_mm": (-101, 1001, float("-inf")),
-        }.items():
-            for value in values:
-                with self.subTest(key=key, value=value):
-                    package = self.make({key: value})
-                    package.version = "1.1.0"
-                    with self.assertRaises(sldc.SLDCValidationError):
-                        sldc.validate_package(package)
-
-    def test_plain_document_requires_no_paragraph_layout_feature(self):
-        package = self.make({"align": "center"})
-        self.assertNotIn("paragraph-layout", sldc._required_features(package.document))
-        sldc.dumps_package(package)
+    def test_paragraph_layout(self):
+        with self.subTest("invalid direct paragraph values are rejected"):
+            for key, values in {
+                "line_height": (-1, 0.49, 5.1, True, float("nan")),
+                "space_before_pt": (-1, 1001, "10", float("inf")),
+                "space_after_pt": (-1, 1001, False),
+                "indent_mm": (-1, 1001, "2"),
+                "first_line_indent_mm": (-101, 1001, float("-inf")),
+            }.items():
+                for value in values:
+                    with self.subTest(key=key, value=value):
+                        package = self.make({key: value})
+                        package.version = "1.1.0"
+                        with self.assertRaises(sldc.SLDCValidationError):
+                            sldc.validate_package(package)
+        with self.subTest("plain document requires no paragraph layout feature"):
+            package = self.make({"align": "center"})
+            self.assertNotIn("paragraph-layout", sldc._required_features(package.document))
+            sldc.dumps_package(package)
 
 
 if __name__ == "__main__":

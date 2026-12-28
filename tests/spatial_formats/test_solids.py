@@ -8,18 +8,21 @@ from src.utils.spatial_formats.common.errors import ValidationError
 RECTANGLE=[(0,0),(2,0),(2,1),(0,1)]
 PROFILE=[(1,0),(2,0),(2,1),(1,1)]
 
-def test_extruded_prism_is_closed_oriented_and_has_expected_volume():
-    prism=extrude(RECTANGLE,3)
-    info=analyze_mesh(prism)
-    assert info.is_closed_oriented_surface
-    assert info.signed_volume==pytest.approx(6.0)
-    assert info.surface_area==pytest.approx(22.0)
-
-def test_extrusion_tilt_preserves_z_volume_component():
-    prism=extrude(RECTANGLE,5,direction=(3,0,4))
-    info=analyze_mesh(prism)
-    assert info.is_closed_oriented_surface
-    assert info.signed_volume==pytest.approx(8.0)
+def test_extrude(subtests):
+    with subtests.test("extruded prism is closed oriented and has expected volume"):
+        prism=extrude(RECTANGLE,3)
+        info=analyze_mesh(prism)
+        assert info.is_closed_oriented_surface
+        assert info.signed_volume==pytest.approx(6.0)
+        assert info.surface_area==pytest.approx(22.0)
+    with subtests.test("extrusion tilt preserves z volume component"):
+        prism=extrude(RECTANGLE,5,direction=(3,0,4))
+        info=analyze_mesh(prism)
+        assert info.is_closed_oriented_surface
+        assert info.signed_volume==pytest.approx(8.0)
+    with subtests.test("horizontal extrusion is rejected"):
+        with pytest.raises(ValidationError):
+            extrude(RECTANGLE,2,direction=(1,0,0))
 
 @pytest.mark.parametrize("angle", [pi,2*pi])
 def test_revolution_caps_or_closes_without_open_edges(angle):
@@ -38,7 +41,3 @@ def test_revolution_caps_or_closes_without_open_edges(angle):
 def test_invalid_revolution_profiles_fail_closed(profile):
     with pytest.raises(ValidationError):
         revolve(profile)
-
-def test_horizontal_extrusion_is_rejected():
-    with pytest.raises(ValidationError):
-        extrude(RECTANGLE,2,direction=(1,0,0))

@@ -105,23 +105,22 @@ def test_a_plain_zip_with_a_native_name_is_not_called_native(engine):
     assert "native" not in payload
 
 
-def test_older_spatial_versions_are_read_by_upgrading_in_memory():
-    info = NativeFormatReader().identify(_rewrite_manifest(_sgeo(), format_version="0.2.0", schema="slai.sgeo/0.2"))
-    assert info["supported"] is True and info["read_mode"] == "upgrade_in_memory"
-    assert info["version"] == "0.2.0" and info["current_version"] == "0.3.0"
-
-
-def test_a_newer_unknown_version_is_refused_with_the_reason():
-    info = NativeFormatReader().identify(_rewrite_manifest(_sgeo(), format_version="9.0.0", schema="slai.sgeo/9.0"))
-    assert info["supported"] is False and info["read_mode"] == "refused"
-    assert info["reason"]
-
-
-def test_an_unimplemented_required_feature_is_refused_not_silently_dropped():
-    info = NativeFormatReader().identify(_rewrite_manifest(_sdrw(), requires=["drawing-primitives", "hologram-layer-v9"]))
-    assert info["supported"] is False and info["read_mode"] == "refused"
-    assert info["unsupported_requires"] == ["hologram-layer-v9"]
-    assert "hologram-layer-v9" in info["reason"]
+def test_native_format_reader(subtests):
+    with subtests.test("older spatial versions are read by upgrading in memory"):
+        info = NativeFormatReader().identify(_rewrite_manifest(_sgeo(), format_version="0.2.0", schema="slai.sgeo/0.2"))
+        assert info["supported"] is True and info["read_mode"] == "upgrade_in_memory"
+        assert info["version"] == "0.2.0" and info["current_version"] == "0.3.0"
+    with subtests.test("a newer unknown version is refused with the reason"):
+        info = NativeFormatReader().identify(_rewrite_manifest(_sgeo(), format_version="9.0.0", schema="slai.sgeo/9.0"))
+        assert info["supported"] is False and info["read_mode"] == "refused"
+        assert info["reason"]
+    with subtests.test("an unimplemented required feature is refused not silently dropped"):
+        info = NativeFormatReader().identify(_rewrite_manifest(_sdrw(), requires=["drawing-primitives", "hologram-layer-v9"]))
+        assert info["supported"] is False and info["read_mode"] == "refused"
+        assert info["unsupported_requires"] == ["hologram-layer-v9"]
+        assert "hologram-layer-v9" in info["reason"]
+    with subtests.test("non package input is refused cleanly"):
+        assert NativeFormatReader().identify(b"not a zip")["read_mode"] == "refused"
 
 
 def test_a_damaged_native_package_is_reported_not_raised(engine):
@@ -138,7 +137,3 @@ def test_identification_does_not_parse_the_document(monkeypatch):
 
     monkeypatch.setattr(reader, "read_package", boom, raising=False)
     assert NativeFormatReader().identify(_sgeo())["supported"] is True
-
-
-def test_non_package_input_is_refused_cleanly():
-    assert NativeFormatReader().identify(b"not a zip")["read_mode"] == "refused"

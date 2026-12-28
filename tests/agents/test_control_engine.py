@@ -26,96 +26,90 @@ def rollout(engine, spec, profile, **scenario):
 
 
 class ClosedLoopTests(unittest.TestCase):
-    def test_step_response_on_stable_unstable_and_coupled_plants(self):
-        mimo = {"controller": {"type": "lqr", "Q": [[1, 0], [0, 1]], "R": [[1, 0], [0, 1]]}}
-        for plant, profile in ((SCALAR_STABLE, LQR1), (SCALAR_UNSTABLE, {"controller": {"type": "lqr", "Q": [[1]], "R": [[1]]}}),
-                               (COUPLED_MIMO, mimo)):
-            engine = engine_with(plant)
-            result = rollout(engine, plant, profile, include_trajectory=True)
-            self.assertEqual(result["status"], "completed", (plant["system_id"], result["stop_reasons"]))
-            self.assertLess(np.abs(result["trajectory"]["x"][-1]).max(), 1e-3, plant["system_id"])
+    def test_closed_loop(self):
+        with self.subTest("step response on stable unstable and coupled plants"):
+            mimo = {"controller": {"type": "lqr", "Q": [[1, 0], [0, 1]], "R": [[1, 0], [0, 1]]}}
+            for plant, profile in ((SCALAR_STABLE, LQR1), (SCALAR_UNSTABLE, {"controller": {"type": "lqr", "Q": [[1]], "R": [[1]]}}),
+                                   (COUPLED_MIMO, mimo)):
+                engine = engine_with(plant)
+                result = rollout(engine, plant, profile, include_trajectory=True)
+                self.assertEqual(result["status"], "completed", (plant["system_id"], result["stop_reasons"]))
+                self.assertLess(np.abs(result["trajectory"]["x"][-1]).max(), 1e-3, plant["system_id"])
+                self.assertEqual(result["state_violation_steps"], 0)
+        with self.subTest("constrained controllers respect limits and settle"):
+            engine = engine_with(DOUBLE_INTEGRATOR)
+            # LQR and PID are not constraint-aware and start inside their unconstrained region; MPC starts where bounds bind
+            for profile, start in ((LQR2, [0.8, 0]), (PID_DINT, [0.4, 0]), (MPC2, [3, 0])):
+                result = rollout(engine, DOUBLE_INTEGRATOR, profile, x0=start, steps=200, include_trajectory=True)
+                u, x = np.array(result["trajectory"]["u"]), np.array(result["trajectory"]["x"])
+                self.assertEqual(result["status"], "completed", (profile["controller"]["type"], result["stop_reasons"]))
+                self.assertLessEqual(np.abs(u).max(), 1 + 1e-6)
+                self.assertLessEqual(np.abs(x[:, 1]).max(), 1 + 1e-6)
+                self.assertLess(np.abs(x[-1]).max(), 0.05)
+                if profile is MPC2:
+                    self.assertGreater(np.abs(x[:, 1]).max(), 0.95)      # the velocity bound was actually active
+        with self.subTest("unconstrained law is rejected rather than violating a bound"):
+            engine = engine_with(DOUBLE_INTEGRATOR)
+            result = rollout(engine, DOUBLE_INTEGRATOR, LQR2, x0=[3, 0])
+            self.assertEqual(result["status"], "stopped")
+            self.assertIn("constraint_violation:predicted_state[1].lower", result["stop_reasons"])
             self.assertEqual(result["state_violation_steps"], 0)
-
-    def test_constrained_controllers_respect_limits_and_settle(self):
-        engine = engine_with(DOUBLE_INTEGRATOR)
-        # LQR and PID are not constraint-aware and start inside their unconstrained region; MPC starts where bounds bind
-        for profile, start in ((LQR2, [0.8, 0]), (PID_DINT, [0.4, 0]), (MPC2, [3, 0])):
-            result = rollout(engine, DOUBLE_INTEGRATOR, profile, x0=start, steps=200, include_trajectory=True)
-            u, x = np.array(result["trajectory"]["u"]), np.array(result["trajectory"]["x"])
-            self.assertEqual(result["status"], "completed", (profile["controller"]["type"], result["stop_reasons"]))
-            self.assertLessEqual(np.abs(u).max(), 1 + 1e-6)
-            self.assertLessEqual(np.abs(x[:, 1]).max(), 1 + 1e-6)
-            self.assertLess(np.abs(x[-1]).max(), 0.05)
-            if profile is MPC2:
-                self.assertGreater(np.abs(x[:, 1]).max(), 0.95)      # the velocity bound was actually active
-
-    def test_unconstrained_law_is_rejected_rather_than_violating_a_bound(self):
-        engine = engine_with(DOUBLE_INTEGRATOR)
-        result = rollout(engine, DOUBLE_INTEGRATOR, LQR2, x0=[3, 0])
-        self.assertEqual(result["status"], "stopped")
-        self.assertIn("constraint_violation:predicted_state[1].lower", result["stop_reasons"])
-        self.assertEqual(result["state_violation_steps"], 0)
-
-    def test_slew_limited_mpc_and_disturbance_rejection_by_pid(self):
-        engine = engine_with(DOUBLE_INTEGRATOR)
-        result = rollout(engine, DOUBLE_INTEGRATOR, {**MPC2, "constraints": {"input_rate_limit": [2.0]}}, x0=[1, 0], steps=150,
-                         include_trajectory=True)
-        u = np.array([[0.0], *result["trajectory"]["u"]])
-        self.assertEqual(result["status"], "completed", result["stop_reasons"])
-        self.assertLessEqual(np.abs(np.diff(u, axis=0)).max(), 0.2 + 1e-6)
-        pid = {"controller": {"type": "pid", "loops": [{"input": 0, "output": 0, "kp": 2.0, "ki": 0.5, "kd": 3.0}]}}
-        load = [[0.0, -0.02]] * 600                      # constant velocity disturbance
-        result = rollout(engine, DOUBLE_INTEGRATOR, pid, x0=[0, 0], reference={"state": [1.0, 0.0]}, steps=600,
-                         disturbances=load, include_trajectory=True)
-        self.assertLess(abs(result["trajectory"]["y"][-1][0] - 1.0), 0.02)
-
-    def test_output_feedback_with_noise_and_model_mismatch(self):
-        engine = engine_with(NOISY_POSITION)
-        profile = {**LQR2, "estimator": {"x0": [0, 0], "P0": [[1, 0], [0, 1]]}}
-        result = rollout(engine, NOISY_POSITION, profile, x0=[1, 0], steps=300, seed=5, measurement_noise_std=[0.05],
-                         disturbance_std=[0.001, 0.005], plant={"B": [[0.004], [0.08]]}, include_trajectory=True)
-        self.assertEqual(result["status"], "completed", result["stop_reasons"])
-        self.assertLess(np.abs(np.array(result["trajectory"]["x"])[-50:, 0]).mean(), 0.1)
-        self.assertLess(abs(result["summary"]["mean_nis"] - 1.0), 0.5)
-
-    def test_trajectory_tracking(self):
-        engine = engine_with({**DOUBLE_INTEGRATOR, "frame": "plant"})
-        times = [0.1 * k for k in range(121)]
-        states = [[0.2 * (1 - np.cos(0.5 * t)) / 0.25, 0.4 * np.sin(0.5 * t)] for t in times]
-        reference = {"trajectory": {"times": times, "states": states, "units": ["m", "m/s"], "frame": "plant"}}
-        for profile in (LQR2, MPC2):
-            result = rollout(engine, DOUBLE_INTEGRATOR, profile, x0=[0, 0], reference=reference, steps=90)
+        with self.subTest("slew limited mpc and disturbance rejection by pid"):
+            engine = engine_with(DOUBLE_INTEGRATOR)
+            result = rollout(engine, DOUBLE_INTEGRATOR, {**MPC2, "constraints": {"input_rate_limit": [2.0]}}, x0=[1, 0], steps=150,
+                             include_trajectory=True)
+            u = np.array([[0.0], *result["trajectory"]["u"]])
             self.assertEqual(result["status"], "completed", result["stop_reasons"])
-            self.assertLess(result["metrics"]["rmse"][0], 0.08)
-
-    def test_robust_mpc_completes_under_worst_case_disturbance_where_nominal_is_stopped(self):
-        plant = {**DOUBLE_INTEGRATOR, "disturbance_bound": [0.0, 0.03]}
-        engine = engine_with(plant)
-        push = [[0.0, 0.03]] * 120                       # worst case, always towards the velocity limit
-        scenario = {"x0": [-2, 0], "reference": {"state": [0, 0]}, "steps": 120, "disturbances": push}
-        robust = {"controller": {"type": "robust_mpc", "Q": [[1, 0], [0, 1]], "R": [[0.1]], "horizon": 15}}
-        nominal = {"controller": {**robust["controller"], "type": "mpc"}}
-        held = rollout(engine, plant, robust, include_trajectory=True, **scenario)
-        self.assertEqual(held["status"], "completed", held["stop_reasons"])
-        self.assertEqual(held["state_violation_steps"], 0)
-        self.assertGreater(np.array(held["trajectory"]["x"])[:, 1].max(), 0.99)    # the tightened bound was used
-        stopped = rollout(engine, plant, nominal, **scenario)
-        self.assertEqual(stopped["status"], "stopped")                             # its plan ignores the disturbance
-        self.assertEqual(stopped["stop_reasons"], ["constraint_violation:predicted_state[1].upper"])
-
-    def test_predictive_and_barrier_filters_keep_an_aggressive_law_safe(self):
-        engine = engine_with(DOUBLE_INTEGRATOR)
-        aggressive = {"type": "pid", "loops": [{"input": 0, "output": 0, "kp": 8.0, "kd": 0.5}]}
-        unfiltered = rollout(engine, DOUBLE_INTEGRATOR, {"controller": aggressive}, x0=[-3, 0])
-        self.assertEqual(unfiltered["status"], "stopped")                    # candidate rejected, never clipped
-        self.assertTrue(any("predicted_state" in r for r in unfiltered["stop_reasons"]))
-        for safety_filter in ({"method": "predictive", "horizon": 20, "Q": [[1, 0], [0, 1]], "R": [[1]]},
-                              {"method": "cbf", "gamma": 0.1}):
-            result = rollout(engine, DOUBLE_INTEGRATOR, {"controller": aggressive, "safety_filter": safety_filter},
-                             x0=[-3, 0], steps=80)
-            self.assertEqual(result["state_violation_steps"], 0)
-            if safety_filter["method"] == "predictive":
+            self.assertLessEqual(np.abs(np.diff(u, axis=0)).max(), 0.2 + 1e-6)
+            pid = {"controller": {"type": "pid", "loops": [{"input": 0, "output": 0, "kp": 2.0, "ki": 0.5, "kd": 3.0}]}}
+            load = [[0.0, -0.02]] * 600                      # constant velocity disturbance
+            result = rollout(engine, DOUBLE_INTEGRATOR, pid, x0=[0, 0], reference={"state": [1.0, 0.0]}, steps=600,
+                             disturbances=load, include_trajectory=True)
+            self.assertLess(abs(result["trajectory"]["y"][-1][0] - 1.0), 0.02)
+        with self.subTest("output feedback with noise and model mismatch"):
+            engine = engine_with(NOISY_POSITION)
+            profile = {**LQR2, "estimator": {"x0": [0, 0], "P0": [[1, 0], [0, 1]]}}
+            result = rollout(engine, NOISY_POSITION, profile, x0=[1, 0], steps=300, seed=5, measurement_noise_std=[0.05],
+                             disturbance_std=[0.001, 0.005], plant={"B": [[0.004], [0.08]]}, include_trajectory=True)
+            self.assertEqual(result["status"], "completed", result["stop_reasons"])
+            self.assertLess(np.abs(np.array(result["trajectory"]["x"])[-50:, 0]).mean(), 0.1)
+            self.assertLess(abs(result["summary"]["mean_nis"] - 1.0), 0.5)
+        with self.subTest("trajectory tracking"):
+            engine = engine_with({**DOUBLE_INTEGRATOR, "frame": "plant"})
+            times = [0.1 * k for k in range(121)]
+            states = [[0.2 * (1 - np.cos(0.5 * t)) / 0.25, 0.4 * np.sin(0.5 * t)] for t in times]
+            reference = {"trajectory": {"times": times, "states": states, "units": ["m", "m/s"], "frame": "plant"}}
+            for profile in (LQR2, MPC2):
+                result = rollout(engine, DOUBLE_INTEGRATOR, profile, x0=[0, 0], reference=reference, steps=90)
                 self.assertEqual(result["status"], "completed", result["stop_reasons"])
+                self.assertLess(result["metrics"]["rmse"][0], 0.08)
+        with self.subTest("robust mpc completes under worst case disturbance where nominal is stopped"):
+            plant = {**DOUBLE_INTEGRATOR, "disturbance_bound": [0.0, 0.03]}
+            engine = engine_with(plant)
+            push = [[0.0, 0.03]] * 120                       # worst case, always towards the velocity limit
+            scenario = {"x0": [-2, 0], "reference": {"state": [0, 0]}, "steps": 120, "disturbances": push}
+            robust = {"controller": {"type": "robust_mpc", "Q": [[1, 0], [0, 1]], "R": [[0.1]], "horizon": 15}}
+            nominal = {"controller": {**robust["controller"], "type": "mpc"}}
+            held = rollout(engine, plant, robust, include_trajectory=True, **scenario)
+            self.assertEqual(held["status"], "completed", held["stop_reasons"])
+            self.assertEqual(held["state_violation_steps"], 0)
+            self.assertGreater(np.array(held["trajectory"]["x"])[:, 1].max(), 0.99)    # the tightened bound was used
+            stopped = rollout(engine, plant, nominal, **scenario)
+            self.assertEqual(stopped["status"], "stopped")                             # its plan ignores the disturbance
+            self.assertEqual(stopped["stop_reasons"], ["constraint_violation:predicted_state[1].upper"])
+        with self.subTest("predictive and barrier filters keep an aggressive law safe"):
+            engine = engine_with(DOUBLE_INTEGRATOR)
+            aggressive = {"type": "pid", "loops": [{"input": 0, "output": 0, "kp": 8.0, "kd": 0.5}]}
+            unfiltered = rollout(engine, DOUBLE_INTEGRATOR, {"controller": aggressive}, x0=[-3, 0])
+            self.assertEqual(unfiltered["status"], "stopped")                    # candidate rejected, never clipped
+            self.assertTrue(any("predicted_state" in r for r in unfiltered["stop_reasons"]))
+            for safety_filter in ({"method": "predictive", "horizon": 20, "Q": [[1, 0], [0, 1]], "R": [[1]]},
+                                  {"method": "cbf", "gamma": 0.1}):
+                result = rollout(engine, DOUBLE_INTEGRATOR, {"controller": aggressive, "safety_filter": safety_filter},
+                                 x0=[-3, 0], steps=80)
+                self.assertEqual(result["state_violation_steps"], 0)
+                if safety_filter["method"] == "predictive":
+                    self.assertEqual(result["status"], "completed", result["stop_reasons"])
 
     def test_infeasible_filter_never_approves_the_nominal_input(self):
         engine = engine_with(DOUBLE_INTEGRATOR)

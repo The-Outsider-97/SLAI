@@ -79,60 +79,109 @@ def test_layer_style_is_listed_and_updatable():
 
 
 # --------------------------------------------------------------------------- text
-def test_text_validation_and_editing():
-    d = fresh()
-    t = d.add_text((1, 2), "Hello", 2.5, rotation=90, degrees=True, halign="center", valign="middle")
-    assert d.get(t)["geometry"]["rotation"] == pytest.approx(math.pi / 2)
-    for bad in (dict(text="", height=1), dict(text="x", height=0), dict(text="a\x00b", height=1),
-                dict(text="x", height=1, halign="middle"), dict(text="x", height=1, valign="center"),
-                dict(text="x", height=1, width=-1), dict(text="x", height=1, line_spacing=9)):
-        with pytest.raises(GeometryValidationError):
-            d.add_text((0, 0), bad.pop("text"), bad.pop("height"), **bad)
-    d.set_text(t, "World")
-    assert d.get(t)["geometry"]["text"] == "World"
-    with pytest.raises(ValidationError):
-        d.set_text(d.add_line((0, 0), (1, 0)), "nope")
-
-
-def test_text_extents_are_estimated_and_follow_alignment_and_rotation():
-    d = fresh()
-    left = d.add_text((0, 0), "abcd", 10)                         # 4 chars * 0.6 * 10 wide, baseline at y=0
-    assert d.measure(left)["bounds"] == ((0.0, 0.0), (24.0, 10.0))
-    centred = d.add_text((0, 0), "abcd", 10, halign="center", valign="top")
-    assert d.measure(centred)["bounds"] == ((-12.0, -10.0), (12.0, 0.0))
-    turned = d.add_text((0, 0), "abcd", 10, rotation=90, degrees=True)
-    (x0, y0), (x1, y1) = d.measure(turned)["bounds"]
-    assert (x0, y0, x1, y1) == pytest.approx((-10.0, 0.0, 0.0, 24.0))
-    wrapped = d.add_text((0, 0), "aaaa bbbb cccc", 10, width=60)  # 10 chars per line -> 2 lines
-    assert ann.text_layout(d.get(wrapped)["geometry"])["lines"] == ["aaaa bbbb", "cccc"]
-
-
-def test_text_moves_rotates_and_scales_with_geometry():
-    d = fresh()
-    t = d.add_text((1, 0), "A", 2)
-    [t] = d.scale([t], 3, about=(0, 0))
-    g = d.get(t)["geometry"]
-    assert g["position"] == pytest.approx([3.0, 0.0]) and g["height"] == pytest.approx(6.0)
-    [t] = d.rotate([t], 90, about=(0, 0), degrees=True)
-    g = d.get(t)["geometry"]
-    assert g["position"] == pytest.approx([0.0, 3.0], abs=1e-12) and g["rotation"] == pytest.approx(math.pi / 2)
+def test_add_line(subtests):
+    with subtests.test("text validation and editing"):
+        d = fresh()
+        t = d.add_text((1, 2), "Hello", 2.5, rotation=90, degrees=True, halign="center", valign="middle")
+        assert d.get(t)["geometry"]["rotation"] == pytest.approx(math.pi / 2)
+        for bad in (dict(text="", height=1), dict(text="x", height=0), dict(text="a\x00b", height=1),
+                    dict(text="x", height=1, halign="middle"), dict(text="x", height=1, valign="center"),
+                    dict(text="x", height=1, width=-1), dict(text="x", height=1, line_spacing=9)):
+            with pytest.raises(GeometryValidationError):
+                d.add_text((0, 0), bad.pop("text"), bad.pop("height"), **bad)
+        d.set_text(t, "World")
+        assert d.get(t)["geometry"]["text"] == "World"
+        with pytest.raises(ValidationError):
+            d.set_text(d.add_line((0, 0), (1, 0)), "nope")
+    with subtests.test("text extents are estimated and follow alignment and rotation"):
+        d = fresh()
+        left = d.add_text((0, 0), "abcd", 10)                         # 4 chars * 0.6 * 10 wide, baseline at y=0
+        assert d.measure(left)["bounds"] == ((0.0, 0.0), (24.0, 10.0))
+        centred = d.add_text((0, 0), "abcd", 10, halign="center", valign="top")
+        assert d.measure(centred)["bounds"] == ((-12.0, -10.0), (12.0, 0.0))
+        turned = d.add_text((0, 0), "abcd", 10, rotation=90, degrees=True)
+        (x0, y0), (x1, y1) = d.measure(turned)["bounds"]
+        assert (x0, y0, x1, y1) == pytest.approx((-10.0, 0.0, 0.0, 24.0))
+        wrapped = d.add_text((0, 0), "aaaa bbbb cccc", 10, width=60)  # 10 chars per line -> 2 lines
+        assert ann.text_layout(d.get(wrapped)["geometry"])["lines"] == ["aaaa bbbb", "cccc"]
+    with subtests.test("text moves rotates and scales with geometry"):
+        d = fresh()
+        t = d.add_text((1, 0), "A", 2)
+        [t] = d.scale([t], 3, about=(0, 0))
+        g = d.get(t)["geometry"]
+        assert g["position"] == pytest.approx([3.0, 0.0]) and g["height"] == pytest.approx(6.0)
+        [t] = d.rotate([t], 90, about=(0, 0), degrees=True)
+        g = d.get(t)["geometry"]
+        assert g["position"] == pytest.approx([0.0, 3.0], abs=1e-12) and g["rotation"] == pytest.approx(math.pi / 2)
+    with subtests.test("make block and explode round trip the drawing"):
+        d = fresh()
+        a = d.add_line((2, 2), (6, 2))
+        b = d.add_circle((4, 4), 1)
+        before = sorted(d.measure(i)["bounds"] for i in (a, b))
+        info = d.make_block("pair", [a, b])
+        assert d.count() == 1 and d.get_block("pair")["base_point"] == [2.0, 2.0]
+        insert = info["insert"]
+        assert d.measure(insert)["bounds"] == ((2.0, 2.0), (6.0, 5.0))                        # the union of the originals
+        new = d.explode([insert])
+        assert d.count() == 2 and sorted(d.measure(i)["bounds"] for i in new) == before
+        assert d.blocks()[0]["used_by"] == 0                                                   # the definition stays
+        again = d.make_block("pair2", new, replace_with_insert=False, base_point=(0, 0))
+        assert again == {"block": "pair2", "insert": None} and d.count() == 2
+    with subtests.test("batches are atomic for the new operations"):
+        d = fresh()
+        d.add_line((0, 0), (1, 1))
+        revision, count = d.revision, d.count()
+        with pytest.raises(SpatialFormatError):
+            d.apply([{"op": "define_linetype", "name": "x", "pattern": [1, -1]},
+                     {"op": "define_block", "name": "b", "entities": [{"kind": "point", "geometry": {"position": [0, 0]}}]},
+                     {"op": "add", "kind": "insert", "geometry": {"block": "missing", "position": [0, 0]}}])
+        assert (d.revision, d.count(), d.linetypes(), d.blocks()) == (revision, count, [], [])
+        d.apply([{"op": "define_linetype", "name": "x", "pattern": [1, -1]},
+                 {"op": "define_block", "name": "b", "entities": [{"kind": "point", "geometry": {"position": [0, 0]}}]},
+                 {"op": "add", "kind": "insert", "geometry": {"block": "b", "position": [3, 3]}}])
+        assert d.revision == revision + 1 and d.count() == count + 1                           # one revision for the batch
 
 
 # --------------------------------------------------------------------------- hatch
-def test_hatch_area_is_even_odd_and_exact():
-    d = fresh()
-    outer, inner = square(d, 10), d.add_circle((5, 5), 2)
-    h = d.add_hatch([outer, inner])
-    assert d.area(h) == pytest.approx(100 - math.pi * 4)
-    nested = d.add_hatch([square(d, 10), d.add_circle((5, 5), 4), d.add_circle((5, 5), 2)])
-    assert d.area(nested) == pytest.approx(100 - math.pi * 16 + math.pi * 4)       # island inside the hole is filled again
-    path = d.add_hatch([{"kind": "path", "segments": [
-        {"kind": "line", "start": [0, 0], "end": [4, 0]},
-        {"kind": "arc", "center": [4, 2], "radius": 2, "start_angle": -math.pi / 2, "end_angle": math.pi / 2},
-        {"kind": "line", "start": [4, 4], "end": [0, 4]},
-        {"kind": "line", "start": [0, 4], "end": [0, 0]}]}])
-    assert d.area(path) == pytest.approx(16 + math.pi * 2)
-    assert d.measure(path)["length"] is None and d.measure(path)["area"] == pytest.approx(16 + math.pi * 2)
+def test_add_hatch(subtests):
+    with subtests.test("hatch area is even odd and exact"):
+        d = fresh()
+        outer, inner = square(d, 10), d.add_circle((5, 5), 2)
+        h = d.add_hatch([outer, inner])
+        assert d.area(h) == pytest.approx(100 - math.pi * 4)
+        nested = d.add_hatch([square(d, 10), d.add_circle((5, 5), 4), d.add_circle((5, 5), 2)])
+        assert d.area(nested) == pytest.approx(100 - math.pi * 16 + math.pi * 4)       # island inside the hole is filled again
+        path = d.add_hatch([{"kind": "path", "segments": [
+            {"kind": "line", "start": [0, 0], "end": [4, 0]},
+            {"kind": "arc", "center": [4, 2], "radius": 2, "start_angle": -math.pi / 2, "end_angle": math.pi / 2},
+            {"kind": "line", "start": [4, 4], "end": [0, 4]},
+            {"kind": "line", "start": [0, 4], "end": [0, 0]}]}])
+        assert d.area(path) == pytest.approx(16 + math.pi * 2)
+        assert d.measure(path)["length"] is None and d.measure(path)["area"] == pytest.approx(16 + math.pi * 2)
+    with subtests.test("hatch pattern lines stay inside the boundary"):
+        d = fresh()
+        h = d.add_hatch([square(d, 10), d.add_circle((5, 5), 2)], pattern="lines", spacing=1.0, angle=0.0)
+        lines = ann.hatch_lines(d.get(h)["geometry"])
+        assert lines
+        for (ax, ay), (bx, by) in lines:
+            assert ay == pytest.approx(by) and -1e-9 <= min(ax, bx) and max(ax, bx) <= 10 + 1e-9
+            mid = ((ax + bx) / 2, ay)
+            assert math.hypot(mid[0] - 5, mid[1] - 5) >= 2 - 1e-6 or not (0 < mid[0] < 10)
+        assert sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in lines) == pytest.approx(100 - math.pi * 4, rel=0.15)
+        with pytest.raises(ResourceLimitError):
+            ann.hatch_lines({**d.get(h)["geometry"], "spacing": 1e-6})
+    with subtests.test("insert bounds apply base point rotation and scale"):
+        d = fresh()
+        d.define_block("b", [{"kind": "line", "geometry": {"start": [0, 0], "end": [4, 0]}}], base_point=(1, 0))
+        plain = d.add_insert("b", (10, 10))
+        assert d.measure(plain)["bounds"] == ((9.0, 10.0), (13.0, 10.0))                      # base point (1,0) lands on (10,10)
+        big = d.add_insert("b", (10, 10), scale=2)
+        assert d.measure(big)["bounds"] == ((8.0, 10.0), (16.0, 10.0))
+        turned = d.add_insert("b", (0, 0), rotation=90, degrees=True)
+        (x0, y0), (x1, y1) = d.measure(turned)["bounds"]
+        assert (x0, y0, x1, y1) == pytest.approx((0.0, -1.0, 0.0, 3.0))
+        assert [v for corner in d.bounds() for v in corner] == pytest.approx([0.0, -1.0, 16.0, 10.0])   # union of all three
+        assert d.query_ids(kind="insert", within=((8, 9), (17, 11))) == [plain, big]
 
 
 def test_hatch_validation():
@@ -154,20 +203,6 @@ def test_hatch_validation():
                                                     {"kind": "line", "start": [5, 5], "end": [6, 5]}]}])
     with pytest.raises(GeometryValidationError):
         d.add_hatch([[(0, 0), (1, 1), (2, 2)]])                   # zero area
-
-
-def test_hatch_pattern_lines_stay_inside_the_boundary():
-    d = fresh()
-    h = d.add_hatch([square(d, 10), d.add_circle((5, 5), 2)], pattern="lines", spacing=1.0, angle=0.0)
-    lines = ann.hatch_lines(d.get(h)["geometry"])
-    assert lines
-    for (ax, ay), (bx, by) in lines:
-        assert ay == pytest.approx(by) and -1e-9 <= min(ax, bx) and max(ax, bx) <= 10 + 1e-9
-        mid = ((ax + bx) / 2, ay)
-        assert math.hypot(mid[0] - 5, mid[1] - 5) >= 2 - 1e-6 or not (0 < mid[0] < 10)
-    assert sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in lines) == pytest.approx(100 - math.pi * 4, rel=0.15)
-    with pytest.raises(ResourceLimitError):
-        ann.hatch_lines({**d.get(h)["geometry"], "spacing": 1e-6})
 
 
 # --------------------------------------------------------------------------- dimensions
@@ -225,18 +260,6 @@ def test_dimension_values_follow_their_points_and_explode_into_primitives():
 
 
 # --------------------------------------------------------------------------- blocks and inserts
-def test_insert_bounds_apply_base_point_rotation_and_scale():
-    d = fresh()
-    d.define_block("b", [{"kind": "line", "geometry": {"start": [0, 0], "end": [4, 0]}}], base_point=(1, 0))
-    plain = d.add_insert("b", (10, 10))
-    assert d.measure(plain)["bounds"] == ((9.0, 10.0), (13.0, 10.0))                      # base point (1,0) lands on (10,10)
-    big = d.add_insert("b", (10, 10), scale=2)
-    assert d.measure(big)["bounds"] == ((8.0, 10.0), (16.0, 10.0))
-    turned = d.add_insert("b", (0, 0), rotation=90, degrees=True)
-    (x0, y0), (x1, y1) = d.measure(turned)["bounds"]
-    assert (x0, y0, x1, y1) == pytest.approx((0.0, -1.0, 0.0, 3.0))
-    assert [v for corner in d.bounds() for v in corner] == pytest.approx([0.0, -1.0, 16.0, 10.0])   # union of all three
-    assert d.query_ids(kind="insert", within=((8, 9), (17, 11))) == [plain, big]
 
 
 def test_block_rules_cycles_depth_references_and_in_use():
@@ -294,22 +317,6 @@ def test_rename_redefine_and_remove_blocks():
         d.get_block("box")
 
 
-def test_make_block_and_explode_round_trip_the_drawing():
-    d = fresh()
-    a = d.add_line((2, 2), (6, 2))
-    b = d.add_circle((4, 4), 1)
-    before = sorted(d.measure(i)["bounds"] for i in (a, b))
-    info = d.make_block("pair", [a, b])
-    assert d.count() == 1 and d.get_block("pair")["base_point"] == [2.0, 2.0]
-    insert = info["insert"]
-    assert d.measure(insert)["bounds"] == ((2.0, 2.0), (6.0, 5.0))                        # the union of the originals
-    new = d.explode([insert])
-    assert d.count() == 2 and sorted(d.measure(i)["bounds"] for i in new) == before
-    assert d.blocks()[0]["used_by"] == 0                                                   # the definition stays
-    again = d.make_block("pair2", new, replace_with_insert=False, base_point=(0, 0))
-    assert again == {"block": "pair2", "insert": None} and d.count() == 2
-
-
 def test_explode_nested_and_layer_zero_inheritance():
     d = fresh()
     d.add_layer("walls")
@@ -328,21 +335,6 @@ def test_explode_nested_and_layer_zero_inheritance():
         d.explode([deep[0]])                                                               # a plain line
     with pytest.raises(ReferenceError):
         d.explode(["00000000-0000-4000-8000-000000000000"])
-
-
-def test_batches_are_atomic_for_the_new_operations():
-    d = fresh()
-    d.add_line((0, 0), (1, 1))
-    revision, count = d.revision, d.count()
-    with pytest.raises(SpatialFormatError):
-        d.apply([{"op": "define_linetype", "name": "x", "pattern": [1, -1]},
-                 {"op": "define_block", "name": "b", "entities": [{"kind": "point", "geometry": {"position": [0, 0]}}]},
-                 {"op": "add", "kind": "insert", "geometry": {"block": "missing", "position": [0, 0]}}])
-    assert (d.revision, d.count(), d.linetypes(), d.blocks()) == (revision, count, [], [])
-    d.apply([{"op": "define_linetype", "name": "x", "pattern": [1, -1]},
-             {"op": "define_block", "name": "b", "entities": [{"kind": "point", "geometry": {"position": [0, 0]}}]},
-             {"op": "add", "kind": "insert", "geometry": {"block": "b", "position": [3, 3]}}])
-    assert d.revision == revision + 1 and d.count() == count + 1                           # one revision for the batch
 
 
 def test_convert_unit_scales_every_length_in_the_new_content():

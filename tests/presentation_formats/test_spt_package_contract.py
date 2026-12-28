@@ -50,18 +50,17 @@ def runtime_reproduces_legacy_streams():
     return True
 
 
-def test_a_rewritten_legacy_package_keeps_every_member_and_header():
-    raw = LEGACY.read_bytes()
-    again = SPTDocument.from_bytes(raw).dumps()
-    assert members(again) == members(raw)                     # names, order, headers, CRCs and uncompressed bytes
-    assert members(again)[0][:2] == ("mimetype", zipfile.ZIP_STORED)
-
-
-def test_writing_is_deterministic_within_a_runtime_and_a_second_rewrite_changes_nothing():
-    doc = SPTDocument.from_bytes(LEGACY.read_bytes())
-    first = doc.dumps()
-    assert doc.dumps() == first
-    assert SPTDocument.from_bytes(first).dumps() == first
+def test_read_bytes(subtests):
+    with subtests.test("a rewritten legacy package keeps every member and header"):
+        raw = LEGACY.read_bytes()
+        again = SPTDocument.from_bytes(raw).dumps()
+        assert members(again) == members(raw)                     # names, order, headers, CRCs and uncompressed bytes
+        assert members(again)[0][:2] == ("mimetype", zipfile.ZIP_STORED)
+    with subtests.test("writing is deterministic within a runtime and a second rewrite changes nothing"):
+        doc = SPTDocument.from_bytes(LEGACY.read_bytes())
+        first = doc.dumps()
+        assert doc.dumps() == first
+        assert SPTDocument.from_bytes(first).dumps() == first
 
 
 @pytest.mark.parametrize("level", [1, 6, 9])

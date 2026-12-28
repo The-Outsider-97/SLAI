@@ -71,26 +71,80 @@ def _reseal(data: bytes, *, version: str | None = None,
     return out.getvalue()
 
 
-def test_known_package_preview_is_complete_and_plain_text():
-    data = sldc.dumps_package(_modern())
-    result = sldc.preview_package(data)
-    assert result["complete"]
-    assert "Introduction" in result["text"]
-    assert "Known content" in result["text"]
-    assert result["read_only"]
-
-
-def test_unknown_required_feature_is_read_only_previewable():
-    data = _reseal(
-        sldc.dumps_package(_modern()), version="1.7.0",
-        requires=["future-holograms"],
-    )
-    with pytest.raises(sldc.SLDCUnsupportedError):
-        sldc.loads_package(data)
-    result = sldc.preview_package(data)
-    assert result["complete"] is False
-    assert "future-holograms" in result["unsupported_requires"]
-    assert result["newer_than_known"]
+def test_dumps_package(subtests):
+    with subtests.test("known package preview is complete and plain text"):
+        data = sldc.dumps_package(_modern())
+        result = sldc.preview_package(data)
+        assert result["complete"]
+        assert "Introduction" in result["text"]
+        assert "Known content" in result["text"]
+        assert result["read_only"]
+    with subtests.test("unknown required feature is read only previewable"):
+        data = _reseal(
+            sldc.dumps_package(_modern()), version="1.7.0",
+            requires=["future-holograms"],
+        )
+        with pytest.raises(sldc.SLDCUnsupportedError):
+            sldc.loads_package(data)
+        result = sldc.preview_package(data)
+        assert result["complete"] is False
+        assert "future-holograms" in result["unsupported_requires"]
+        assert result["newer_than_known"]
+    with subtests.test("preview does not accept boolean levels or unsafe ids"):
+        def mutate(document):
+            document["blocks"][0]["id"] = "../escape"
+            document["blocks"][0]["attributes"] = {"level": True}
+            document["blocks"][1]["id"] = ["not", "an", "id"]
+        data = _reseal(sldc.dumps_package(_modern()), version="1.7.0", mutate=mutate)
+        preview = sldc.preview_package(data)
+        assert preview["blocks"][0]["id"] is None
+        assert preview["blocks"][0]["level"] is None
+        assert preview["blocks"][1]["id"] is None
+        assert [b["text"] for b in preview["blocks"]] == [
+            "Introduction", "Known content",
+        ]
+    with subtests.test("preview to package rebuilds without unknown original fields"):
+        data = _reseal(
+            sldc.dumps_package(_modern()), version="1.7.0",
+            requires=["unknown-feature"],
+        )
+        preview = sldc.preview_package(data)
+        new = sldc.preview_to_package(preview)
+        assert new.document["id"] != "doc-preview"
+        assert new.version == sldc.FORMAT_VERSION
+        assert not new.assets and not new.comments and not new.signatures
+        assert all(b["type"] == "paragraph" for b in new.document["blocks"])
+        assert "Introduction" in sldc.extract_text(new)
+        assert sldc.loads_package(sldc.dumps_package(new)).document == new.document
+    with subtests.test("inspection reports newer minor without rewriting"):
+        original = sldc.dumps_package(_modern())
+        report = sldc.inspect_package(original)
+        assert report["newer_than_known"] is False
+        data = _reseal(original, version="1.7.2")
+        report = sldc.inspect_package(data)
+        assert report["newer_than_known"] is True
+        loaded = sldc.loads_package(data)
+        assert loaded.version == "1.7.2"
+        with pytest.raises(sldc.SLDCUnsupportedError):
+            sldc.dumps_package(loaded)
+    with subtests.test("unknown required feature reported in preview notes"):
+        data = _reseal(
+            sldc.dumps_package(_modern()), version="1.2.0", requires=["holo-layout"],
+        )
+        preview = sldc.preview_package(data)
+        assert "holo-layout" in " ".join(preview["notes"])
+        assert preview["unsupported_requires"] == ["holo-layout"]
+        assert preview["complete"] is False
+    with subtests.test("invalid future title falls back without copying unknown data"):
+        def mutate(document):
+            document["title"] = ["not", "text"]
+            document["blocks"][1]["future_data"] = {"sensitive": "not copied"}
+        preview = sldc.preview_package(
+            _reseal(sldc.dumps_package(_modern()), version="1.7.0", mutate=mutate)
+        )
+        assert preview["title"] == "Untitled document"
+        assert "not copied" not in repr(preview)
+        assert any("title" in note.lower() for note in preview["notes"])
 
 
 def test_hostile_future_blocks_are_reduced_to_plain_text():
@@ -137,21 +191,6 @@ def test_preview_preserves_valid_heading_level_and_sanitizes_invalid_identifiers
         "heading-1", "paragraph-1",
     ]
     assert all("level" not in b for b in converted.document["blocks"])
-
-
-def test_preview_does_not_accept_boolean_levels_or_unsafe_ids():
-    def mutate(document):
-        document["blocks"][0]["id"] = "../escape"
-        document["blocks"][0]["attributes"] = {"level": True}
-        document["blocks"][1]["id"] = ["not", "an", "id"]
-    data = _reseal(sldc.dumps_package(_modern()), version="1.7.0", mutate=mutate)
-    preview = sldc.preview_package(data)
-    assert preview["blocks"][0]["id"] is None
-    assert preview["blocks"][0]["level"] is None
-    assert preview["blocks"][1]["id"] is None
-    assert [b["text"] for b in preview["blocks"]] == [
-        "Introduction", "Known content",
-    ]
 
 
 def test_hostile_shape_preview_keeps_safe_structure_and_omits_unsafe_content():
@@ -202,23 +241,6 @@ def test_hostile_shape_preview_keeps_safe_structure_and_omits_unsafe_content():
                for b in clean.document["blocks"])
 
 
-
-
-def test_preview_to_package_rebuilds_without_unknown_original_fields():
-    data = _reseal(
-        sldc.dumps_package(_modern()), version="1.7.0",
-        requires=["unknown-feature"],
-    )
-    preview = sldc.preview_package(data)
-    new = sldc.preview_to_package(preview)
-    assert new.document["id"] != "doc-preview"
-    assert new.version == sldc.FORMAT_VERSION
-    assert not new.assets and not new.comments and not new.signatures
-    assert all(b["type"] == "paragraph" for b in new.document["blocks"])
-    assert "Introduction" in sldc.extract_text(new)
-    assert sldc.loads_package(sldc.dumps_package(new)).document == new.document
-
-
 def test_preview_never_ignores_corrupt_source_container():
     raw = bytearray(sldc.dumps_package(_modern()))
     raw[-1] ^= 255
@@ -240,19 +262,6 @@ def test_preview_never_ignores_corrupt_source_container():
             archive.writestr(name, payload)
     with pytest.raises(sldc.SLDCError):
         sldc.preview_package(tampered.getvalue())
-
-
-def test_inspection_reports_newer_minor_without_rewriting():
-    original = sldc.dumps_package(_modern())
-    report = sldc.inspect_package(original)
-    assert report["newer_than_known"] is False
-    data = _reseal(original, version="1.7.2")
-    report = sldc.inspect_package(data)
-    assert report["newer_than_known"] is True
-    loaded = sldc.loads_package(data)
-    assert loaded.version == "1.7.2"
-    with pytest.raises(sldc.SLDCUnsupportedError):
-        sldc.dumps_package(loaded)
 
 
 def test_newest_version_is_numeric_not_lexical():
@@ -321,25 +330,3 @@ def test_future_unknown_types_with_text_do_not_inflate_skipped_block_count():
     assert preview["skipped_blocks"] == 2
     assert preview["blocks"][-1] == {"type": "paragraph", "text": "future text"}
     assert any("unknown" in note.lower() for note in preview["notes"])
-
-
-def test_unknown_required_feature_reported_in_preview_notes():
-    data = _reseal(
-        sldc.dumps_package(_modern()), version="1.2.0", requires=["holo-layout"],
-    )
-    preview = sldc.preview_package(data)
-    assert "holo-layout" in " ".join(preview["notes"])
-    assert preview["unsupported_requires"] == ["holo-layout"]
-    assert preview["complete"] is False
-
-
-def test_invalid_future_title_falls_back_without_copying_unknown_data():
-    def mutate(document):
-        document["title"] = ["not", "text"]
-        document["blocks"][1]["future_data"] = {"sensitive": "not copied"}
-    preview = sldc.preview_package(
-        _reseal(sldc.dumps_package(_modern()), version="1.7.0", mutate=mutate)
-    )
-    assert preview["title"] == "Untitled document"
-    assert "not copied" not in repr(preview)
-    assert any("title" in note.lower() for note in preview["notes"])

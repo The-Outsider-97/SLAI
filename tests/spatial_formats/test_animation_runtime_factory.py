@@ -12,19 +12,18 @@ from src.utils.spatial_formats.adapters.spatial_format_runtime import build_anim
 from src.utils.spatial_formats.sgeo.scene import Scene
 
 
-def test_factory_binds_the_supplied_authoritative_scene():
-    scene = Scene(name="Runtime factory regression")
-    adapter = build_animation_adapter(scene)
-    assert isinstance(adapter, SGEOAnimationAdapter)
-    assert adapter.document_id == scene.document_id
-    assert adapter.revision == scene.revision
-    assert adapter.metadata is scene.metadata
-    assert adapter.animation_edit_lock is scene._mutation_lock
-
-
-def test_factory_rejects_invalid_scene_types():
-    with pytest.raises(TypeError, match="SGEO Scene"):
-        build_animation_adapter(None)
+def test_build_animation_adapter_factory_scene(subtests):
+    with subtests.test("factory binds the supplied authoritative scene"):
+        scene = Scene(name="Runtime factory regression")
+        adapter = build_animation_adapter(scene)
+        assert isinstance(adapter, SGEOAnimationAdapter)
+        assert adapter.document_id == scene.document_id
+        assert adapter.revision == scene.revision
+        assert adapter.metadata is scene.metadata
+        assert adapter.animation_edit_lock is scene._mutation_lock
+    with subtests.test("factory rejects invalid scene types"):
+        with pytest.raises(TypeError, match="SGEO Scene"):
+            build_animation_adapter(None)
 
 
 def test_factory_import_does_not_initialize_agents():

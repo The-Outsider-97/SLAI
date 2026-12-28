@@ -57,24 +57,23 @@ class PathInventoryTests(unittest.TestCase):
         self.assertEqual(unclassified, [], 'Classify new communication paths in communication_paths.INVENTORY '
                                            '(a message must use the protected contract)')
 
-    def test_the_inventory_names_no_path_that_no_longer_exists(self):
-        stale = sorted((entry.file, entry.primitive) for entry in HERE if (entry.file, entry.primitive) not in call_sites())
-        self.assertEqual(stale, [])
-
-    def test_a_message_path_is_never_exempt(self):
-        for entry in INVENTORY:
-            if entry.classification == 'message':
-                self.assertIn(entry.status, ('covered', 'designated'), entry)
-            if entry.status in ('covered', 'designated', 'governed'):
-                self.assertTrue(entry.via, entry)
-            if entry.status == 'exempt':
-                self.assertTrue(entry.why, entry)
-
-    def test_the_mechanisms_named_exist(self):
-        from src.communication import communication_integration
-        for entry in INVENTORY:
-            if entry.via in ('protect_message', 'capture_publication'):
-                self.assertTrue(callable(getattr(communication_integration, entry.via)), entry)
+    def test_path_inventory(self):
+        with self.subTest("the inventory names no path that no longer exists"):
+            stale = sorted((entry.file, entry.primitive) for entry in HERE if (entry.file, entry.primitive) not in call_sites())
+            self.assertEqual(stale, [])
+        with self.subTest("a message path is never exempt"):
+            for entry in INVENTORY:
+                if entry.classification == 'message':
+                    self.assertIn(entry.status, ('covered', 'designated'), entry)
+                if entry.status in ('covered', 'designated', 'governed'):
+                    self.assertTrue(entry.via, entry)
+                if entry.status == 'exempt':
+                    self.assertTrue(entry.why, entry)
+        with self.subTest("the mechanisms named exist"):
+            from src.communication import communication_integration
+            for entry in INVENTORY:
+                if entry.via in ('protect_message', 'capture_publication'):
+                    self.assertTrue(callable(getattr(communication_integration, entry.via)), entry)
 
     def test_denominators(self):
         sites = call_sites()

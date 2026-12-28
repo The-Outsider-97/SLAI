@@ -63,13 +63,23 @@ def test_invalid_features_are_rejected(toy, values):
         toy[1].contract.canonicalize(values, units)
 
 
-def test_domain_bounds_and_joint_constraints():
-    settings = load_settings()
-    contract = settings.plan("stem.beam_deflection_ss_udl").contract
-    assert contract.domain_violations(np.array([4.0, 1000.0, 1e-4, 2e11])) == []
-    assert "out_of_bounds:span" in contract.domain_violations(np.array([40.0, 1000.0, 1e-4, 2e11]))
-    assert "constraint:small-deflection" in contract.domain_violations(np.array([12.0, 50000.0, 1e-6, 8e9]))
-    assert TargetContract.from_dict(contract.to_dict()).digest == contract.digest
+def test_load_settings(subtests):
+    with subtests.test("domain bounds and joint constraints"):
+        settings = load_settings()
+        contract = settings.plan("stem.beam_deflection_ss_udl").contract
+        assert contract.domain_violations(np.array([4.0, 1000.0, 1e-4, 2e11])) == []
+        assert "out_of_bounds:span" in contract.domain_violations(np.array([40.0, 1000.0, 1e-4, 2e11]))
+        assert "constraint:small-deflection" in contract.domain_violations(np.array([12.0, 50000.0, 1e-6, 8e9]))
+        assert TargetContract.from_dict(contract.to_dict()).digest == contract.digest
+    with subtests.test("default configuration is experimental without thresholds"):
+        settings = load_settings()
+        assert settings.values["status"] == "experimental"
+        for target_id in settings.target_ids:
+            plan = settings.plan(target_id)
+            assert plan.contract.tolerance_absolute is None and plan.contract.tolerance_relative is None
+            assert all(value is None for value in plan.gates.values())
+        with pytest.raises(DomainModelTrainingError):
+            settings.plan("unknown.target")
 
 
 def test_builtin_adapters_match_independent_analysis():
@@ -119,15 +129,6 @@ def test_identifiers_block_path_traversal(value):
 
 
 # -- configuration -----------------------------------------------------------
-def test_default_configuration_is_experimental_without_thresholds():
-    settings = load_settings()
-    assert settings.values["status"] == "experimental"
-    for target_id in settings.target_ids:
-        plan = settings.plan(target_id)
-        assert plan.contract.tolerance_absolute is None and plan.contract.tolerance_relative is None
-        assert all(value is None for value in plan.gates.values())
-    with pytest.raises(DomainModelTrainingError):
-        settings.plan("unknown.target")
 
 
 def test_configuration_rejects_unknown_keys_and_unregistered_callables(tmp_path, toy_adapter):

@@ -16,50 +16,55 @@ AGENTS = Path(__file__).resolve().parents[2] / "src" / "agents"
 
 
 class CentralGateCoverageTests(unittest.TestCase):
-    def test_every_factory_agent_inherits_base_agent_and_none_replaces_execute(self):
-        report = integration_report(AGENTS)
-        self.assertEqual(report["summary"]["not_covered_by_central_gate"], [])  # a replaced execute() would bypass the gate
-        self.assertEqual(report["summary"]["covered_by_central_gate"], report["summary"]["agents"])
-        self.assertIn("static analysis", report["basis"])
-
-    def test_inherited_execute_is_a_registered_capability_for_every_agent(self):
-        reg = CapabilityRegistry()
-        counts = register_all(reg, AGENTS)
-        self.assertEqual([a for a in counts if reg.resolve(a, "execute") is None], [])
+    def test_central_gate_coverage_every_agent_agent(self):
+        with self.subTest("every factory agent inherits base agent and none replaces execute"):
+            report = integration_report(AGENTS)
+            self.assertEqual(report["summary"]["not_covered_by_central_gate"], [])  # a replaced execute() would bypass the gate
+            self.assertEqual(report["summary"]["covered_by_central_gate"], report["summary"]["agents"])
+            self.assertIn("static analysis", report["basis"])
+        with self.subTest("inherited execute is a registered capability for every agent"):
+            reg = CapabilityRegistry()
+            counts = register_all(reg, AGENTS)
+            self.assertEqual([a for a in counts if reg.resolve(a, "execute") is None], [])
 
 
 class ManifestTests(unittest.TestCase):
-    def test_every_factory_agent_is_discovered_and_resolved(self):
-        specs = factory_specs(AGENTS)
-        manifest = build_manifest(AGENTS)
-        self.assertGreaterEqual(len(specs), 30)
-        self.assertEqual(set(specs), set(manifest))
-        self.assertEqual([a for a, m in manifest.items() if not m["resolved"]], [])
-        self.assertIn("governance", manifest)
-
-    def test_registration_is_conservative_by_default(self):
-        reg = CapabilityRegistry()
-        counts = register_all(reg, AGENTS)
-        self.assertTrue(all(n > 0 for n in counts.values()))
-        cap = next(c for c in reg.list() if c.owner_agent == "reader")
-        self.assertEqual(cap.allowed_data_classes, frozenset({DataClass.NON_PERSONAL, DataClass.ANONYMISED}))
-        self.assertFalse(cap.tenant_bound)
-
-    def test_personal_data_agents_are_an_explicit_opt_in_and_tenant_bound(self):
-        reg = CapabilityRegistry()
-        register_all(reg, AGENTS, personal_data_agents=["privacy"], human_approval_actions=["privacy.evaluate_privacy"])
-        cap = reg.resolve("privacy", "evaluate_privacy")
-        self.assertIn(DataClass.PERSONAL, cap.allowed_data_classes)
-        self.assertTrue(cap.tenant_bound)
-        self.assertTrue(cap.requires_human_approval)
-        self.assertNotIn(DataClass.PERSONAL, reg.resolve("reader", "perform_task").allowed_data_classes)
-
-    def test_private_and_unknown_actions_are_not_registered(self):
-        reg = CapabilityRegistry()
-        register_all(reg, AGENTS)
-        self.assertIsNone(reg.resolve("privacy", "_disabled_privacy_decision"))
-        self.assertIsNone(reg.resolve("privacy", "no_such_action"))
-        self.assertIsNone(reg.resolve("no_such_agent", "perform_task"))
+    def test_manifest(self):
+        with self.subTest("every factory agent is discovered and resolved"):
+            specs = factory_specs(AGENTS)
+            manifest = build_manifest(AGENTS)
+            self.assertGreaterEqual(len(specs), 30)
+            self.assertEqual(set(specs), set(manifest))
+            self.assertEqual([a for a, m in manifest.items() if not m["resolved"]], [])
+            self.assertIn("governance", manifest)
+        with self.subTest("registration is conservative by default"):
+            reg = CapabilityRegistry()
+            counts = register_all(reg, AGENTS)
+            self.assertTrue(all(n > 0 for n in counts.values()))
+            cap = next(c for c in reg.list() if c.owner_agent == "reader")
+            self.assertEqual(cap.allowed_data_classes, frozenset({DataClass.NON_PERSONAL, DataClass.ANONYMISED}))
+            self.assertFalse(cap.tenant_bound)
+        with self.subTest("personal data agents are an explicit opt in and tenant bound"):
+            reg = CapabilityRegistry()
+            register_all(reg, AGENTS, personal_data_agents=["privacy"], human_approval_actions=["privacy.evaluate_privacy"])
+            cap = reg.resolve("privacy", "evaluate_privacy")
+            self.assertIn(DataClass.PERSONAL, cap.allowed_data_classes)
+            self.assertTrue(cap.tenant_bound)
+            self.assertTrue(cap.requires_human_approval)
+            self.assertNotIn(DataClass.PERSONAL, reg.resolve("reader", "perform_task").allowed_data_classes)
+        with self.subTest("private and unknown actions are not registered"):
+            reg = CapabilityRegistry()
+            register_all(reg, AGENTS)
+            self.assertIsNone(reg.resolve("privacy", "_disabled_privacy_decision"))
+            self.assertIsNone(reg.resolve("privacy", "no_such_action"))
+            self.assertIsNone(reg.resolve("no_such_agent", "perform_task"))
+        with self.subTest("integration report is honest about what it is"):
+            reg = CapabilityRegistry()
+            register_all(reg, AGENTS)
+            rep = integration_report(AGENTS, reg)
+            self.assertIn("not proof of runtime behaviour", rep["basis"])
+            self.assertEqual(rep["summary"]["capabilities_registered_for"], rep["summary"]["agents"])
+            self.assertTrue(all(r["delegation_guarded"] for r in rep["agents"].values()))
 
     def test_registry_enforcement_through_the_delegation_guard(self):
         reg = CapabilityRegistry()
@@ -83,14 +88,6 @@ class ManifestTests(unittest.TestCase):
             check_delegable(Reader(), target_name="reader", action="other")
         with self.assertRaises(DelegationDenied):
             check_delegable(Reader(), target_name="unknown_agent", action="perform_task")
-
-    def test_integration_report_is_honest_about_what_it_is(self):
-        reg = CapabilityRegistry()
-        register_all(reg, AGENTS)
-        rep = integration_report(AGENTS, reg)
-        self.assertIn("not proof of runtime behaviour", rep["basis"])
-        self.assertEqual(rep["summary"]["capabilities_registered_for"], rep["summary"]["agents"])
-        self.assertTrue(all(r["delegation_guarded"] for r in rep["agents"].values()))
 
 
 class FileStoreAdapterTests(unittest.TestCase):

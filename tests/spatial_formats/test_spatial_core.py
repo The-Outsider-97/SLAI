@@ -40,27 +40,38 @@ def test_transform_inverse_and_composition():
     assert transform_point(invert_transform(affine),transform_point(affine,(1,2,3)))==pytest.approx((1,2,3))
     assert compose(affine,invert_transform(affine))==pytest.approx(IDENTITY)
 
-def test_cycle_rejected():
-    a,b=new_id(),new_id()
-    objects=[{"id":a,"parent":b},{"id":b,"parent":a}]
-    with pytest.raises(ValidationError):
-        Scene(objects=objects)
+def test_scene(subtests):
+    with subtests.test("cycle rejected"):
+        a,b=new_id(),new_id()
+        objects=[{"id":a,"parent":b},{"id":b,"parent":a}]
+        with pytest.raises(ValidationError):
+            Scene(objects=objects)
+    with subtests.test("orphan rejected"):
+        with pytest.raises(ValidationError):
+            Scene(objects=[{"id":new_id(),"parent":new_id()}])
+    with subtests.test("family generator"):
+        fam={"id":new_id(),"name":"Block",
+             "parameters":{k:{"type":"length","default":1.0,"min":0.1,"max":5.0} for k in ("width","depth","height")},
+             "generator":{"kind":"builtin.box_v1"}}
+        validate_family(fam)
+        assert generate_geometry(fam,{"width":2.0})["size"]==[2.0,1.0,1.0]
+        with pytest.raises(ValidationError):
+            generate_geometry(fam,{"width":-3})
+    with subtests.test("metadata namespace required"):
+        with pytest.raises(ValidationError):
+            Scene(metadata={"unqualified":1})
 
-def test_orphan_rejected():
-    with pytest.raises(ValidationError):
-        Scene(objects=[{"id":new_id(),"parent":new_id()}])
-
-def test_svg_line_roundtrip():
-    drawing=Drawing()
-    drawing.add("line",{"start":[0,1],"end":[4,5]})
-    loaded=import_svg(export_svg(drawing))
-    assert loaded.entities[0]["geometry"]==drawing.entities[0]["geometry"]
-
-def test_svg_point_roundtrip():
-    drawing=Drawing()
-    drawing.add("point",{"position":[2,3]})
-    loaded=import_svg(export_svg(drawing))
-    assert loaded.entities[0]["kind"]=="point"
+def test_export_svg_roundtrip(subtests):
+    with subtests.test("svg line roundtrip"):
+        drawing=Drawing()
+        drawing.add("line",{"start":[0,1],"end":[4,5]})
+        loaded=import_svg(export_svg(drawing))
+        assert loaded.entities[0]["geometry"]==drawing.entities[0]["geometry"]
+    with subtests.test("svg point roundtrip"):
+        drawing=Drawing()
+        drawing.add("point",{"position":[2,3]})
+        loaded=import_svg(export_svg(drawing))
+        assert loaded.entities[0]["kind"]=="point"
 
 def test_mesh_stl_roundtrip():
     geo={"kind":"mesh","vertices":[[0,0,0],[1,0,0],[0,1,0]],"faces":[[0,1,2]]}
@@ -72,15 +83,6 @@ def test_mesh_rejects_nan_and_degenerate_triangles():
         validate_geometry({"kind":"mesh","vertices":[[0,0,0],[float("nan"),0,0],[0,1,0]],"faces":[[0,1,2]]})
     with pytest.raises(ValidationError):
         validate_geometry({"kind":"mesh","vertices":[[0,0,0],[1,0,0],[2,0,0]],"faces":[[0,1,2]]})
-
-def test_family_generator():
-    fam={"id":new_id(),"name":"Block",
-         "parameters":{k:{"type":"length","default":1.0,"min":0.1,"max":5.0} for k in ("width","depth","height")},
-         "generator":{"kind":"builtin.box_v1"}}
-    validate_family(fam)
-    assert generate_geometry(fam,{"width":2.0})["size"]==[2.0,1.0,1.0]
-    with pytest.raises(ValidationError):
-        generate_geometry(fam,{"width":-3})
 
 def test_corrupt_archive_rejected(tmp_path):
     scene=Scene()
@@ -94,10 +96,6 @@ def test_corrupt_archive_rejected(tmp_path):
     damaged.write_bytes(data)
     with pytest.raises(IntegrityError):
         load_package(damaged)
-
-def test_metadata_namespace_required():
-    with pytest.raises(ValidationError):
-        Scene(metadata={"unqualified":1})
 
 
 def test_fsync_receives_writable_file_descriptor(tmp_path, monkeypatch):

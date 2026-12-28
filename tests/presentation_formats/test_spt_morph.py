@@ -95,17 +95,29 @@ def test_endpoint_identity_seek_repeat_clicks_and_concurrent_property():
     assert at(doc, s, 2.5, event_history=clicks)[0]["bounds"]["x"] == 335
 
 
-def test_geometric_continuity_area_and_exact_input_corners():
-    doc, s, *_ = pair()
-    a, b = [outlines(c, 96) for c in at(doc, s, 0)]
-    matched = plan(a, b, {})[0]
-    assert set(a[0].points) <= {x for _, x, y in matched[0]}
-    areas = [abs(area(intermediate(matched, i / 60, "linear"))) for i in range(61)]
-    assert areas[0] == pytest.approx(1)
-    assert areas[-1] == pytest.approx(pi / 4, abs=0.001)
-    assert max(abs(p - q) for p, q in zip(areas, areas[1:])) < 0.01
-    reversed_square = Outline([1 + 1j, 1, 0j, 1j])
-    assert all(abs(p - q) < 1e-8 for _, p, q in align(a[0], reversed_square, [], False, []))
+def test_outlines(subtests):
+    with subtests.test("geometric continuity area and exact input corners"):
+        doc, s, *_ = pair()
+        a, b = [outlines(c, 96) for c in at(doc, s, 0)]
+        matched = plan(a, b, {})[0]
+        assert set(a[0].points) <= {x for _, x, y in matched[0]}
+        areas = [abs(area(intermediate(matched, i / 60, "linear"))) for i in range(61)]
+        assert areas[0] == pytest.approx(1)
+        assert areas[-1] == pytest.approx(pi / 4, abs=0.001)
+        assert max(abs(p - q) for p, q in zip(areas, areas[1:])) < 0.01
+        reversed_square = Outline([1 + 1j, 1, 0j, 1j])
+        assert all(abs(p - q) < 1e-8 for _, p, q in align(a[0], reversed_square, [], False, []))
+    with subtests.test("mixed kerning accents words and groups"):
+        doc, s, a, b = pair()
+        t = doc.add_text(
+            s, "É O", BOX, style={"font_size": 76, "align": "center", "line_spacing": 1.3, "italic": True}
+        )
+        items = at(doc, s, 0)
+        glyphs = outlines(items[-1], 48)
+        assert {g.word for g in glyphs} == {0, 1}
+        assert any(g.hole for g in glyphs)
+        update(doc, t, payload={"paragraphs": [{"runs": [{"text": "E\u0301 O"}]}]})
+        assert handles(at(doc, s, 0)[-1], 48) == handles(items[-1], 48)
 
 
 @pytest.mark.parametrize("kind", ["linear", "smooth", "preserve"])
@@ -157,17 +169,66 @@ def test_bezier_open_or_closed(closed, controls):
     assert cmd["morph"]["d"].endswith("Z") == closed
 
 
-def test_compound_path_hole_to_solid_and_svg():
-    doc, s, a, b = pair()
-    outside = contour([(0, 0), (1, 0), (1, 1), (0, 1)])
-    hole = contour([(0.3, 0.3), (0.3, 0.7), (0.7, 0.7), (0.7, 0.3)])
-    update(doc, a, payload={"geometry": outside, "contours": [hole]})
-    doc.add_morph(s, a, b)
-    (cmd,) = at(doc, s, 0.5)
-    assert cmd["morph"]["d"].count("M") == 2
-    svg, _ = doc.to_svg(s)
-    assert 'fill-rule="evenodd"' in str(svg)
-    assert at(doc, s, 1)[0]["id"] == b
+def test_add_morph(subtests):
+    with subtests.test("compound path hole to solid and svg"):
+        doc, s, a, b = pair()
+        outside = contour([(0, 0), (1, 0), (1, 1), (0, 1)])
+        hole = contour([(0.3, 0.3), (0.3, 0.7), (0.7, 0.7), (0.7, 0.3)])
+        update(doc, a, payload={"geometry": outside, "contours": [hole]})
+        doc.add_morph(s, a, b)
+        (cmd,) = at(doc, s, 0.5)
+        assert cmd["morph"]["d"].count("M") == 2
+        svg, _ = doc.to_svg(s)
+        assert 'fill-rule="evenodd"' in str(svg)
+        assert at(doc, s, 1)[0]["id"] == b
+    with subtests.test("missing font stale anchors and shape labels are reported"):
+        doc, s, a, b = pair()
+        text = doc.add_text(s, "Hello", BOX, style={"font_family": "Missing SPT Face 923"})
+        doc.add_morph(s, text, b)
+        assert {c["morph"]["mode"] for c in at(doc, s, 0.5) if "morph" in c} == {"crossfade"}
+        doc.undo()
+        doc.add_morph(s, a, b, options={"mode": "guided", "anchors": [[7, 0, 0, 0]]})
+        assert "stale" in next(c for c in at(doc, s, 0.5) if "morph" in c)["morph"]["reason"]
+        doc.undo()
+        update(doc, a, payload={"shape": "rectangle", "paragraphs": [{"runs": [{"text": "Label"}]}]})
+        doc.add_morph(s, a, b)
+        assert next(c for c in at(doc, s, 0.5) if "morph" in c)["morph"]["mode"] == "hybrid"
+    with subtests.test("sdrw original preserved"):
+        doc, s, a, b = pair()
+        drawing = SDRWDocument.new("Roof", unit="mm")
+        drawing.add_polyline([(0, 0), (60, 110), (145, 0)], closed=True)
+        raw = drawing.dumps()
+        v = doc.add_native_embed(s, "sdrw", raw, BOX, alt_text="Roof")
+        doc.add_morph(s, v, b)
+        assert next(c for c in at(doc, s, 0.5) if c["id"] == v)["morph"]["mode"] == "geometry"
+        with ZipFile(io.BytesIO(doc.dumps())) as archive:
+            assert raw in [archive.read(i) for i in archive.namelist() if i.startswith("assets/")]
+    with subtests.test("pointed letter and triangle have a valid phase"):
+        doc, s, a, b = pair()
+        update(doc, a, payload={"shape": "triangle"})
+        t = doc.add_text(s, "A", END, style={"font_size": 130})
+        doc.add_morph(s, a, t)
+        for i in range(1, 60):
+            assert [c["morph"]["mode"] for c in at(doc, s, i / 60) if "morph" in c] == ["geometry"]
+    with subtests.test("open to closed and visibility controls"):
+        doc, s, a, b = pair()
+        update(doc, a, payload={"geometry": contour([(0, 0), (1, 0)], False)})
+        doc.add_morph(s, a, b, options={"show_before": True, "keep_after": True})
+        assert [c["id"] for c in at(doc, s, 0)] == [a, b]
+        assert [c["id"] for c in at(doc, s, 1)] == [a, b]
+        mid = at(doc, s, 0.5)
+        assert len(mid) == 1 and mid[0]["morph"]["mode"] == "geometry"
+    with subtests.test("multiple same slide pairs and sequential delay"):
+        doc, s, a, b = pair()
+        c = doc.add_shape(s, END, shape="triangle")
+        d = doc.add_shape(s, BOX)
+        doc.add_morph(s, a, b, trigger="absolute")
+        doc.add_morph(s, c, d, trigger="with-previous")
+        assert [cmd["id"] for cmd in at(doc, s, 0)] == [a, c]
+        assert len([cmd for cmd in at(doc, s, 0.5) if "morph" in cmd]) == 2
+        assert [cmd["id"] for cmd in at(doc, s, 1)] == [b, d]
+        with pytest.raises(SPTError):
+            doc.add_morph(s, a, d)
 
 
 @pytest.mark.parametrize("mode", ["whole", "word", "character", "custom"])
@@ -189,32 +250,6 @@ def test_glyphs_round_trip_and_editability(mode):
     assert at(rec, s, 3)[-1] == initial[4]
     update(rec, w, payload={"paragraphs": [{"runs": [{"text": "É"}]}]})
     assert at(rec, s, 3)[-1]["payload"]["paragraphs"][0]["runs"][0]["text"] == "É"
-
-
-def test_missing_font_stale_anchors_and_shape_labels_are_reported():
-    doc, s, a, b = pair()
-    text = doc.add_text(s, "Hello", BOX, style={"font_family": "Missing SPT Face 923"})
-    doc.add_morph(s, text, b)
-    assert {c["morph"]["mode"] for c in at(doc, s, 0.5) if "morph" in c} == {"crossfade"}
-    doc.undo()
-    doc.add_morph(s, a, b, options={"mode": "guided", "anchors": [[7, 0, 0, 0]]})
-    assert "stale" in next(c for c in at(doc, s, 0.5) if "morph" in c)["morph"]["reason"]
-    doc.undo()
-    update(doc, a, payload={"shape": "rectangle", "paragraphs": [{"runs": [{"text": "Label"}]}]})
-    doc.add_morph(s, a, b)
-    assert next(c for c in at(doc, s, 0.5) if "morph" in c)["morph"]["mode"] == "hybrid"
-
-
-def test_sdrw_original_preserved():
-    doc, s, a, b = pair()
-    drawing = SDRWDocument.new("Roof", unit="mm")
-    drawing.add_polyline([(0, 0), (60, 110), (145, 0)], closed=True)
-    raw = drawing.dumps()
-    v = doc.add_native_embed(s, "sdrw", raw, BOX, alt_text="Roof")
-    doc.add_morph(s, v, b)
-    assert next(c for c in at(doc, s, 0.5) if c["id"] == v)["morph"]["mode"] == "geometry"
-    with ZipFile(io.BytesIO(doc.dumps())) as archive:
-        assert raw in [archive.read(i) for i in archive.namelist() if i.startswith("assets/")]
 
 
 def test_chains_duplicates_and_partial_clipboard():
@@ -306,14 +341,29 @@ def test_hidden_branch_pause_back_repeat_and_stale_show():
         show.frame()
 
 
-def test_ambiguous_pairs_are_only_suggestions():
-    doc, s, a, b = pair()
-    target = doc.add_slide()
-    for _ in range(2):
-        doc.add_shape(target, BOX)
-    matches = correspond(doc.compile_slide(s), doc.compile_slide(target), {})
-    assert not matches["pairs"] and matches["uncertain"]
-    assert not correspond(doc.compile_slide(s), doc.compile_slide(target), {"exclude": [a, b]})["uncertain"]
+def test_add_shape(subtests):
+    with subtests.test("ambiguous pairs are only suggestions"):
+        doc, s, a, b = pair()
+        target = doc.add_slide()
+        for _ in range(2):
+            doc.add_shape(target, BOX)
+        matches = correspond(doc.compile_slide(s), doc.compile_slide(target), {})
+        assert not matches["pairs"] and matches["uncertain"]
+        assert not correspond(doc.compile_slide(s), doc.compile_slide(target), {"exclude": [a, b]})["uncertain"]
+    with subtests.test("rewind from interruption is continuous"):
+        doc, s, a, b = pair()
+        dest = doc.add_slide()
+        d = doc.add_shape(dest, END, shape="triangle")
+        route(doc, dest, [(a, d)])
+        now = [0.0]
+        show = doc.start_show(clock=lambda: now[0])
+        show.control("next")
+        now[0] = 0.5
+        frame = show.frame()["scene"]
+        show.control("back")
+        assert frame == show.frame()["scene"]
+        now[0] = 1.0
+        assert show.frame()["scene"] == doc.compile_slide(s)
 
 
 def test_persistence_feature_gate_pptx_and_revision_conflict():
@@ -361,15 +411,6 @@ def test_oversized_and_non_finite_geometry_rejected_before_sampling():
             update(doc, a, payload={"geometry": contour(coords)})
 
 
-def test_pointed_letter_and_triangle_have_a_valid_phase():
-    doc, s, a, b = pair()
-    update(doc, a, payload={"shape": "triangle"})
-    t = doc.add_text(s, "A", END, style={"font_size": 130})
-    doc.add_morph(s, a, t)
-    for i in range(1, 60):
-        assert [c["morph"]["mode"] for c in at(doc, s, i / 60) if "morph" in c] == ["geometry"]
-
-
 def test_exact_cubic_control_interpolation_and_stale_identity_guard():
     from src.utils.presentation_formats.spt_morph import signature
 
@@ -386,55 +427,3 @@ def test_exact_cubic_control_interpolation_and_stale_identity_guard():
     doc.add_morph(s, a, b, options={"mode": "guided", "anchors": [[0, 0, 0, 0]], "signature": origins})
     update(doc, a, payload={"shape": "ellipse"})
     assert all("Stale" in c["morph"]["reason"] for c in at(doc, s, 0.5))
-
-
-def test_open_to_closed_and_visibility_controls():
-    doc, s, a, b = pair()
-    update(doc, a, payload={"geometry": contour([(0, 0), (1, 0)], False)})
-    doc.add_morph(s, a, b, options={"show_before": True, "keep_after": True})
-    assert [c["id"] for c in at(doc, s, 0)] == [a, b]
-    assert [c["id"] for c in at(doc, s, 1)] == [a, b]
-    mid = at(doc, s, 0.5)
-    assert len(mid) == 1 and mid[0]["morph"]["mode"] == "geometry"
-
-
-def test_rewind_from_interruption_is_continuous():
-    doc, s, a, b = pair()
-    dest = doc.add_slide()
-    d = doc.add_shape(dest, END, shape="triangle")
-    route(doc, dest, [(a, d)])
-    now = [0.0]
-    show = doc.start_show(clock=lambda: now[0])
-    show.control("next")
-    now[0] = 0.5
-    frame = show.frame()["scene"]
-    show.control("back")
-    assert frame == show.frame()["scene"]
-    now[0] = 1.0
-    assert show.frame()["scene"] == doc.compile_slide(s)
-
-
-def test_multiple_same_slide_pairs_and_sequential_delay():
-    doc, s, a, b = pair()
-    c = doc.add_shape(s, END, shape="triangle")
-    d = doc.add_shape(s, BOX)
-    doc.add_morph(s, a, b, trigger="absolute")
-    doc.add_morph(s, c, d, trigger="with-previous")
-    assert [cmd["id"] for cmd in at(doc, s, 0)] == [a, c]
-    assert len([cmd for cmd in at(doc, s, 0.5) if "morph" in cmd]) == 2
-    assert [cmd["id"] for cmd in at(doc, s, 1)] == [b, d]
-    with pytest.raises(SPTError):
-        doc.add_morph(s, a, d)
-
-
-def test_mixed_kerning_accents_words_and_groups():
-    doc, s, a, b = pair()
-    t = doc.add_text(
-        s, "É O", BOX, style={"font_size": 76, "align": "center", "line_spacing": 1.3, "italic": True}
-    )
-    items = at(doc, s, 0)
-    glyphs = outlines(items[-1], 48)
-    assert {g.word for g in glyphs} == {0, 1}
-    assert any(g.hole for g in glyphs)
-    update(doc, t, payload={"paragraphs": [{"runs": [{"text": "E\u0301 O"}]}]})
-    assert handles(at(doc, s, 0)[-1], 48) == handles(items[-1], 48)

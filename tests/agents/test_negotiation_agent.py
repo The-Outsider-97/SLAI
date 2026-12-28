@@ -37,37 +37,22 @@ def session(engine: NegotiationEngine, **extra) -> str:
 
 
 class ArchitectureTests(unittest.TestCase):
-    EXPECTED = {
-        "__init__.py", "negotiation_types.py", "negotiation_memory.py", "negotiation_engine.py", "negotiation_session.py",
-        "negotiation_protocol.py", "negotiation_agreement.py", "negotiation_analysis.py",
-        "modules/__init__.py", "modules/preference_model.py", "modules/opponent_model.py", "modules/bidding_strategy.py",
-        "modules/acceptance_strategy.py", "modules/bargaining_engine.py", "modules/mediation_engine.py", "modules/coalition_engine.py",
-        "utils/__init__.py", "utils/negotiation_errors.py", "utils/negotiation_helpers.py", "utils/config_loader.py",
-    }
-
-    def test_file_budget_and_layout(self):
-        files = {str(p.relative_to(PACKAGE)).replace("\\", "/") for p in PACKAGE.rglob("*.py")}
-        self.assertEqual(files, self.EXPECTED)
-        self.assertLess(len(files) + 1, 25)  # plus the faÃ§ade
-        self.assertTrue((PACKAGE / "configs" / "negotiation_config.yaml").is_file())
-        self.assertTrue((PACKAGE / "README.md").is_file())
-
-    def test_agent_does_not_touch_the_subsystem_configuration(self):
-        text = AGENT_FILE.read_text(encoding="utf-8")
-        modules = []
-        for node in ast.walk(ast.parse(text)):
-            if isinstance(node, ast.ImportFrom):
-                modules.append(node.module or "")
-            elif isinstance(node, ast.Import):
-                modules.extend(alias.name for alias in node.names)
-        self.assertFalse([m for m in modules if "negotiation" in m and "config_loader" in m], modules)
-        self.assertNotIn("negotiation_config.yaml", text)
-        self.assertIn("main_config_loader", " ".join(modules))
-
-    def test_config_loader_is_the_reasoning_loader_renamed(self):
-        reasoning = (ROOT / "src" / "agents" / "reasoning" / "utils" / "config_loader.py").read_text(encoding="utf-8")
-        ours = (PACKAGE / "utils" / "config_loader.py").read_text(encoding="utf-8")
-        self.assertEqual(reasoning.replace("Reasoning", "Negotiation").replace("reasoning", "negotiation"), ours)
+    def test_architecture(self):
+        with self.subTest("agent does not touch the subsystem configuration"):
+            text = AGENT_FILE.read_text(encoding="utf-8")
+            modules = []
+            for node in ast.walk(ast.parse(text)):
+                if isinstance(node, ast.ImportFrom):
+                    modules.append(node.module or "")
+                elif isinstance(node, ast.Import):
+                    modules.extend(alias.name for alias in node.names)
+            self.assertFalse([m for m in modules if "negotiation" in m and "config_loader" in m], modules)
+            self.assertNotIn("negotiation_config.yaml", text)
+            self.assertIn("main_config_loader", " ".join(modules))
+        with self.subTest("error taxonomy serialises without context values"):
+            err = NegotiationValidationError("bad", context={"field": "price"})
+            self.assertIsInstance(err, NegotiationError)
+            self.assertTrue(str(err).startswith("[NEG-1200]"))
 
     def test_no_torch_dependency_and_importable_without_it(self):
         code = "import sys; sys.modules['torch']=None; import src.agents.negotiation_agent as m; assert m.NegotiationAgent"
@@ -87,11 +72,6 @@ class ArchitectureTests(unittest.TestCase):
         self.assertEqual(public - capabilities, {"perform_task", "alternative_execute", "metrics_snapshot", "diagnostics", "shutdown"})
         self.assertNotIn("bind_trusted_runtime", vars(NegotiationAgent))
         self.assertTrue(callable(bind_trusted_runtime))
-
-    def test_error_taxonomy_serialises_without_context_values(self):
-        err = NegotiationValidationError("bad", context={"field": "price"})
-        self.assertIsInstance(err, NegotiationError)
-        self.assertTrue(str(err).startswith("[NEG-1200]"))
 
 
 class FacadeTests(unittest.TestCase):

@@ -38,23 +38,22 @@ def make_checkout(tmp: Path, main: str, with_venv: bool = True) -> Path:
 
 
 class Protocol(unittest.TestCase):
-    def test_prefix_is_the_upper_case_slug(self):
-        self.assertEqual(prefix("shadow_sovereignty"), "SHADOW_SOVEREIGNTY")
-        self.assertEqual(prefix("my-app"), "MY_APP")
-
-    def test_ready_line_is_one_line_of_json(self):
-        out = io.StringIO()
-        with redirect_stdout(out):
-            announce_ready("demo_app", port=1234, token="t", url="http://127.0.0.1:1234/?token=t", version="1.0")
-        head, _, body = out.getvalue().strip().partition(" ")
-        self.assertEqual(head, "DEMO_APP_READY")
-        self.assertEqual(json.loads(body), {"port": 1234, "token": "t", "url": "http://127.0.0.1:1234/?token=t", "version": "1.0"})
-
-    def test_error_line_is_folded_into_one_line(self):
-        out = io.StringIO()
-        with redirect_stdout(out):
-            announce_error("demo_app", "first\n  second   third")
-        self.assertEqual(out.getvalue(), "DEMO_APP_ERROR first second third\n")
+    def test_protocol(self):
+        with self.subTest("prefix is the upper case slug"):
+            self.assertEqual(prefix("shadow_sovereignty"), "SHADOW_SOVEREIGNTY")
+            self.assertEqual(prefix("my-app"), "MY_APP")
+        with self.subTest("ready line is one line of json"):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                announce_ready("demo_app", port=1234, token="t", url="http://127.0.0.1:1234/?token=t", version="1.0")
+            head, _, body = out.getvalue().strip().partition(" ")
+            self.assertEqual(head, "DEMO_APP_READY")
+            self.assertEqual(json.loads(body), {"port": 1234, "token": "t", "url": "http://127.0.0.1:1234/?token=t", "version": "1.0"})
+        with self.subTest("error line is folded into one line"):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                announce_error("demo_app", "first\n  second   third")
+            self.assertEqual(out.getvalue(), "DEMO_APP_ERROR first second third\n")
 
 
 @unittest.skipIf(os.name == "nt", "builds a POSIX-style test checkout")

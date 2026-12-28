@@ -46,46 +46,43 @@ class StaleBehaviourIsNotCredited(unittest.TestCase):
         self.assertNotEqual(svc.policy.baseline_mean, base)                      # ...but its return was still observed by the baseline
         self.assertEqual(svc.status()["counters"]["stale_policy_episodes"], 1)
 
-    def test_sequential_episodes_are_credited(self):
-        svc = service()
-        for i in range(3):
-            svc.start_episode(f"e{i}"); svc.decide(f"e{i}", "d", obs()); svc.feedback(f"e{i}", "d", 1.0)
-            r = svc.end_episode(f"e{i}")
-            self.assertEqual((r.credited_transitions, r.stale_policy_episodes), (1, 0), r)
-        self.assertEqual(svc.status()["counters"].get("stale_policy_episodes", 0), 0)
-
-    def test_a_mixed_version_episode_is_excluded_as_a_whole(self):
-        svc = service()
-        svc.start_episode("m"); svc.decide("m", "m0", obs())
-        svc.start_episode("x"); svc.decide("x", "x0", obs()); svc.feedback("x", "x0", 1.0); self.assertTrue(svc.end_episode("x").updated)
-        svc.decide("m", "m1", obs())                                             # sampled by the new behaviour, which is the current one
-        r = svc.end_episode("m", terminal_reward=1.0)
-        self.assertEqual((r.credited_transitions, r.stale_policy_episodes, r.stale_policy_transitions), (0, 1, 2))
-
-    def test_baseline_only_change_does_not_make_behaviour_stale(self):
-        p = ResidualSoftmaxPolicy(D, A, PolicyHyperparameters(learning_rate=0.5))
-        b0, s0 = p.behavior_fingerprint, p.state_hash
-        p.baseline_mean, p.baseline_count, p._hash_cache = 0.7, 3, None
-        self.assertNotEqual(p.state_hash, s0); self.assertEqual(p.behavior_fingerprint, b0)
-        q = ResidualSoftmaxPolicy(D, A, PolicyHyperparameters(learning_rate=0.5, temperature=2.0))
-        self.assertNotEqual(q.behavior_fingerprint, b0)                          # temperature changes the sampled distribution
-
-    def test_unversioned_transitions_are_never_credited(self):
-        p = ResidualSoftmaxPolicy(D, A, PolicyHyperparameters(learning_rate=0.5))
-        ts = tuple(Transition(episode_id="u", decision_id=f"u{i}", sequence=i, observation=obs(), action=1, reward=1.0, next_observation=None,
-                              terminated=i == 2, truncated=False, policy_version="", timestamp=1.0) for i in range(3))
-        h = p.parameter_hash
-        res = p.update([EpisodeRecord("u", ts, True, False, 3.0, 0.0, 1.0, "")])
-        self.assertFalse(res.updated)
-        self.assertEqual((res.credited_transitions, res.stale_policy_episodes, res.stale_policy_transitions, res.unversioned_policy_transitions), (0, 1, 3, 3))
-        self.assertEqual(p.parameter_hash, h)
-
-    def test_creditable_for(self):
-        t = Transition(episode_id="e", decision_id="d", sequence=0, observation=obs(), action=1, reward=0.0, next_observation=None,
-                       terminated=True, truncated=False, policy_version="v1", timestamp=1.0)
-        self.assertTrue(t.creditable_for("v1")); self.assertFalse(t.creditable_for("v2"))
-        self.assertFalse(Transition(**{**t.__dict__, "executed_action": 0}).creditable_for("v1"))      # overridden: still not credited
-        self.assertFalse(Transition(**{**t.__dict__, "policy_version": ""}).creditable_for(""))        # unversioned never matches
+    def test_stale_behaviour_is_not_credited(self):
+        with self.subTest("sequential episodes are credited"):
+            svc = service()
+            for i in range(3):
+                svc.start_episode(f"e{i}"); svc.decide(f"e{i}", "d", obs()); svc.feedback(f"e{i}", "d", 1.0)
+                r = svc.end_episode(f"e{i}")
+                self.assertEqual((r.credited_transitions, r.stale_policy_episodes), (1, 0), r)
+            self.assertEqual(svc.status()["counters"].get("stale_policy_episodes", 0), 0)
+        with self.subTest("a mixed version episode is excluded as a whole"):
+            svc = service()
+            svc.start_episode("m"); svc.decide("m", "m0", obs())
+            svc.start_episode("x"); svc.decide("x", "x0", obs()); svc.feedback("x", "x0", 1.0); self.assertTrue(svc.end_episode("x").updated)
+            svc.decide("m", "m1", obs())                                             # sampled by the new behaviour, which is the current one
+            r = svc.end_episode("m", terminal_reward=1.0)
+            self.assertEqual((r.credited_transitions, r.stale_policy_episodes, r.stale_policy_transitions), (0, 1, 2))
+        with self.subTest("baseline only change does not make behaviour stale"):
+            p = ResidualSoftmaxPolicy(D, A, PolicyHyperparameters(learning_rate=0.5))
+            b0, s0 = p.behavior_fingerprint, p.state_hash
+            p.baseline_mean, p.baseline_count, p._hash_cache = 0.7, 3, None
+            self.assertNotEqual(p.state_hash, s0); self.assertEqual(p.behavior_fingerprint, b0)
+            q = ResidualSoftmaxPolicy(D, A, PolicyHyperparameters(learning_rate=0.5, temperature=2.0))
+            self.assertNotEqual(q.behavior_fingerprint, b0)                          # temperature changes the sampled distribution
+        with self.subTest("unversioned transitions are never credited"):
+            p = ResidualSoftmaxPolicy(D, A, PolicyHyperparameters(learning_rate=0.5))
+            ts = tuple(Transition(episode_id="u", decision_id=f"u{i}", sequence=i, observation=obs(), action=1, reward=1.0, next_observation=None,
+                                  terminated=i == 2, truncated=False, policy_version="", timestamp=1.0) for i in range(3))
+            h = p.parameter_hash
+            res = p.update([EpisodeRecord("u", ts, True, False, 3.0, 0.0, 1.0, "")])
+            self.assertFalse(res.updated)
+            self.assertEqual((res.credited_transitions, res.stale_policy_episodes, res.stale_policy_transitions, res.unversioned_policy_transitions), (0, 1, 3, 3))
+            self.assertEqual(p.parameter_hash, h)
+        with self.subTest("creditable for"):
+            t = Transition(episode_id="e", decision_id="d", sequence=0, observation=obs(), action=1, reward=0.0, next_observation=None,
+                           terminated=True, truncated=False, policy_version="v1", timestamp=1.0)
+            self.assertTrue(t.creditable_for("v1")); self.assertFalse(t.creditable_for("v2"))
+            self.assertFalse(Transition(**{**t.__dict__, "executed_action": 0}).creditable_for("v1"))      # overridden: still not credited
+            self.assertFalse(Transition(**{**t.__dict__, "policy_version": ""}).creditable_for(""))        # unversioned never matches
 
     def test_the_json_front_door_reports_the_stale_counts(self):
         services: dict = {}

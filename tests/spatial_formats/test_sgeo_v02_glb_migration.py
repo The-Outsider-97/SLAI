@@ -82,9 +82,34 @@ def test_glb_round_trip_keeps_materials_textures_uvs_and_ids():
     assert back.validate().ok
 
 
-def test_glb_export_is_deterministic():
-    d = rich_document()
-    assert d.to_glb()[0] == d.to_glb()[0]
+def test_to_glb(subtests):
+    with subtests.test("glb export is deterministic"):
+        d = rich_document()
+        assert d.to_glb()[0] == d.to_glb()[0]
+    with subtests.test("glb without uvs or materials stays minimal"):
+        d = SGEODocument.new("plain", unit="m")
+        d.add_box(width=1, depth=1, height=1, name="b")
+        data, _ = d.to_glb()
+        model, _ = split_glb(data)
+        assert "materials" not in model and "images" not in model and "textures" not in model
+        back, _ = SGEODocument.from_glb(data)
+        assert back.count() == 1 and back.materials() == []
+    with subtests.test("a foreign glb without slai ids gets fresh ids"):
+        d = SGEODocument.new("x", unit="m")
+        d.add_box(width=1, depth=1, height=1, name="b")
+        data, _ = d.to_glb()
+        model, rest = split_glb(data)
+        for node in model["nodes"]:
+            node.pop("extras", None)
+        back, _ = SGEODocument.from_glb(join_glb(model, rest))
+        assert back.count() == 1 and back.query_ids()[0] != d.query_ids()[0]
+    with subtests.test("corrupt embedded texture is rejected"):
+        data, _ = rich_document().to_glb()
+        index = data.rindex(b"\x89PNG")
+        broken = bytearray(data)
+        broken[index + 20] ^= 0xFF                                                   # inside the IHDR checksum area
+        with pytest.raises(SpatialFormatError):
+            SGEODocument.from_glb(bytes(broken))
 
 
 def test_glb_converts_units_flips_v_and_changes_up_axis():
@@ -102,27 +127,6 @@ def test_glb_converts_units_flips_v_and_changes_up_axis():
     assert size == pytest.approx([0.1, 0.2, 0.3], abs=1e-6)
     assert lo[0] == pytest.approx(1.0 - 0.05, abs=1e-6)                        # the group sits at x = 1000 mm = 1 m
     assert back.model.unit == "m"
-
-
-def test_glb_without_uvs_or_materials_stays_minimal():
-    d = SGEODocument.new("plain", unit="m")
-    d.add_box(width=1, depth=1, height=1, name="b")
-    data, _ = d.to_glb()
-    model, _ = split_glb(data)
-    assert "materials" not in model and "images" not in model and "textures" not in model
-    back, _ = SGEODocument.from_glb(data)
-    assert back.count() == 1 and back.materials() == []
-
-
-def test_a_foreign_glb_without_slai_ids_gets_fresh_ids():
-    d = SGEODocument.new("x", unit="m")
-    d.add_box(width=1, depth=1, height=1, name="b")
-    data, _ = d.to_glb()
-    model, rest = split_glb(data)
-    for node in model["nodes"]:
-        node.pop("extras", None)
-    back, _ = SGEODocument.from_glb(join_glb(model, rest))
-    assert back.count() == 1 and back.query_ids()[0] != d.query_ids()[0]
 
 
 @pytest.mark.parametrize("label, edit, error", [
@@ -156,15 +160,6 @@ def test_truncated_glb_is_rejected(cut):
     data, _ = rich_document().to_glb()
     with pytest.raises(SpatialFormatError):
         SGEODocument.from_glb(data[:cut] if cut >= 0 else data[:cut])
-
-
-def test_corrupt_embedded_texture_is_rejected():
-    data, _ = rich_document().to_glb()
-    index = data.rindex(b"\x89PNG")
-    broken = bytearray(data)
-    broken[index + 20] ^= 0xFF                                                   # inside the IHDR checksum area
-    with pytest.raises(SpatialFormatError):
-        SGEODocument.from_glb(bytes(broken))
 
 
 def test_glb_export_via_file_helpers_and_cli(tmp_path, capsys):
@@ -295,26 +290,27 @@ def test_current_files_reject_unknown_features_and_versions(tmp_path):
             SGEODocument.open(tmp_path / name).close()
 
 
-def test_requirements_follow_the_content():
-    d = SGEODocument.new("x")
-    d.add_box(width=1, depth=1, height=1)
-    assert d.manifest()["requires"] == ["scene-graph", "analytic-primitives", "triangle-mesh"]
-    d.add_nurbs_curve([(0, 0, 0), (1, 1, 0), (2, 0, 0)], degree=2)
-    assert "nurbs" in d.manifest()["requires"] and "brep" not in d.manifest()["requires"]
-    d.add_brep_sphere(1)
-    assert "brep" in d.manifest()["requires"] and "materials" not in d.manifest()["requires"]
-    d.add_material("m")
-    assert "materials" in d.manifest()["requires"] and "textures" not in d.manifest()["requires"]
-    d.add_image(png())
-    assert "textures" in d.manifest()["requires"]
+def test_add_image(subtests):
+    with subtests.test("requirements follow the content"):
+        d = SGEODocument.new("x")
+        d.add_box(width=1, depth=1, height=1)
+        assert d.manifest()["requires"] == ["scene-graph", "analytic-primitives", "triangle-mesh"]
+        d.add_nurbs_curve([(0, 0, 0), (1, 1, 0), (2, 0, 0)], degree=2)
+        assert "nurbs" in d.manifest()["requires"] and "brep" not in d.manifest()["requires"]
+        d.add_brep_sphere(1)
+        assert "brep" in d.manifest()["requires"] and "materials" not in d.manifest()["requires"]
+        d.add_material("m")
+        assert "materials" in d.manifest()["requires"] and "textures" not in d.manifest()["requires"]
+        d.add_image(png())
+        assert "textures" in d.manifest()["requires"]
+    with subtests.test("scene binary resources are bounded"):
+        d = SGEODocument.new("x")
+        with pytest.raises(ResourceLimitError):
+            for i in range(1001):
+                d.add_image(png(color=(i % 256, i // 256, 7)))                      # more than the 1000 image cap
 
 
 # --------------------------------------------------------------------------- limits and hostile input
-def test_scene_binary_resources_are_bounded():
-    d = SGEODocument.new("x")
-    with pytest.raises(ResourceLimitError):
-        for i in range(1001):
-            d.add_image(png(color=(i % 256, i // 256, 7)))                      # more than the 1000 image cap
 
 
 def test_exchange_functions_accept_scenes_directly():

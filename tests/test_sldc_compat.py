@@ -67,22 +67,46 @@ def _future(document_edit=None, requires=("holo-layout",), version="1.2.0") -> b
 
 
 class PreviewOfNewerFiles(unittest.TestCase):
-    def test_a_file_this_module_reads_in_full_previews_as_complete(self) -> None:
-        preview = s.preview_package(s.dumps_package(_modern_package()))
-        self.assertTrue(preview["complete"])
-        self.assertEqual([b["text"] for b in preview["blocks"]], ["Title", "Hello.", "E = mc^2", "[Image: red box]"])
-        self.assertEqual(preview["blocks"][0]["level"], 1)
-
-    def test_unknown_required_feature_is_refused_by_a_normal_read_but_can_be_previewed(self) -> None:
-        data = _future()
-        with self.assertRaises(s.SLDCUnsupportedError):
-            s.loads_package(data)
-        preview = s.preview_package(data)
-        self.assertFalse(preview["complete"])
-        self.assertEqual(preview["unsupported_requires"], ["holo-layout"])
-        self.assertEqual(preview["version"], "1.2.0")
-        self.assertIn("holo-layout", " ".join(preview["notes"]))
-        self.assertEqual(preview["blocks"][1]["text"], "Hello.")
+    def test_preview_of_newer_files(self) -> None:
+        with self.subTest("a file this module reads in full previews as complete"):
+            preview = s.preview_package(s.dumps_package(_modern_package()))
+            self.assertTrue(preview["complete"])
+            self.assertEqual([b["text"] for b in preview["blocks"]], ["Title", "Hello.", "E = mc^2", "[Image: red box]"])
+            self.assertEqual(preview["blocks"][0]["level"], 1)
+        with self.subTest("unknown required feature is refused by a normal read but can be previewed"):
+            data = _future()
+            with self.assertRaises(s.SLDCUnsupportedError):
+                s.loads_package(data)
+            preview = s.preview_package(data)
+            self.assertFalse(preview["complete"])
+            self.assertEqual(preview["unsupported_requires"], ["holo-layout"])
+            self.assertEqual(preview["version"], "1.2.0")
+            self.assertIn("holo-layout", " ".join(preview["notes"]))
+            self.assertEqual(preview["blocks"][1]["text"], "Hello.")
+        with self.subTest("the container is still checked"):
+            data = bytearray(_future())
+            data[len(data) // 2] ^= 0xFF
+            with self.assertRaises(s.SLDCError):
+                s.preview_package(bytes(data))
+            with self.assertRaises(s.SLDCUnsupportedError):                              # a new MAJOR version is not read at all
+                s.preview_package(_future(version="2.0.0"))
+        with self.subTest("preview to package is valid text only and never carries the original"):
+            package = s.preview_to_package(s.preview_package(_future()))
+            s.validate_package(package)
+            self.assertEqual(package.assets, {})
+            self.assertEqual(package.version, s.FORMAT_VERSION)
+            self.assertEqual(s.extract_text(package).split("\n\n"), ["Title", "Hello.", "E = mc^2", "[Image: red box]"])
+        with self.subTest("only text is read from hostile shapes"):
+            def edit(document: dict) -> None:
+                document["title"] = ["not", "text"]
+                document["blocks"][1] = {"id": "../x", "type": "heading", "text": "A", "attributes": {"level": True}}
+                document["blocks"][2] = {"id": "b3", "type": "table", "text": "cap", "table": {"rows": [[{"text": "a"}, 5, {"text": "b"}], "x"]}}
+            preview = s.preview_package(_future(edit))
+            self.assertEqual(preview["title"], "Untitled document")
+            self.assertIsNone(preview["blocks"][1]["id"])
+            self.assertIsNone(preview["blocks"][1]["level"])                              # True is not a heading level
+            self.assertEqual(preview["blocks"][2]["text"], "cap\na\tb")
+            s.validate_package(s.preview_to_package(preview))
 
     def test_content_this_module_does_not_know_is_shown_as_text_or_counted_as_skipped(self) -> None:
         def edit(document: dict) -> None:
@@ -99,68 +123,41 @@ class PreviewOfNewerFiles(unittest.TestCase):
         self.assertEqual(preview["skipped"], 2)
         self.assertFalse(preview["complete"])
 
-    def test_the_container_is_still_checked(self) -> None:
-        data = bytearray(_future())
-        data[len(data) // 2] ^= 0xFF
-        with self.assertRaises(s.SLDCError):
-            s.preview_package(bytes(data))
-        with self.assertRaises(s.SLDCUnsupportedError):                              # a new MAJOR version is not read at all
-            s.preview_package(_future(version="2.0.0"))
-
-    def test_preview_to_package_is_valid_text_only_and_never_carries_the_original(self) -> None:
-        package = s.preview_to_package(s.preview_package(_future()))
-        s.validate_package(package)
-        self.assertEqual(package.assets, {})
-        self.assertEqual(package.version, s.FORMAT_VERSION)
-        self.assertEqual(s.extract_text(package).split("\n\n"), ["Title", "Hello.", "E = mc^2", "[Image: red box]"])
-
-    def test_only_text_is_read_from_hostile_shapes(self) -> None:
-        def edit(document: dict) -> None:
-            document["title"] = ["not", "text"]
-            document["blocks"][1] = {"id": "../x", "type": "heading", "text": "A", "attributes": {"level": True}}
-            document["blocks"][2] = {"id": "b3", "type": "table", "text": "cap", "table": {"rows": [[{"text": "a"}, 5, {"text": "b"}], "x"]}}
-        preview = s.preview_package(_future(edit))
-        self.assertEqual(preview["title"], "Untitled document")
-        self.assertIsNone(preview["blocks"][1]["id"])
-        self.assertIsNone(preview["blocks"][1]["level"])                              # True is not a heading level
-        self.assertEqual(preview["blocks"][2]["text"], "cap\na\tb")
-        s.validate_package(s.preview_to_package(preview))
-
 
 class InspectionTellsWhatToDo(unittest.TestCase):
-    def test_inspect_flags_files_newer_than_this_module_knows(self) -> None:
-        self.assertFalse(s.inspect_package(s.dumps_package(_modern_package()))["newer_than_known"])
-        report = s.inspect_package(_future(requires=(), version="1.2.0"))
-        self.assertTrue(report["newer_than_known"])
-        self.assertEqual(report["unsupported_requires"], [])
-        self.assertTrue(s.inspect_package(_future())["newer_than_known"])
-        self.assertEqual(s.inspect_package(_future())["unsupported_requires"], ["holo-layout"])
-
-    def test_a_newer_minor_that_adds_nothing_unknown_reads_normally(self) -> None:
-        self.assertEqual(s.loads_package(_future(requires=(), version="1.2.0")).version, "1.2.0")
+    def test_inspection_tells_what_to_do_newer(self) -> None:
+        with self.subTest("inspect flags files newer than this module knows"):
+            self.assertFalse(s.inspect_package(s.dumps_package(_modern_package()))["newer_than_known"])
+            report = s.inspect_package(_future(requires=(), version="1.2.0"))
+            self.assertTrue(report["newer_than_known"])
+            self.assertEqual(report["unsupported_requires"], [])
+            self.assertTrue(s.inspect_package(_future())["newer_than_known"])
+            self.assertEqual(s.inspect_package(_future())["unsupported_requires"], ["holo-layout"])
+        with self.subTest("a newer minor that adds nothing unknown reads normally"):
+            self.assertEqual(s.loads_package(_future(requires=(), version="1.2.0")).version, "1.2.0")
 
 
 class VersionsAreCombinedUpwards(unittest.TestCase):
-    def test_newest_version_compares_numbers_not_text(self) -> None:
-        self.assertEqual(s.newest_version("1.0.0", "1.1.0"), "1.1.0")
-        self.assertEqual(s.newest_version("1.9.0", "1.10.0", "1.2.3"), "1.10.0")
-        with self.assertRaises(s.SLDCValidationError):
-            s.newest_version("1.0.0", "latest")
-
-    def test_merging_an_older_and_a_newer_copy_keeps_the_newer_features(self) -> None:
-        base = s.new_package("Doc", [s.make_block("paragraph", "One", block_id="b1")], doc_id="doc-merge")
-        ours = s.new_package("Doc", [s.make_block("paragraph", "One", block_id="b1"), s.make_block("paragraph", "Ours", block_id="b2")], doc_id="doc-merge")
-        theirs = s.new_package("Doc", [s.make_block("paragraph", "One", block_id="b1"),
-                                       s.make_block("equation", "", block_id="b3", equation={"syntax": "latex", "source": "x^2"})], doc_id="doc-merge")
-        theirs.version = "1.1.0"
-        merged, conflicts = s.merge_packages(base, ours, theirs)
-        self.assertEqual(conflicts, [])
-        self.assertEqual(merged.version, "1.1.0")
-        s.validate_package(merged)
-        self.assertIn("x^2", s.extract_text(merged))
-        # and the other way round
-        merged2, _ = s.merge_packages(base, theirs, ours)
-        self.assertEqual(merged2.version, "1.1.0")
+    def test_versions_are_combined_upwards(self) -> None:
+        with self.subTest("newest version compares numbers not text"):
+            self.assertEqual(s.newest_version("1.0.0", "1.1.0"), "1.1.0")
+            self.assertEqual(s.newest_version("1.9.0", "1.10.0", "1.2.3"), "1.10.0")
+            with self.assertRaises(s.SLDCValidationError):
+                s.newest_version("1.0.0", "latest")
+        with self.subTest("merging an older and a newer copy keeps the newer features"):
+            base = s.new_package("Doc", [s.make_block("paragraph", "One", block_id="b1")], doc_id="doc-merge")
+            ours = s.new_package("Doc", [s.make_block("paragraph", "One", block_id="b1"), s.make_block("paragraph", "Ours", block_id="b2")], doc_id="doc-merge")
+            theirs = s.new_package("Doc", [s.make_block("paragraph", "One", block_id="b1"),
+                                           s.make_block("equation", "", block_id="b3", equation={"syntax": "latex", "source": "x^2"})], doc_id="doc-merge")
+            theirs.version = "1.1.0"
+            merged, conflicts = s.merge_packages(base, ours, theirs)
+            self.assertEqual(conflicts, [])
+            self.assertEqual(merged.version, "1.1.0")
+            s.validate_package(merged)
+            self.assertIn("x^2", s.extract_text(merged))
+            # and the other way round
+            merged2, _ = s.merge_packages(base, theirs, ours)
+            self.assertEqual(merged2.version, "1.1.0")
 
 
 class RoundTripOfModernFeatures(unittest.TestCase):

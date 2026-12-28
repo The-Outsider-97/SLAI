@@ -47,23 +47,75 @@ def test_chart_data_comes_from_a_grid_and_numbers_are_read_leniently():
     assert series[0]["values"] == [4, 6, 5, 1200] and series[1]["values"] == [3, 4, 6, 0.07]
 
 
-def test_a_bad_cell_is_named_and_nothing_changes():
-    doc, slide = deck()
-    eid = put(doc, slide, "insert_chart", bounds=B, grid=GRID)
-    before = doc.revision
-    with pytest.raises(ValidationError, match="Row 3, column B"):
-        doc.apply([{"op": "set_chart", "element_id": eid, "grid": [["", "N"], ["a", 1], ["b", "oops"]]}])
-    assert doc.revision == before
-
-
-def test_chart_options_and_undo():
-    doc, slide = deck()
-    eid = put(doc, slide, "insert_chart", chart_type="column", bounds=B, grid=GRID)
-    doc.apply([{"op": "set_chart", "element_id": eid, "grouping": "stacked", "title": "Sales", "labels": True, "legend": "top"}])
-    p = element(doc, slide, eid)["payload"]
-    assert p["grouping"] == "stacked" and p["title"] == "Sales"
-    doc.undo()
-    assert "title" not in element(doc, slide, eid)["payload"]
+def test_apply(subtests):
+    with subtests.test("a bad cell is named and nothing changes"):
+        doc, slide = deck()
+        eid = put(doc, slide, "insert_chart", bounds=B, grid=GRID)
+        before = doc.revision
+        with pytest.raises(ValidationError, match="Row 3, column B"):
+            doc.apply([{"op": "set_chart", "element_id": eid, "grid": [["", "N"], ["a", 1], ["b", "oops"]]}])
+        assert doc.revision == before
+    with subtests.test("chart options and undo"):
+        doc, slide = deck()
+        eid = put(doc, slide, "insert_chart", chart_type="column", bounds=B, grid=GRID)
+        doc.apply([{"op": "set_chart", "element_id": eid, "grouping": "stacked", "title": "Sales", "labels": True, "legend": "top"}])
+        p = element(doc, slide, eid)["payload"]
+        assert p["grouping"] == "stacked" and p["title"] == "Sales"
+        doc.undo()
+        assert "title" not in element(doc, slide, eid)["payload"]
+    with subtests.test("tables merge split insert delete and text round trip"):
+        doc, slide = deck()
+        eid = put(doc, slide, "insert_table", bounds=B, rows=3, columns=3)
+        doc.apply([{"op": "edit_table", "element_id": eid, "action": "from_text", "text": "a\tb\tc\n1\t2\t3\n4\t5\t6"}])
+        doc.apply([{"op": "edit_table", "element_id": eid, "action": "merge", "range": [0, 0, 0, 1]}])
+        rows = element(doc, slide, eid)["payload"]["rows"]
+        assert rows[0][0]["colspan"] == 2 and rows[0][1]["covered"]
+        doc.apply([{"op": "edit_table", "element_id": eid, "action": "insert_rows", "at": 1, "count": 1}])
+        assert len(element(doc, slide, eid)["payload"]["rows"]) == 4
+        doc.apply([{"op": "edit_table", "element_id": eid, "action": "split", "at": [0, 0]}])
+        assert "colspan" not in str(element(doc, slide, eid)["payload"]["rows"][0][0]) or element(doc, slide, eid)["payload"]["rows"][0][0].get("colspan", 1) == 1
+        text = spt_tables.to_text(element(doc, slide, eid)["payload"])
+        assert text.startswith("a b\t") and "1\t2\t3" in text        # merging joined the two cells' text
+    with subtests.test("editing the outline keeps node ids and links"):
+        doc, slide = deck()
+        eid = put(doc, slide, "insert_diagram", layout="process", outline="Plan\nBuild\nShip", links="Ship -> Plan : repeat", bounds=B)
+        before = {n["text"]: n["id"] for n in element(doc, slide, eid)["payload"]["nodes"]}
+        edge = element(doc, slide, eid)["payload"]["edges"][0]["id"]
+        doc.apply([{"op": "set_diagram", "element_id": eid, "outline": "Plan\nBuild\nTest\nShip", "links": "Ship -> Plan : repeat"}])
+        p = element(doc, slide, eid)["payload"]
+        after = {n["text"]: n["id"] for n in p["nodes"]}
+        assert after["Plan"] == before["Plan"] and after["Ship"] == before["Ship"] and p["edges"][0]["id"] == edge
+    with subtests.test("changing a diagram arrangement keeps the content"):
+        doc, slide = deck()
+        eid = put(doc, slide, "insert_diagram", layout="hierarchy", outline="A\n  B\n  C", bounds=B)
+        texts = [n["text"] for n in element(doc, slide, eid)["payload"]["nodes"]]
+        doc.apply([{"op": "set_diagram", "element_id": eid, "layout": "cycle"}])
+        assert [n["text"] for n in element(doc, slide, eid)["payload"]["nodes"]] == texts
+    with subtests.test("removing an object leaves the connector ending where it met it"):
+        doc, slide = deck()
+        a, b = shapes_pair(doc, slide)
+        c = put(doc, slide, "insert_connector", start={"element_id": a, "anchor": "right"}, end={"element_id": b, "anchor": "left"})
+        doc.apply([{"op": "remove_element", "element_id": b}])
+        end = element(doc, slide, c)["payload"]["end"]
+        assert end == {"x": 400.0, "y": 330.0}
+        doc.undo()
+        assert element(doc, slide, c)["payload"]["end"]["element_id"] == b
+    with subtests.test("a connector cannot join objects of another slide"):
+        doc, slide = deck()
+        a, _ = shapes_pair(doc, slide)
+        second = doc.apply([{"op": "add_slide"}]) and doc.query_slides()[-1]["id"]
+        with pytest.raises(ValidationError):
+            put(doc, second, "insert_connector", start={"element_id": a, "anchor": "right"}, end={"x": 10, "y": 10})
+    with subtests.test("duplicated slides keep their connectors attached to the copies"):
+        doc, slide = deck()
+        a, b = shapes_pair(doc, slide)
+        c = put(doc, slide, "insert_connector", start={"element_id": a, "anchor": "right"}, end={"element_id": b, "anchor": "left"})
+        doc.apply([{"op": "duplicate_slide", "slide_id": slide}])
+        copy = doc.query_slides()[1]["id"]
+        els = doc.slide_details(copy)["elements"]
+        ids = {e["id"] for e in els}
+        link = next(e for e in els if e["kind"] == "connector")["payload"]
+        assert link["start"]["element_id"] in ids and link["start"]["element_id"] != a and link["end"]["element_id"] in ids
 
 
 def test_chart_data_table_is_available_for_screen_readers():
@@ -73,28 +125,27 @@ def test_chart_data_table_is_available_for_screen_readers():
     assert rows[0] == ["", "Q1", "Q2", "Q3", "Q4"] and rows[1][0] == "North"
 
 
-def test_import_formats_give_the_same_grid():
-    csv = b"Region,North,South\nQ1,4,3\nQ2,6,4\n"
-    tsv = csv.replace(b",", b"\t")
-    js = b'[{"Region":"Q1","North":4,"South":3},{"Region":"Q2","North":6,"South":4}]'
-    yml = b"- Region: Q1\n  North: 4\n  South: 3\n- Region: Q2\n  North: 6\n  South: 4\n"
-    grids = [spt_import.read(n, raw)["rows"] for n, raw in (("a.csv", csv), ("a.tsv", tsv), ("a.json", js), ("a.yaml", yml))]
-    assert all([[str(c) for c in r] for r in g] == [[str(c) for c in r] for r in grids[0]] for g in grids)
-
-
-def test_tables_merge_split_insert_delete_and_text_round_trip():
-    doc, slide = deck()
-    eid = put(doc, slide, "insert_table", bounds=B, rows=3, columns=3)
-    doc.apply([{"op": "edit_table", "element_id": eid, "action": "from_text", "text": "a\tb\tc\n1\t2\t3\n4\t5\t6"}])
-    doc.apply([{"op": "edit_table", "element_id": eid, "action": "merge", "range": [0, 0, 0, 1]}])
-    rows = element(doc, slide, eid)["payload"]["rows"]
-    assert rows[0][0]["colspan"] == 2 and rows[0][1]["covered"]
-    doc.apply([{"op": "edit_table", "element_id": eid, "action": "insert_rows", "at": 1, "count": 1}])
-    assert len(element(doc, slide, eid)["payload"]["rows"]) == 4
-    doc.apply([{"op": "edit_table", "element_id": eid, "action": "split", "at": [0, 0]}])
-    assert "colspan" not in str(element(doc, slide, eid)["payload"]["rows"][0][0]) or element(doc, slide, eid)["payload"]["rows"][0][0].get("colspan", 1) == 1
-    text = spt_tables.to_text(element(doc, slide, eid)["payload"])
-    assert text.startswith("a b\t") and "1\t2\t3" in text        # merging joined the two cells' text
+def test_read(subtests):
+    with subtests.test("import formats give the same grid"):
+        csv = b"Region,North,South\nQ1,4,3\nQ2,6,4\n"
+        tsv = csv.replace(b",", b"\t")
+        js = b'[{"Region":"Q1","North":4,"South":3},{"Region":"Q2","North":6,"South":4}]'
+        yml = b"- Region: Q1\n  North: 4\n  South: 3\n- Region: Q2\n  North: 6\n  South: 4\n"
+        grids = [spt_import.read(n, raw)["rows"] for n, raw in (("a.csv", csv), ("a.tsv", tsv), ("a.json", js), ("a.yaml", yml))]
+        assert all([[str(c) for c in r] for r in g] == [[str(c) for c in r] for r in grids[0]] for g in grids)
+    with subtests.test("pptx export writes a real table and shapes with honest findings"):
+        import io, zipfile
+        from xml.dom import minidom
+        doc, slide = deck()
+        ids = _put_everything(doc, slide)
+        raw, report = doc.to_pptx()
+        xml = zipfile.ZipFile(io.BytesIO(raw)).read("ppt/slides/slide1.xml").decode()
+        minidom.parseString(xml)                                          # well formed
+        assert "<a:tbl>" in xml and 'gridSpan' not in xml or "<a:tbl>" in xml
+        assert 'rowSpan="2"' in xml and 'vMerge="1"' in xml and "firstRow" in xml
+        kinds = {(f["feature"], f["mapping"]) for f in report.as_dict()["findings"]}
+        assert ("chart", "approximate") in kinds and ("diagram", "approximate") in kinds and ("connector", "approximate") in kinds
+        assert not any(f["feature"] == "table" for f in report.as_dict()["findings"])
 
 
 def test_a_table_too_large_is_refused_with_the_limits():
@@ -109,25 +160,6 @@ def test_every_diagram_layout_is_drawn_from_its_nodes(layout):
     outline = "CEO\n  Product\n  Sales" if layout == "hierarchy" else "One\nTwo\nThree\nFour"
     eid = put(doc, slide, "insert_diagram", layout=layout, outline=outline, bounds=B)
     assert commands(doc, slide)[eid]["drawing"]
-
-
-def test_editing_the_outline_keeps_node_ids_and_links():
-    doc, slide = deck()
-    eid = put(doc, slide, "insert_diagram", layout="process", outline="Plan\nBuild\nShip", links="Ship -> Plan : repeat", bounds=B)
-    before = {n["text"]: n["id"] for n in element(doc, slide, eid)["payload"]["nodes"]}
-    edge = element(doc, slide, eid)["payload"]["edges"][0]["id"]
-    doc.apply([{"op": "set_diagram", "element_id": eid, "outline": "Plan\nBuild\nTest\nShip", "links": "Ship -> Plan : repeat"}])
-    p = element(doc, slide, eid)["payload"]
-    after = {n["text"]: n["id"] for n in p["nodes"]}
-    assert after["Plan"] == before["Plan"] and after["Ship"] == before["Ship"] and p["edges"][0]["id"] == edge
-
-
-def test_changing_a_diagram_arrangement_keeps_the_content():
-    doc, slide = deck()
-    eid = put(doc, slide, "insert_diagram", layout="hierarchy", outline="A\n  B\n  C", bounds=B)
-    texts = [n["text"] for n in element(doc, slide, eid)["payload"]["nodes"]]
-    doc.apply([{"op": "set_diagram", "element_id": eid, "layout": "cycle"}])
-    assert [n["text"] for n in element(doc, slide, eid)["payload"]["nodes"]] == texts
 
 
 def test_a_link_to_a_missing_node_is_explained():
@@ -154,51 +186,48 @@ def test_connectors_follow_the_objects_they_join(route):
     assert second["x"] + second["width"] > first["x"] + first["width"] + 150
 
 
-def test_removing_an_object_leaves_the_connector_ending_where_it_met_it():
-    doc, slide = deck()
-    a, b = shapes_pair(doc, slide)
-    c = put(doc, slide, "insert_connector", start={"element_id": a, "anchor": "right"}, end={"element_id": b, "anchor": "left"})
-    doc.apply([{"op": "remove_element", "element_id": b}])
-    end = element(doc, slide, c)["payload"]["end"]
-    assert end == {"x": 400.0, "y": 330.0}
-    doc.undo()
-    assert element(doc, slide, c)["payload"]["end"]["element_id"] == b
-
-
-def test_a_connector_cannot_join_objects_of_another_slide():
-    doc, slide = deck()
-    a, _ = shapes_pair(doc, slide)
-    second = doc.apply([{"op": "add_slide"}]) and doc.query_slides()[-1]["id"]
-    with pytest.raises(ValidationError):
-        put(doc, second, "insert_connector", start={"element_id": a, "anchor": "right"}, end={"x": 10, "y": 10})
-
-
-def test_duplicated_slides_keep_their_connectors_attached_to_the_copies():
-    doc, slide = deck()
-    a, b = shapes_pair(doc, slide)
-    c = put(doc, slide, "insert_connector", start={"element_id": a, "anchor": "right"}, end={"element_id": b, "anchor": "left"})
-    doc.apply([{"op": "duplicate_slide", "slide_id": slide}])
-    copy = doc.query_slides()[1]["id"]
-    els = doc.slide_details(copy)["elements"]
-    ids = {e["id"] for e in els}
-    link = next(e for e in els if e["kind"] == "connector")["payload"]
-    assert link["start"]["element_id"] in ids and link["start"]["element_id"] != a and link["end"]["element_id"] in ids
-
-
 def requires(doc):
     import io, json, zipfile
     with zipfile.ZipFile(io.BytesIO(doc.dumps())) as archive:
         return json.loads(archive.read("manifest.json"))["requires"]
 
 
-def test_new_objects_need_a_reader_that_knows_them_and_plain_old_ones_do_not():
-    doc, slide = deck()
-    old = put(doc, slide, "insert_chart", chart_type="line", bounds=B)
-    plain = {"chart_type": "line", "categories": ["a", "b"], "series": [{"name": "s", "values": [1, 2]}]}
-    doc.apply([{"op": "update_element", "element_id": old, "updates": {"payload": plain}}])
-    assert "data-objects-v1" not in requires(doc)
-    put(doc, slide, "insert_chart", chart_type="radar", bounds=B)
-    assert "data-objects-v1" in requires(doc)
+def test_apply_2(subtests):
+    with subtests.test("new objects need a reader that knows them and plain old ones do not"):
+        doc, slide = deck()
+        old = put(doc, slide, "insert_chart", chart_type="line", bounds=B)
+        plain = {"chart_type": "line", "categories": ["a", "b"], "series": [{"name": "s", "values": [1, 2]}]}
+        doc.apply([{"op": "update_element", "element_id": old, "updates": {"payload": plain}}])
+        assert "data-objects-v1" not in requires(doc)
+        put(doc, slide, "insert_chart", chart_type="radar", bounds=B)
+        assert "data-objects-v1" in requires(doc)
+    with subtests.test("table widths rows and a wrong edit are handled in words"):
+        doc, slide = deck()
+        eid = put(doc, slide, "insert_table", bounds=B, rows=2, columns=3)
+        doc.apply([{"op": "edit_table", "element_id": eid, "action": "resize", "col_widths": [0.5, 0.25, 0.25]}])
+        assert element(doc, slide, eid)["payload"]["col_widths"] == [0.5, 0.25, 0.25]
+        for bad, text in (({"action": "delete_rows", "first": 0, "last": 1}, "at least one row"), ({"action": "merge", "range": [0, 0, 5, 5]}, "outside the table"),
+                          ({"action": "resize", "col_widths": [1, 2]}, "one positive number"), ({"action": "nonsense"}, "Choose a table action")):
+            with pytest.raises(ValidationError, match=text):
+                doc.apply([{"op": "edit_table", "element_id": eid, **bad}])
+        doc.apply([{"op": "edit_table", "element_id": eid, "action": "fit_to_slide"}])
+        assert element(doc, slide, eid)["bounds"]["width"] > 800
+    with subtests.test("a table cannot carry markup or unknown keys"):
+        doc, slide = deck()
+        eid = put(doc, slide, "insert_table", bounds=B, rows=2, columns=2)
+        with pytest.raises(ValidationError):
+            doc.apply([{"op": "edit_table", "element_id": eid, "action": "format", "range": [0, 0, 0, 0], "style": {"onclick": "x"}}])
+        doc.apply([{"op": "edit_table", "element_id": eid, "action": "set_cells", "at": [0, 0], "values": [["<img src=x onerror=alert(1)>"]]}])
+        assert "<img" in spt_tables.to_text(element(doc, slide, eid)["payload"])          # kept as text; the screen only ever sets text content
+    with subtests.test("charts refuse what cannot be drawn and say why"):
+        doc, slide = deck()
+        eid = put(doc, slide, "insert_chart", chart_type="pie", bounds=B, grid=[["", "S"], ["a", 1], ["b", 2]])
+        for bad, text in (({"chart_type": "waterfall"}, "Choose a chart type"), ({"grid": [["", "S"], ["a", -1], ["b", 0]]}, "add up to more than zero"),
+                          ({"grid": [["only a header"]]}, "header row")):
+            with pytest.raises(ValidationError, match=text):
+                doc.apply([{"op": "set_chart", "element_id": eid, **bad}])
+        with pytest.raises(ValidationError, match="Choose a chart type"):
+            put(doc, slide, "insert_chart", chart_type="3d-pie", bounds=B)
 
 
 def _put_everything(doc, slide):
@@ -223,71 +252,22 @@ def test_svg_export_draws_every_data_object_without_placeholders():
     assert "accessible placeholder" not in str(report.as_dict()) and "<path" in text and "Share" in text and "Plan" in text and "Name" in text
 
 
-def test_pptx_export_writes_a_real_table_and_shapes_with_honest_findings():
-    import io, zipfile
-    from xml.dom import minidom
-    doc, slide = deck()
-    ids = _put_everything(doc, slide)
-    raw, report = doc.to_pptx()
-    xml = zipfile.ZipFile(io.BytesIO(raw)).read("ppt/slides/slide1.xml").decode()
-    minidom.parseString(xml)                                          # well formed
-    assert "<a:tbl>" in xml and 'gridSpan' not in xml or "<a:tbl>" in xml
-    assert 'rowSpan="2"' in xml and 'vMerge="1"' in xml and "firstRow" in xml
-    kinds = {(f["feature"], f["mapping"]) for f in report.as_dict()["findings"]}
-    assert ("chart", "approximate") in kinds and ("diagram", "approximate") in kinds and ("connector", "approximate") in kinds
-    assert not any(f["feature"] == "table" for f in report.as_dict()["findings"])
-
-
-def test_older_charts_and_tables_still_open_and_are_drawn_natively():
-    """Files made before the Data tab stored a bare chart or table. They open unchanged and now draw as real charts and tables."""
-    doc, slide = deck()
-    chart = doc.add_chart(slide, [{"name": "Sales", "values": [1, 3, 2]}], {"x": 10, "y": 10, "width": 300, "height": 200}, chart_type="line", categories=["a", "b", "c"], alt_text="Sales by letter")
-    bar = doc.add_chart(slide, [{"name": "Sales", "values": [1, 3, 2]}], {"x": 10, "y": 220, "width": 300, "height": 200}, chart_type="bar", categories=["a", "b", "c"], alt_text="Sales by letter")
-    table = doc.add_table(slide, [["Name", "Score"], ["Ann", 9], ["Bo", "7"]], {"x": 330, "y": 10, "width": 300, "height": 120})
-    seen = commands(doc, slide)
-    assert seen[chart]["drawing"] and seen[bar]["drawing"] and [c["text"] for c in seen[table]["table"]["cells"]] == ["Name", "Score", "Ann", "9", "Bo", "7"]
-    assert "data-objects-v1" not in requires(doc)                      # nothing a reader of that time could not open
-    again = SPTDocument.from_bytes(doc.dumps())
-    assert commands(again, again.query_slides()[0]["id"])[chart]["drawing"]
-
-
-def test_default_new_charts_are_columns():
-    doc, slide = deck()
-    eid = doc.add_chart(slide, [{"name": "s", "values": [1, 2]}], {"x": 0, "y": 0, "width": 200, "height": 100}, categories=["a", "b"], alt_text="two values")
-    assert element(doc, slide, eid)["payload"]["chart_type"] == "column"
-
-
-def test_table_widths_rows_and_a_wrong_edit_are_handled_in_words():
-    doc, slide = deck()
-    eid = put(doc, slide, "insert_table", bounds=B, rows=2, columns=3)
-    doc.apply([{"op": "edit_table", "element_id": eid, "action": "resize", "col_widths": [0.5, 0.25, 0.25]}])
-    assert element(doc, slide, eid)["payload"]["col_widths"] == [0.5, 0.25, 0.25]
-    for bad, text in (({"action": "delete_rows", "first": 0, "last": 1}, "at least one row"), ({"action": "merge", "range": [0, 0, 5, 5]}, "outside the table"),
-                      ({"action": "resize", "col_widths": [1, 2]}, "one positive number"), ({"action": "nonsense"}, "Choose a table action")):
-        with pytest.raises(ValidationError, match=text):
-            doc.apply([{"op": "edit_table", "element_id": eid, **bad}])
-    doc.apply([{"op": "edit_table", "element_id": eid, "action": "fit_to_slide"}])
-    assert element(doc, slide, eid)["bounds"]["width"] > 800
-
-
-def test_a_table_cannot_carry_markup_or_unknown_keys():
-    doc, slide = deck()
-    eid = put(doc, slide, "insert_table", bounds=B, rows=2, columns=2)
-    with pytest.raises(ValidationError):
-        doc.apply([{"op": "edit_table", "element_id": eid, "action": "format", "range": [0, 0, 0, 0], "style": {"onclick": "x"}}])
-    doc.apply([{"op": "edit_table", "element_id": eid, "action": "set_cells", "at": [0, 0], "values": [["<img src=x onerror=alert(1)>"]]}])
-    assert "<img" in spt_tables.to_text(element(doc, slide, eid)["payload"])          # kept as text; the screen only ever sets text content
-
-
-def test_charts_refuse_what_cannot_be_drawn_and_say_why():
-    doc, slide = deck()
-    eid = put(doc, slide, "insert_chart", chart_type="pie", bounds=B, grid=[["", "S"], ["a", 1], ["b", 2]])
-    for bad, text in (({"chart_type": "waterfall"}, "Choose a chart type"), ({"grid": [["", "S"], ["a", -1], ["b", 0]]}, "add up to more than zero"),
-                      ({"grid": [["only a header"]]}, "header row")):
-        with pytest.raises(ValidationError, match=text):
-            doc.apply([{"op": "set_chart", "element_id": eid, **bad}])
-    with pytest.raises(ValidationError, match="Choose a chart type"):
-        put(doc, slide, "insert_chart", chart_type="3d-pie", bounds=B)
+def test_add_chart_charts(subtests):
+    # Files made before the Data tab stored a bare chart or table. They open unchanged and now draw as real charts and tables.
+    with subtests.test("older charts and tables still open and are drawn natively"):
+        doc, slide = deck()
+        chart = doc.add_chart(slide, [{"name": "Sales", "values": [1, 3, 2]}], {"x": 10, "y": 10, "width": 300, "height": 200}, chart_type="line", categories=["a", "b", "c"], alt_text="Sales by letter")
+        bar = doc.add_chart(slide, [{"name": "Sales", "values": [1, 3, 2]}], {"x": 10, "y": 220, "width": 300, "height": 200}, chart_type="bar", categories=["a", "b", "c"], alt_text="Sales by letter")
+        table = doc.add_table(slide, [["Name", "Score"], ["Ann", 9], ["Bo", "7"]], {"x": 330, "y": 10, "width": 300, "height": 120})
+        seen = commands(doc, slide)
+        assert seen[chart]["drawing"] and seen[bar]["drawing"] and [c["text"] for c in seen[table]["table"]["cells"]] == ["Name", "Score", "Ann", "9", "Bo", "7"]
+        assert "data-objects-v1" not in requires(doc)                      # nothing a reader of that time could not open
+        again = SPTDocument.from_bytes(doc.dumps())
+        assert commands(again, again.query_slides()[0]["id"])[chart]["drawing"]
+    with subtests.test("default new charts are columns"):
+        doc, slide = deck()
+        eid = doc.add_chart(slide, [{"name": "s", "values": [1, 2]}], {"x": 0, "y": 0, "width": 200, "height": 100}, categories=["a", "b"], alt_text="two values")
+        assert element(doc, slide, eid)["payload"]["chart_type"] == "column"
 
 
 def test_the_import_and_preview_routes_explain_bad_input_and_change_nothing():

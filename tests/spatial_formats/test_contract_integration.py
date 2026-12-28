@@ -57,29 +57,28 @@ def test_stem_adapter_preserves_dimensions():
         convert_quantity({"dimension": "unsupported"}, "m")
 
 
-def test_namespaced_metadata_and_claims():
-    assert require_metadata({"org.example:tag": 2, "slai.note": "hello"})["slai.note"] == "hello"
-    with pytest.raises(ValidationError):
-        require_metadata({"tag": 3})
-    with pytest.raises(ValidationError):
-        require_metadata([])
-    with pytest.raises(ValidationError):
-        require_claim({"subject": new_id(), "predicate": "seen", "confidence": -0.5})
-    with pytest.raises(ValidationError):
-        require_claim({"subject": new_id(), "predicate": "seen", "evidence": ""})
-
-
-def test_provenance_digests_are_canonical():
-    oid = new_id()
-    claim = make_observation(oid, "observed", evidence="document:42", agent="Spatial", confidence=0.75)
-    assert claim["subject"] == oid
-    assert claim["confidence"] == pytest.approx(0.75)
-    assert len(claim_digest(claim)) == 64
-    assert claim_digest(claim) == claim_digest(dict(reversed(list(claim.items()))))
-    with pytest.raises(ValidationError):
-        make_observation(oid, "", evidence="test")
-    with pytest.raises(ValidationError):
-        make_observation(oid, "seen", evidence="test", agent=42)
+def test_new_id(subtests):
+    with subtests.test("namespaced metadata and claims"):
+        assert require_metadata({"org.example:tag": 2, "slai.note": "hello"})["slai.note"] == "hello"
+        with pytest.raises(ValidationError):
+            require_metadata({"tag": 3})
+        with pytest.raises(ValidationError):
+            require_metadata([])
+        with pytest.raises(ValidationError):
+            require_claim({"subject": new_id(), "predicate": "seen", "confidence": -0.5})
+        with pytest.raises(ValidationError):
+            require_claim({"subject": new_id(), "predicate": "seen", "evidence": ""})
+    with subtests.test("provenance digests are canonical"):
+        oid = new_id()
+        claim = make_observation(oid, "observed", evidence="document:42", agent="Spatial", confidence=0.75)
+        assert claim["subject"] == oid
+        assert claim["confidence"] == pytest.approx(0.75)
+        assert len(claim_digest(claim)) == 64
+        assert claim_digest(claim) == claim_digest(dict(reversed(list(claim.items()))))
+        with pytest.raises(ValidationError):
+            make_observation(oid, "", evidence="test")
+        with pytest.raises(ValidationError):
+            make_observation(oid, "seen", evidence="test", agent=42)
 
 
 def test_version_negotiate_and_copy(tmp_path):

@@ -86,13 +86,23 @@ def test_family_lifecycle_regenerates_atomically(tmp_path):
     assert scene.objects==scene.families==[]
 
 
-def test_family_geometry_cannot_become_stale():
-    scene=Scene(families=[family()])
-    oid=apply_scene_operations(scene,[{"op":"instantiate","family_id":scene.families[0]["id"]}])[0]
-    before=scene.as_dict()
-    with pytest.raises(ValidationError,match="does not match"):
-        apply_scene_operations(scene,[{"op":"geometry","id":oid,"value":{"kind":"sphere","center":[0,0,0],"radius":3}}])
-    assert scene.as_dict()==before
+def test_scene(subtests):
+    with subtests.test("family geometry cannot become stale"):
+        scene=Scene(families=[family()])
+        oid=apply_scene_operations(scene,[{"op":"instantiate","family_id":scene.families[0]["id"]}])[0]
+        before=scene.as_dict()
+        with pytest.raises(ValidationError,match="does not match"):
+            apply_scene_operations(scene,[{"op":"geometry","id":oid,"value":{"kind":"sphere","center":[0,0,0],"radius":3}}])
+        assert scene.as_dict()==before
+    with subtests.test("hierarchy batch bounds"):
+        scene=Scene()
+        matrix=list(IDENTITY);matrix[3]=10
+        root=scene.add_object(transform=matrix)
+        child=scene.add_object(parent=root,geometry={"kind":"box","center":[0,0,0],"size":[2,2,2]})
+        assert scene.world_transform(child)[3]==10
+        assert scene.bounds_by_object()=={child:((9,-1,-1),(11,1,1))}
+        assert objects_within_bounds(scene,[8,-2,-2],[12,2,2])==[child]
+        assert objects_within_bounds(scene,[-1,-1,-1],[1,1,1])==[]
 
 
 @pytest.mark.parametrize("spec",[
@@ -123,17 +133,6 @@ def test_small_uniform_scale_and_bounded_composition():
     assert compose(matrix,invert_transform(matrix))==pytest.approx(IDENTITY)
     matrix[0]=matrix[5]=matrix[10]=1e8
     with pytest.raises(ValidationError): compose(matrix,matrix)
-
-
-def test_hierarchy_batch_bounds():
-    scene=Scene()
-    matrix=list(IDENTITY);matrix[3]=10
-    root=scene.add_object(transform=matrix)
-    child=scene.add_object(parent=root,geometry={"kind":"box","center":[0,0,0],"size":[2,2,2]})
-    assert scene.world_transform(child)[3]==10
-    assert scene.bounds_by_object()=={child:((9,-1,-1),(11,1,1))}
-    assert objects_within_bounds(scene,[8,-2,-2],[12,2,2])==[child]
-    assert objects_within_bounds(scene,[-1,-1,-1],[1,1,1])==[]
 
 
 @pytest.mark.parametrize("model",[Drawing,Scene])

@@ -61,13 +61,38 @@ def test_transaction_is_atomic_revision_safe_and_idempotent():
                    expected_revision=revision)
 
 
-def test_animation_is_evaluated_and_reduced_motion_is_static():
-    deck, slide, text = _deck()
-    deck.apply([{"op": "add_animation", "slide_id": slide, "track": {
-        "target_id": text, "property": "opacity", "duration": 2.0, "easing": "linear",
-        "keyframes": [{"offset": 0.0, "value": 0.0}, {"offset": 1.0, "value": 1.0}]}}])
-    assert deck.compile_slide(slide, time_seconds=1.0)["commands"][0]["style"]["opacity"] == pytest.approx(.5)
-    assert deck.compile_slide(slide, time_seconds=1.0, reduced_motion=True)["commands"][0]["style"]["opacity"] == 1.0
+def test_apply(subtests):
+    with subtests.test("animation is evaluated and reduced motion is static"):
+        deck, slide, text = _deck()
+        deck.apply([{"op": "add_animation", "slide_id": slide, "track": {
+            "target_id": text, "property": "opacity", "duration": 2.0, "easing": "linear",
+            "keyframes": [{"offset": 0.0, "value": 0.0}, {"offset": 1.0, "value": 1.0}]}}])
+        assert deck.compile_slide(slide, time_seconds=1.0)["commands"][0]["style"]["opacity"] == pytest.approx(.5)
+        assert deck.compile_slide(slide, time_seconds=1.0, reduced_motion=True)["commands"][0]["style"]["opacity"] == 1.0
+    with subtests.test("image asset and object commit as one revision"):
+        deck, slide, _ = _deck()
+        revision = deck.revision
+        image = deck.add_image(slide, b"\x89PNG\r\n\x1a\nimage", {"x": 1, "y": 1, "width": 50, "height": 50},
+                               media_type="image/png", alt_text="Test image")
+        assert deck.revision == revision + 1
+        assert any(command["id"] == image for command in deck.compile_slide(slide)["commands"])
+    with subtests.test("duplicate slide remaps objects and animation targets"):
+        deck, slide, text = _deck()
+        deck.apply([{"op": "add_animation", "slide_id": slide, "track": {"target_id": text,
+            "property": "x", "duration": 1.0, "keyframes": [{"offset": 0.0, "value": 0.0},
+            {"offset": 1.0, "value": 10.0}]}}])
+        deck.apply([{"op": "duplicate_slide", "slide_id": slide}])
+        copied_slide = next(s for s in deck.query_slides() if s["id"] != slide)
+        commands = deck.compile_slide(copied_slide["id"], time_seconds=.5)["commands"]
+        assert len(commands) == 1 and commands[0]["id"] != text
+    with subtests.test("svg export reports static fallbacks"):
+        deck, slide, _ = _deck()
+        shape = new_element("shape", {"x": 10, "y": 10, "width": 20, "height": 20},
+                            payload={"shape": "rectangle"}, role="decorative")
+        deck.apply([{"op": "add_element", "slide_id": slide, "element": shape}])
+        raw, report = deck.to_svg(slide)
+        assert raw.startswith(b"<svg")
+        assert report.exact
 
 
 def test_asset_deduplication_and_content_integrity():
@@ -77,26 +102,6 @@ def test_asset_deduplication_and_content_integrity():
     assert deck.add_asset(raw, media_type="image/png") == asset
     reopened = SPTDocument.from_bytes(deck.dumps())
     assert reopened.inspect()["assets"] == 1
-
-
-def test_image_asset_and_object_commit_as_one_revision():
-    deck, slide, _ = _deck()
-    revision = deck.revision
-    image = deck.add_image(slide, b"\x89PNG\r\n\x1a\nimage", {"x": 1, "y": 1, "width": 50, "height": 50},
-                           media_type="image/png", alt_text="Test image")
-    assert deck.revision == revision + 1
-    assert any(command["id"] == image for command in deck.compile_slide(slide)["commands"])
-
-
-def test_duplicate_slide_remaps_objects_and_animation_targets():
-    deck, slide, text = _deck()
-    deck.apply([{"op": "add_animation", "slide_id": slide, "track": {"target_id": text,
-        "property": "x", "duration": 1.0, "keyframes": [{"offset": 0.0, "value": 0.0},
-        {"offset": 1.0, "value": 10.0}]}}])
-    deck.apply([{"op": "duplicate_slide", "slide_id": slide}])
-    copied_slide = next(s for s in deck.query_slides() if s["id"] != slide)
-    commands = deck.compile_slide(copied_slide["id"], time_seconds=.5)["commands"]
-    assert len(commands) == 1 and commands[0]["id"] != text
 
 
 def test_read_only_and_atomic_no_overwrite(tmp_path):
@@ -127,13 +132,3 @@ def test_communication_artifact_reference_is_scoped_metadata_not_access_grant():
     assert validate_artifact_reference(value) == value
     with pytest.raises(ValueError):
         validate_artifact_reference({**value, "scopes": ["admin"]})
-
-
-def test_svg_export_reports_static_fallbacks():
-    deck, slide, _ = _deck()
-    shape = new_element("shape", {"x": 10, "y": 10, "width": 20, "height": 20},
-                        payload={"shape": "rectangle"}, role="decorative")
-    deck.apply([{"op": "add_element", "slide_id": slide, "element": shape}])
-    raw, report = deck.to_svg(slide)
-    assert raw.startswith(b"<svg")
-    assert report.exact

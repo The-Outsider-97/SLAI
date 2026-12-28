@@ -55,19 +55,86 @@ def test_a_spline_is_lifted_as_the_same_nurbs_curve():
         assert (px, py, pz) == pytest.approx((x, y, 2.5), abs=1e-12)
 
 
-def test_an_ellipse_is_lifted_as_its_exact_rational_nurbs():
-    d = SDRWDocument.new("E", unit="mm")
-    d.add_ellipse((10, 5), 4, 2, rotation=0.6)
-    scene, report = drawing_to_scene(d, elevation=1.0)
-    curve = next(o["geometry"] for o in _objects(scene) if o["geometry"])
-    assert curve["degree"] == 2 and len(curve["control_points"]) == 9 and "weights" in curve
-    assert report.accuracy_class == "exact" and not report.dropped and not report.approximations
-    c, s = math.cos(0.6), math.sin(0.6)
-    plain = {key: curve[key] for key in ("degree", "knots", "control_points", "weights")}
-    for i in range(41):
-        x, y, z = nurbs.curve_point(plain, i / 40)
-        u, v = (x - 10) * c + (y - 5) * s, -(x - 10) * s + (y - 5) * c
-        assert (u / 4) ** 2 + (v / 2) ** 2 == pytest.approx(1.0, abs=1e-12) and z == 1.0
+def test_new(subtests):
+    with subtests.test("an ellipse is lifted as its exact rational nurbs"):
+        d = SDRWDocument.new("E", unit="mm")
+        d.add_ellipse((10, 5), 4, 2, rotation=0.6)
+        scene, report = drawing_to_scene(d, elevation=1.0)
+        curve = next(o["geometry"] for o in _objects(scene) if o["geometry"])
+        assert curve["degree"] == 2 and len(curve["control_points"]) == 9 and "weights" in curve
+        assert report.accuracy_class == "exact" and not report.dropped and not report.approximations
+        c, s = math.cos(0.6), math.sin(0.6)
+        plain = {key: curve[key] for key in ("degree", "knots", "control_points", "weights")}
+        for i in range(41):
+            x, y, z = nurbs.curve_point(plain, i / 40)
+            u, v = (x - 10) * c + (y - 5) * s, -(x - 10) * s + (y - 5) * c
+            assert (u / 4) ** 2 + (v / 2) ** 2 == pytest.approx(1.0, abs=1e-12) and z == 1.0
+    with subtests.test("unit conversion scales annotation lengths and flags fixed text"):
+        d = SDRWDocument.new("U", unit="mm")
+        d.add_text((100, 200), "note", 5.0, width=50.0)
+        d.add_dimension_aligned((0, 0), (300, 400), (0, 100), suffix=" mm", text_height=10.0)
+        scene, report = drawing_to_scene(d, unit="m")
+        records = [o["metadata"]["slai.annotation"] for o in _objects(scene)]
+        text = next(r for r in records if r["kind"] == "text")["geometry"]
+        dim = next(r for r in records if r["kind"] == "dimension")["geometry"]
+        assert text["position"] == pytest.approx([0.1, 0.2]) and text["height"] == pytest.approx(0.005) and text["width"] == pytest.approx(0.05)
+        assert dim["p2"] == pytest.approx([0.3, 0.4]) and dim["text_height"] == pytest.approx(0.01) and dim["suffix"] == " mm"
+        assert any("suffix or text override" in item and "mm to m" in item for item in report.approximations)
+    with subtests.test("extrusion keeps splines and ellipses as curves and says so"):
+        d = SDRWDocument.new("X", unit="mm")
+        d.add_spline(SPLINE)
+        d.add_ellipse((0, 0), 2, 1)
+        scene, report = drawing_to_scene(d, extrude=5.0)
+        assert [o["geometry"]["kind"] for o in _objects(scene)] == ["nurbs_curve", "nurbs_curve"]
+        assert any("2 spline/ellipse curve(s) kept as NURBS curves" in item for item in report.approximations)
+    with subtests.test("hatches and inserts are still reported as dropped"):
+        d = SDRWDocument.new("H", unit="mm")
+        d.add_hatch([[(0, 0), (4, 0), (4, 3)]])
+        _, report = drawing_to_scene(d)
+        assert any("hatch" in item for item in report.dropped)
+    with subtests.test("a unit round trip returns the same geometry within rounding"):
+        d = SDRWDocument.new("R", unit="mm")
+        d.add_text((100, 200), "note", 5.0)
+        d.add_dimension_aligned((0, 0), (300, 400), (0, 100))
+        d.add_spline([(0, 0), (100, 200), (300, 300), (500, 0)], degree=3)
+        scene, _ = drawing_to_scene(d, unit="m")
+        back, _ = scene_to_drawing(scene, unit="mm")
+        for kind, keys in (("text", ("position", "height")), ("dimension", ("p1", "p2", "dimline_point"))):
+            a, b = _entities(d, kind)[0]["geometry"], _entities(back, kind)[0]["geometry"]
+            for key in keys:
+                assert b[key] == pytest.approx(a[key], rel=1e-12)
+        flat = lambda e: [c for p in e[0]["geometry"]["control_points"] for c in p]            # noqa: E731
+        assert flat(_entities(back, "spline")) == pytest.approx(flat(_entities(d, "spline")), rel=1e-12)
+    with subtests.test("moving an annotation node in 3d moves the restored entity"):
+        d = SDRWDocument.new("M", unit="mm")
+        d.add_text((10, 10), "tag", 2.0)
+        d.add_dimension_aligned((0, 0), (10, 0), (5, 2))
+        scene, _ = drawing_to_scene(d)
+        for obj in _objects(scene):
+            scene.move(obj["id"], 3.0, -4.0, 0.0)
+        back, _ = scene_to_drawing(scene)
+        assert _entities(back, "text")[0]["geometry"]["position"] == pytest.approx([13.0, 6.0])
+        assert _entities(back, "dimension")[0]["geometry"]["p1"] == pytest.approx([3.0, -4.0])
+    with subtests.test("annotations are dropped with a reason outside the plan view or when malformed"):
+        d = SDRWDocument.new("V", unit="mm")
+        d.add_text((1, 1), "x", 1.0)
+        scene, _ = drawing_to_scene(d)
+        _, front = scene_to_drawing(scene, view="front")
+        assert any("annotation" in item and "plan view" in item for item in front.dropped)
+        bad = SGEODocument.new("B", unit="mm")
+        bad.add_group("broken", metadata={"slai.annotation": {"kind": "text", "geometry": {"position": [0, 0]}, "anchor": [0, 0], "unit": "mm"}})
+        drawing, report = scene_to_drawing(bad)
+        assert not _entities(drawing) and any("malformed record" in item for item in report.dropped)
+        with pytest.raises(UnsupportedFeatureError):
+            scene_to_drawing(bad, policy="strict")
+    with subtests.test("a circle seen edge on becomes a line path never a zero width ellipse"):
+        d = SDRWDocument.new("E", unit="mm")
+        d.add_ellipse((0, 0), 4, 4)
+        scene, _ = drawing_to_scene(d)
+        front, _ = scene_to_drawing(scene, view="front")
+        assert not _entities(front, "ellipse")
+        path = _entities(front, "polyline")[0]["geometry"]["points"]
+        assert all(abs(p[1]) < 1e-9 for p in path) and max(p[0] for p in path) == pytest.approx(4.0) and min(p[0] for p in path) == pytest.approx(-4.0)
 
 
 def test_text_and_dimensions_become_annotation_nodes_holding_the_whole_entity():
@@ -88,35 +155,6 @@ def test_text_and_dimensions_become_annotation_nodes_holding_the_whole_entity():
     with pytest.raises(UnsupportedFeatureError):
         drawing_to_scene(d, policy="strict")
     drawing_to_scene(d, policy="allow_approximation")                           # nothing is discarded, so this passes
-
-
-def test_unit_conversion_scales_annotation_lengths_and_flags_fixed_text():
-    d = SDRWDocument.new("U", unit="mm")
-    d.add_text((100, 200), "note", 5.0, width=50.0)
-    d.add_dimension_aligned((0, 0), (300, 400), (0, 100), suffix=" mm", text_height=10.0)
-    scene, report = drawing_to_scene(d, unit="m")
-    records = [o["metadata"]["slai.annotation"] for o in _objects(scene)]
-    text = next(r for r in records if r["kind"] == "text")["geometry"]
-    dim = next(r for r in records if r["kind"] == "dimension")["geometry"]
-    assert text["position"] == pytest.approx([0.1, 0.2]) and text["height"] == pytest.approx(0.005) and text["width"] == pytest.approx(0.05)
-    assert dim["p2"] == pytest.approx([0.3, 0.4]) and dim["text_height"] == pytest.approx(0.01) and dim["suffix"] == " mm"
-    assert any("suffix or text override" in item and "mm to m" in item for item in report.approximations)
-
-
-def test_extrusion_keeps_splines_and_ellipses_as_curves_and_says_so():
-    d = SDRWDocument.new("X", unit="mm")
-    d.add_spline(SPLINE)
-    d.add_ellipse((0, 0), 2, 1)
-    scene, report = drawing_to_scene(d, extrude=5.0)
-    assert [o["geometry"]["kind"] for o in _objects(scene)] == ["nurbs_curve", "nurbs_curve"]
-    assert any("2 spline/ellipse curve(s) kept as NURBS curves" in item for item in report.approximations)
-
-
-def test_hatches_and_inserts_are_still_reported_as_dropped():
-    d = SDRWDocument.new("H", unit="mm")
-    d.add_hatch([[(0, 0), (4, 0), (4, 3)]])
-    _, report = drawing_to_scene(d)
-    assert any("hatch" in item for item in report.dropped)
 
 
 # ---- round trip ---------------------------------------------------------------------------------------------------------------
@@ -140,47 +178,6 @@ def test_plan_round_trip_restores_every_entity_of_the_drawing():
     assert restored["text"][0] == original["text"][0]
     assert restored["dimension"] == original["dimension"]
     assert any("6 annotation node(s)" in a for a in report.assumptions)
-
-
-def test_a_unit_round_trip_returns_the_same_geometry_within_rounding():
-    d = SDRWDocument.new("R", unit="mm")
-    d.add_text((100, 200), "note", 5.0)
-    d.add_dimension_aligned((0, 0), (300, 400), (0, 100))
-    d.add_spline([(0, 0), (100, 200), (300, 300), (500, 0)], degree=3)
-    scene, _ = drawing_to_scene(d, unit="m")
-    back, _ = scene_to_drawing(scene, unit="mm")
-    for kind, keys in (("text", ("position", "height")), ("dimension", ("p1", "p2", "dimline_point"))):
-        a, b = _entities(d, kind)[0]["geometry"], _entities(back, kind)[0]["geometry"]
-        for key in keys:
-            assert b[key] == pytest.approx(a[key], rel=1e-12)
-    flat = lambda e: [c for p in e[0]["geometry"]["control_points"] for c in p]            # noqa: E731
-    assert flat(_entities(back, "spline")) == pytest.approx(flat(_entities(d, "spline")), rel=1e-12)
-
-
-def test_moving_an_annotation_node_in_3d_moves_the_restored_entity():
-    d = SDRWDocument.new("M", unit="mm")
-    d.add_text((10, 10), "tag", 2.0)
-    d.add_dimension_aligned((0, 0), (10, 0), (5, 2))
-    scene, _ = drawing_to_scene(d)
-    for obj in _objects(scene):
-        scene.move(obj["id"], 3.0, -4.0, 0.0)
-    back, _ = scene_to_drawing(scene)
-    assert _entities(back, "text")[0]["geometry"]["position"] == pytest.approx([13.0, 6.0])
-    assert _entities(back, "dimension")[0]["geometry"]["p1"] == pytest.approx([3.0, -4.0])
-
-
-def test_annotations_are_dropped_with_a_reason_outside_the_plan_view_or_when_malformed():
-    d = SDRWDocument.new("V", unit="mm")
-    d.add_text((1, 1), "x", 1.0)
-    scene, _ = drawing_to_scene(d)
-    _, front = scene_to_drawing(scene, view="front")
-    assert any("annotation" in item and "plan view" in item for item in front.dropped)
-    bad = SGEODocument.new("B", unit="mm")
-    bad.add_group("broken", metadata={"slai.annotation": {"kind": "text", "geometry": {"position": [0, 0]}, "anchor": [0, 0], "unit": "mm"}})
-    drawing, report = scene_to_drawing(bad)
-    assert not _entities(drawing) and any("malformed record" in item for item in report.dropped)
-    with pytest.raises(UnsupportedFeatureError):
-        scene_to_drawing(bad, policy="strict")
 
 
 # ---- 3D -> 2D -----------------------------------------------------------------------------------------------------------------
@@ -237,47 +234,41 @@ def _seg(x, y, a, b):
     return math.hypot(x - a[0] - t * dx, y - a[1] - t * dy)
 
 
-def test_a_lifted_ellipse_comes_back_as_the_same_ellipse():
-    d = SDRWDocument.new("E", unit="mm")
-    d.add_ellipse((3, 4), 5, 1.5, rotation=1.2)
-    scene, _ = drawing_to_scene(d)
-    back, report = scene_to_drawing(scene, view="plan")
-    e = _entities(back, "ellipse")[0]["geometry"]
-    assert not report.approximations
-    assert e["center"] == pytest.approx([3, 4]) and e["rx"] == pytest.approx(5) and e["ry"] == pytest.approx(1.5) and e["rotation"] == pytest.approx(1.2)
-
-
-def test_a_circle_tilted_in_3d_projects_to_the_exact_ellipse():
-    d = SDRWDocument.new("E", unit="m")
-    d.add_ellipse((0, 0), 2, 2)                                    # a circle of radius 2 lifted as a NURBS
-    scene, _ = drawing_to_scene(d)
-    tilt = math.radians(40.0)
-    c, s = math.cos(tilt), math.sin(tilt)
-    object_id = _objects(scene)[0]["id"]
-    scene.set_transform(object_id, [1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0, 0, 0, 0, 1])
-    back, report = scene_to_drawing(scene, view="plan")
-    e = _entities(back, "ellipse")[0]["geometry"]
-    assert not report.approximations
-    assert sorted((e["rx"], e["ry"])) == pytest.approx([2 * c, 2.0])
-    assert e["center"] == pytest.approx([0, 0], abs=1e-12)
-
-
-def test_a_circle_seen_edge_on_becomes_a_line_path_never_a_zero_width_ellipse():
-    d = SDRWDocument.new("E", unit="mm")
-    d.add_ellipse((0, 0), 4, 4)
-    scene, _ = drawing_to_scene(d)
-    front, _ = scene_to_drawing(scene, view="front")
-    assert not _entities(front, "ellipse")
-    path = _entities(front, "polyline")[0]["geometry"]["points"]
-    assert all(abs(p[1]) < 1e-9 for p in path) and max(p[0] for p in path) == pytest.approx(4.0) and min(p[0] for p in path) == pytest.approx(-4.0)
-
-
-def test_a_curve_seen_edge_on_collapses_without_error():
-    s = SGEODocument.new("F", unit="m")
-    s.add_nurbs_curve([(1, 1, 0), (1, 1, 2), (1, 1, 4), (1, 1, 6)], degree=3)
-    drawing, report = scene_to_drawing(s, view="plan")
-    assert _entities(drawing)[0]["kind"] == "point"
-    assert any("project to a point" in a for a in report.approximations)
+def test_new_2(subtests):
+    with subtests.test("a lifted ellipse comes back as the same ellipse"):
+        d = SDRWDocument.new("E", unit="mm")
+        d.add_ellipse((3, 4), 5, 1.5, rotation=1.2)
+        scene, _ = drawing_to_scene(d)
+        back, report = scene_to_drawing(scene, view="plan")
+        e = _entities(back, "ellipse")[0]["geometry"]
+        assert not report.approximations
+        assert e["center"] == pytest.approx([3, 4]) and e["rx"] == pytest.approx(5) and e["ry"] == pytest.approx(1.5) and e["rotation"] == pytest.approx(1.2)
+    with subtests.test("a circle tilted in 3d projects to the exact ellipse"):
+        d = SDRWDocument.new("E", unit="m")
+        d.add_ellipse((0, 0), 2, 2)                                    # a circle of radius 2 lifted as a NURBS
+        scene, _ = drawing_to_scene(d)
+        tilt = math.radians(40.0)
+        c, s = math.cos(tilt), math.sin(tilt)
+        object_id = _objects(scene)[0]["id"]
+        scene.set_transform(object_id, [1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0, 0, 0, 0, 1])
+        back, report = scene_to_drawing(scene, view="plan")
+        e = _entities(back, "ellipse")[0]["geometry"]
+        assert not report.approximations
+        assert sorted((e["rx"], e["ry"])) == pytest.approx([2 * c, 2.0])
+        assert e["center"] == pytest.approx([0, 0], abs=1e-12)
+    with subtests.test("a curve seen edge on collapses without error"):
+        s = SGEODocument.new("F", unit="m")
+        s.add_nurbs_curve([(1, 1, 0), (1, 1, 2), (1, 1, 4), (1, 1, 6)], degree=3)
+        drawing, report = scene_to_drawing(s, view="plan")
+        assert _entities(drawing)[0]["kind"] == "point"
+        assert any("project to a point" in a for a in report.approximations)
+    with subtests.test("nothing geometric is dropped by the projection any more"):
+        s = SGEODocument.new("A", unit="m")
+        s.add_point((0, 0, 0))
+        s.add_nurbs_curve([(0, 0, 0), (1, 1, 0), (2, 0, 0), (3, 1, 0)], degree=3)
+        s.add_brep_cylinder(1.0, 2.0)
+        _, report = scene_to_drawing(s)
+        assert [item for item in report.dropped if "depth" not in item] == []
 
 
 def test_brep_and_nurbs_surface_get_an_outline_and_say_how_it_was_made():
@@ -297,12 +288,3 @@ def test_brep_and_nurbs_surface_get_an_outline_and_say_how_it_was_made():
     box = max(_entities(front, "polyline"), key=lambda e: len(e["geometry"]["points"]))["geometry"]["points"]
     xs, ys = [p[0] for p in box], [p[1] for p in box]
     assert (max(xs) - min(xs), max(ys) - min(ys)) == pytest.approx((2.0, 4.0))
-
-
-def test_nothing_geometric_is_dropped_by_the_projection_any_more():
-    s = SGEODocument.new("A", unit="m")
-    s.add_point((0, 0, 0))
-    s.add_nurbs_curve([(0, 0, 0), (1, 1, 0), (2, 0, 0), (3, 1, 0)], degree=3)
-    s.add_brep_cylinder(1.0, 2.0)
-    _, report = scene_to_drawing(s)
-    assert [item for item in report.dropped if "depth" not in item] == []

@@ -17,18 +17,17 @@ from .test_deletion_adapters import _shim_and_import
 
 
 class MasterKeyTests(unittest.TestCase):
-    def test_base64_key_of_32_bytes(self):
-        import base64
+    def test_master_key(self):
+        with self.subTest("base64 key of 32 bytes"):
+            import base64
 
-        self.assertEqual(load_master_key({"SLAI_GOVERNANCE_MASTER_KEY": base64.b64encode(b"x" * 32).decode()}), b"x" * 32)
-
-    def test_alphanumeric_passphrase_that_is_valid_base64_but_decodes_short_is_still_a_key(self):
-        raw = "m" * 40  # valid base64 charset, decodes to 30 bytes
-        self.assertEqual(load_master_key({"SLAI_GOVERNANCE_MASTER_KEY": raw}), raw.encode())
-
-    def test_too_short_or_missing_is_no_key(self):
-        self.assertIsNone(load_master_key({"SLAI_GOVERNANCE_MASTER_KEY": "short"}))
-        self.assertIsNone(load_master_key({}))
+            self.assertEqual(load_master_key({"SLAI_GOVERNANCE_MASTER_KEY": base64.b64encode(b"x" * 32).decode()}), b"x" * 32)
+        with self.subTest("alphanumeric passphrase that is valid base64 but decodes short is still a key"):
+            raw = "m" * 40  # valid base64 charset, decodes to 30 bytes
+            self.assertEqual(load_master_key({"SLAI_GOVERNANCE_MASTER_KEY": raw}), raw.encode())
+        with self.subTest("too short or missing is no key"):
+            self.assertIsNone(load_master_key({"SLAI_GOVERNANCE_MASTER_KEY": "short"}))
+            self.assertIsNone(load_master_key({}))
 
     def test_key_file(self):
         with tempfile.NamedTemporaryFile("w", suffix=".key", delete=False) as fh:
@@ -83,33 +82,33 @@ class DatabaseLifecycleTests(unittest.TestCase):
             GovernanceCore.reset_shared()
             shutil.rmtree(tmp, ignore_errors=True)
 
-    def test_state_survives_a_restart_and_reopen_does_not_corrupt(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            first = GovernanceCore(tmp, master_key=b"x" * 32)
-            first.ledger.record_consent("tenant-a", "subj-1", "document_editing", explicit=False, notice_version="v1", evidence_ref="e1")
-            first.close()
-            second = GovernanceCore(tmp, master_key=b"x" * 32)
-            try:
-                self.assertTrue(second.ledger.consent_snapshot("tenant-a", "subj-1", "document_editing")["active"])
-                self.assertTrue(second.ledger.verify_chain())
-                self.assertTrue(second.health()["ready"])
-            finally:
-                second.close()
+    def test_database_lifecycle(self):
+        with self.subTest("state survives a restart and reopen does not corrupt"):
+            with tempfile.TemporaryDirectory() as tmp:
+                first = GovernanceCore(tmp, master_key=b"x" * 32)
+                first.ledger.record_consent("tenant-a", "subj-1", "document_editing", explicit=False, notice_version="v1", evidence_ref="e1")
+                first.close()
+                second = GovernanceCore(tmp, master_key=b"x" * 32)
+                try:
+                    self.assertTrue(second.ledger.consent_snapshot("tenant-a", "subj-1", "document_editing")["active"])
+                    self.assertTrue(second.ledger.verify_chain())
+                    self.assertTrue(second.health()["ready"])
+                finally:
+                    second.close()
+        with self.subTest("close releases every database and is idempotent"):
+            with tempfile.TemporaryDirectory() as tmp:
+                core = GovernanceCore(tmp, master_key=b"x" * 32)
+                try:
+                    connections = self.connections(core)
+                finally:
+                    core.close()
+                core.close()
+                self.assert_closed(connections)
 
     def assert_closed(self, connections):
         for connection in connections:
             with self.assertRaises(sqlite3.ProgrammingError):
                 connection.execute("SELECT 1")
-
-    def test_close_releases_every_database_and_is_idempotent(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            core = GovernanceCore(tmp, master_key=b"x" * 32)
-            try:
-                connections = self.connections(core)
-            finally:
-                core.close()
-            core.close()
-            self.assert_closed(connections)
 
     def test_reset_shared_closes_connections_and_creates_fresh_core(self):
         with tempfile.TemporaryDirectory() as tmp:

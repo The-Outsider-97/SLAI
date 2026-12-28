@@ -31,21 +31,27 @@ class FactoryAndConfigTests(unittest.TestCase):
             self.assertIsNotNone(factory.get_agent_dependency_report(alias))
         self.assertFalse(factory.get_agent_dependency_report("experimentation").get("torch_required", False))
 
-    def test_invalid_agent_configuration_is_rejected(self):
-        from src.agents.experimentation_agent import ExperimentationAgent
+    def test_factory_and_config(self):
+        with self.subTest("invalid agent configuration is rejected"):
+            from src.agents.experimentation_agent import ExperimentationAgent
 
-        for bad in ({"unknown_setting": 1}, {"enabled": "yes"}, {"max_units": 0}, {"max_units": True}, {"timeout_seconds": -1}, {"allowed_operations": ["format_disk"]}, {"allowed_operations": []}):
-            with self.assertRaises(ExperimentationConfigurationError, msg=str(bad)):
-                ExperimentationAgent(SharedMemory(), None, bad)
-        with self.assertRaises(ExperimentationConfigurationError):
-            ExperimentationAgent(SharedMemory(), None, ["not", "a", "mapping"])  # type: ignore[arg-type]
+            for bad in ({"unknown_setting": 1}, {"enabled": "yes"}, {"max_units": 0}, {"max_units": True}, {"timeout_seconds": -1}, {"allowed_operations": ["format_disk"]}, {"allowed_operations": []}):
+                with self.assertRaises(ExperimentationConfigurationError, msg=str(bad)):
+                    ExperimentationAgent(SharedMemory(), None, bad)
+            with self.assertRaises(ExperimentationConfigurationError):
+                ExperimentationAgent(SharedMemory(), None, ["not", "a", "mapping"])  # type: ignore[arg-type]
+        with self.subTest("agent config carries no statistical parameters"):
+            from src.agents.base.utils.main_config_loader import get_config_section
 
-    def test_agent_config_carries_no_statistical_parameters(self):
-        from src.agents.base.utils.main_config_loader import get_config_section
+            section = get_config_section("experimentation_agent")
+            self.assertTrue({"enabled", "timeout_seconds"} <= set(section))
+            self.assertFalse({"alpha", "power", "methods", "designs", "defaults", "validity"} & set(section))
+        with self.subTest("trusted binding is module level not a delegable method"):
+            from src.agents.experimentation_agent import ExperimentationAgent, bind_trusted_runtime
 
-        section = get_config_section("experimentation_agent")
-        self.assertTrue({"enabled", "timeout_seconds"} <= set(section))
-        self.assertFalse({"alpha", "power", "methods", "designs", "defaults", "validity"} & set(section))
+            self.assertFalse(hasattr(ExperimentationAgent, "bind_trusted_runtime"))
+            with self.assertRaises(ExperimentationConfigurationError):
+                bind_trusted_runtime(object())  # type: ignore[arg-type]
 
     def test_disabled_agent_fails_closed(self):
         from src.agents.experimentation_agent import ExperimentationAgent
@@ -62,13 +68,6 @@ class FactoryAndConfigTests(unittest.TestCase):
         agent = ExperimentationAgent(SharedMemory(), None, {"allowed_operations": ["get_status"]})
         self.addCleanup(agent.shutdown)
         self.assertEqual(agent.register_protocol(protocol=protocol())["status"], "failed")
-
-    def test_trusted_binding_is_module_level_not_a_delegable_method(self):
-        from src.agents.experimentation_agent import ExperimentationAgent, bind_trusted_runtime
-
-        self.assertFalse(hasattr(ExperimentationAgent, "bind_trusted_runtime"))
-        with self.assertRaises(ExperimentationConfigurationError):
-            bind_trusted_runtime(object())  # type: ignore[arg-type]
 
 
 class EnvelopeTests(unittest.TestCase):

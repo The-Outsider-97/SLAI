@@ -32,36 +32,48 @@ def requirements(raw):
         return json.loads(archive.read("manifest.json"))["requires"]
 
 
-def test_original_release_fixture_round_trips_with_its_content():
-    """Byte identity of the compressed streams depends on the zlib build and is checked in test_spt_package_contract.py."""
-    raw = Path(__file__).with_name("fixtures").joinpath("legacy-1.0.spt").read_bytes()
-    doc = SPTDocument.from_bytes(raw)
-    assert (
-        doc.start_show().frame()["scene"]["commands"][0]["payload"]["paragraphs"][0]["runs"][0][
-            "text"
-        ]
-        == "Native legacy deck"
-    )
+def test_frame(subtests):
+    # Byte identity of the compressed streams depends on the zlib build and is checked in test_spt_package_contract.py.
+    with subtests.test("original release fixture round trips with its content"):
+        raw = Path(__file__).with_name("fixtures").joinpath("legacy-1.0.spt").read_bytes()
+        doc = SPTDocument.from_bytes(raw)
+        assert (
+            doc.start_show().frame()["scene"]["commands"][0]["payload"]["paragraphs"][0]["runs"][0][
+                "text"
+            ]
+            == "Native legacy deck"
+        )
+    with subtests.test("all hidden still allows explicit start and reduced motion links"):
+        doc = design_review()
+        for slide in doc.query_slides():
+            doc.apply([{"op": "update_slide", "slide_id": slide["id"], "updates": {"hidden": True}}])
+        with pytest.raises(ValidationError, match="All slides are hidden"):
+            doc.start_show()
+        show = doc.start_show(slide_id=doc.query_slides()[0]["id"], reduced_motion=True)
+        show.control("next")
+        link = next(c for c in show.frame()["scene"]["commands"] if "action" in c)
+        assert link["style"]["opacity"] == 1
+        show.control("activate", target=link["id"])
+        assert "transition" not in show.frame()
 
 
-def test_static_svg_reports_loss_of_links_and_timing():
-    doc = design_review()
-    overview = doc.query_slides()[0]["id"]
-    _, report = doc.to_svg(overview)
-    assert {f.feature for f in report.findings} == {"slide-link", "animation"}
-    with pytest.raises(SPTError):
-        doc.to_svg(overview, strict=True)
-
-
-def test_stacking_keeps_reading_order_and_preserves_relative_order_within_selection():
-    doc = SPTDocument.new()
-    slide = doc.query_slides()[0]["id"]
-    a, b, c = [doc.add_shape(slide, box()) for _ in range(3)]
-    doc.apply(
-        [{"op": "arrange_elements", "slide_id": slide, "element_ids": [c, a], "mode": "back"}]
-    )
-    assert [cmd["id"] for cmd in doc.compile_slide(slide)["commands"]] == [a, c, b]
-    assert doc.slide_details(slide)["reading_order"] == [a, b, c]
+def test_query_slides(subtests):
+    with subtests.test("static svg reports loss of links and timing"):
+        doc = design_review()
+        overview = doc.query_slides()[0]["id"]
+        _, report = doc.to_svg(overview)
+        assert {f.feature for f in report.findings} == {"slide-link", "animation"}
+        with pytest.raises(SPTError):
+            doc.to_svg(overview, strict=True)
+    with subtests.test("stacking keeps reading order and preserves relative order within selection"):
+        doc = SPTDocument.new()
+        slide = doc.query_slides()[0]["id"]
+        a, b, c = [doc.add_shape(slide, box()) for _ in range(3)]
+        doc.apply(
+            [{"op": "arrange_elements", "slide_id": slide, "element_ids": [c, a], "mode": "back"}]
+        )
+        assert [cmd["id"] for cmd in doc.compile_slide(slide)["commands"]] == [a, c, b]
+        assert doc.slide_details(slide)["reading_order"] == [a, b, c]
 
 
 @pytest.mark.parametrize("kind", ["cut", "fade", "push", "wipe", "cover", "reveal"])
@@ -253,20 +265,6 @@ def test_pausing_freezes_time_and_back_unconsumes_only_the_last_cue():
     assert opacity() == 0
     with pytest.raises(ConflictError):
         show.control("next", expected_sequence=0)
-
-
-def test_all_hidden_still_allows_explicit_start_and_reduced_motion_links():
-    doc = design_review()
-    for slide in doc.query_slides():
-        doc.apply([{"op": "update_slide", "slide_id": slide["id"], "updates": {"hidden": True}}])
-    with pytest.raises(ValidationError, match="All slides are hidden"):
-        doc.start_show()
-    show = doc.start_show(slide_id=doc.query_slides()[0]["id"], reduced_motion=True)
-    show.control("next")
-    link = next(c for c in show.frame()["scene"]["commands"] if "action" in c)
-    assert link["style"]["opacity"] == 1
-    show.control("activate", target=link["id"])
-    assert "transition" not in show.frame()
 
 
 def test_align_distribute_selection_and_resize_round_trip_and_lock_atomicity():

@@ -56,19 +56,47 @@ class MalformedInputTests(unittest.TestCase):
 
     HOSTILE = [None, "", "   ", 0, 3.14, float("nan"), [], {}, [None], [[]], {"": None}, "\x00\x01", "é" * 5000, object()]
 
-    def test_every_strategy_survives_hostile_problems(self) -> None:
-        types = ReasoningTypes()
-        for strategy in STRATEGIES:
-            for problem in self.HOSTILE:
-                for context in ({}, {"junk": object()}, {"premises": None}, {"observations": 5}):
-                    with self.subTest(strategy=strategy, problem=repr(problem)[:30], context=list(context)):
-                        try:
-                            types.reason(strategy, problem, context)
-                        except RecursionError:
-                            self.fail("RecursionError leaked")
-                        except Exception as exc:  # typed errors are acceptable; bare builtins from deep inside are not
-                            self.assertNotIsInstance(exc, (TypeError, AttributeError, KeyError, IndexError, ZeroDivisionError),
-                                                     f"untyped {type(exc).__name__}: {exc}")
+    def test_malformed_input(self) -> None:
+        with self.subTest("every strategy survives hostile problems"):
+            types = ReasoningTypes()
+            for strategy in STRATEGIES:
+                for problem in self.HOSTILE:
+                    for context in ({}, {"junk": object()}, {"premises": None}, {"observations": 5}):
+                        with self.subTest(strategy=strategy, problem=repr(problem)[:30], context=list(context)):
+                            try:
+                                types.reason(strategy, problem, context)
+                            except RecursionError:
+                                self.fail("RecursionError leaked")
+                            except Exception as exc:  # typed errors are acceptable; bare builtins from deep inside are not
+                                self.assertNotIsInstance(exc, (TypeError, AttributeError, KeyError, IndexError, ZeroDivisionError),
+                                                         f"untyped {type(exc).__name__}: {exc}")
+        with self.subTest("excessive nesting is rejected with a typed error"):
+            from src.agents.reasoning.utils.reasoning_errors import ReasoningValidationError
+            deep: list = []
+            node = deep
+            for _ in range(500):
+                nxt: list = []
+                node.append(nxt)
+                node = nxt
+            types = ReasoningTypes()
+            for strategy in STRATEGIES:
+                with self.subTest(strategy=strategy), self.assertRaises(ReasoningValidationError):
+                    types.reason(strategy, deep, {})
+                with self.subTest(strategy=strategy, where="context"), self.assertRaises(ReasoningValidationError):
+                    types.reason(strategy, "x", {"payload": deep})
+        with self.subTest("unknown and empty strategy names are typed errors"):
+            from src.agents.reasoning.utils.reasoning_errors import ReasoningError
+            types = ReasoningTypes()
+            for name in ("", "   ", None, "nonexistent", "deduction+nonexistent", "+", "++"):
+                with self.subTest(name=name), self.assertRaises(ReasoningError):
+                    types.reason(name, "x", {})  # type: ignore[arg-type]
+        with self.subTest("inputs are not mutated"):
+            types = ReasoningTypes()
+            for strategy, (problem, context) in VALID_REQUESTS.items():
+                problem_before, context_before = copy.deepcopy(problem), copy.deepcopy(context)
+                types.reason(strategy, problem, context)
+                self.assertEqual(problem, problem_before, strategy)
+                self.assertEqual(context, context_before, strategy)
 
     def test_cyclic_and_deep_structures_do_not_crash_any_strategy(self) -> None:
         loop: dict = {"name": "loop"}
@@ -90,36 +118,6 @@ class MalformedInputTests(unittest.TestCase):
                     except Exception as exc:
                         self.assertNotIsInstance(exc, (TypeError, AttributeError, KeyError, IndexError))
 
-    def test_excessive_nesting_is_rejected_with_a_typed_error(self) -> None:
-        from src.agents.reasoning.utils.reasoning_errors import ReasoningValidationError
-        deep: list = []
-        node = deep
-        for _ in range(500):
-            nxt: list = []
-            node.append(nxt)
-            node = nxt
-        types = ReasoningTypes()
-        for strategy in STRATEGIES:
-            with self.subTest(strategy=strategy), self.assertRaises(ReasoningValidationError):
-                types.reason(strategy, deep, {})
-            with self.subTest(strategy=strategy, where="context"), self.assertRaises(ReasoningValidationError):
-                types.reason(strategy, "x", {"payload": deep})
-
-    def test_unknown_and_empty_strategy_names_are_typed_errors(self) -> None:
-        from src.agents.reasoning.utils.reasoning_errors import ReasoningError
-        types = ReasoningTypes()
-        for name in ("", "   ", None, "nonexistent", "deduction+nonexistent", "+", "++"):
-            with self.subTest(name=name), self.assertRaises(ReasoningError):
-                types.reason(name, "x", {})  # type: ignore[arg-type]
-
-    def test_inputs_are_not_mutated(self) -> None:
-        types = ReasoningTypes()
-        for strategy, (problem, context) in VALID_REQUESTS.items():
-            problem_before, context_before = copy.deepcopy(problem), copy.deepcopy(context)
-            types.reason(strategy, problem, context)
-            self.assertEqual(problem, problem_before, strategy)
-            self.assertEqual(context, context_before, strategy)
-
     def test_results_are_json_serialisable(self) -> None:
         types = ReasoningTypes()
         for strategy, (problem, context) in VALID_REQUESTS.items():
@@ -140,30 +138,28 @@ class HelperRobustnessTests(unittest.TestCase):
 
 
 class StateIsolationTests(unittest.TestCase):
-    def test_repeated_calls_are_deterministic_and_independent(self) -> None:
-        types = ReasoningTypes()
-        for strategy, (problem, context) in VALID_REQUESTS.items():
-            first = types.reason(strategy, problem, context)
-            second = types.reason(strategy, problem, context)
-            self.assertEqual(_strip_timing(first), _strip_timing(second), strategy)
-
-    def test_interleaved_requests_do_not_leak_between_problems(self) -> None:
-        types = ReasoningTypes()
-        negative = {"premises": ["all humans are mortal", "socrates is human"], "hypothesis": "plato is wise"}
-        for _ in range(3):
-            self.assertEqual(types.reason("deduction", "x", SOCRATES)["outcome"], "supported")
-            self.assertNotEqual(types.reason("deduction", "x", negative)["outcome"], "supported")
-
-    def test_each_execute_uses_a_fresh_instance(self) -> None:
-        types = ReasoningTypes()
-        self.assertIsNot(types.create("deduction"), types.create("deduction"))
-
-    def test_abduction_evidence_does_not_accumulate_across_requests(self) -> None:
-        types = ReasoningTypes()
-        context = {"evidence_sources": [{"content": "memory leak confirmed", "confidence": 0.9, "source": "profiler"}]}
-        first = types.reason("abduction", "latency spike", context)
-        second = types.reason("abduction", "latency spike", {})
-        self.assertEqual(json.dumps(second, default=str).count("memory leak confirmed"), 0, first)
+    def test_state_isolation(self) -> None:
+        with self.subTest("repeated calls are deterministic and independent"):
+            types = ReasoningTypes()
+            for strategy, (problem, context) in VALID_REQUESTS.items():
+                first = types.reason(strategy, problem, context)
+                second = types.reason(strategy, problem, context)
+                self.assertEqual(_strip_timing(first), _strip_timing(second), strategy)
+        with self.subTest("interleaved requests do not leak between problems"):
+            types = ReasoningTypes()
+            negative = {"premises": ["all humans are mortal", "socrates is human"], "hypothesis": "plato is wise"}
+            for _ in range(3):
+                self.assertEqual(types.reason("deduction", "x", SOCRATES)["outcome"], "supported")
+                self.assertNotEqual(types.reason("deduction", "x", negative)["outcome"], "supported")
+        with self.subTest("each execute uses a fresh instance"):
+            types = ReasoningTypes()
+            self.assertIsNot(types.create("deduction"), types.create("deduction"))
+        with self.subTest("abduction evidence does not accumulate across requests"):
+            types = ReasoningTypes()
+            context = {"evidence_sources": [{"content": "memory leak confirmed", "confidence": 0.9, "source": "profiler"}]}
+            first = types.reason("abduction", "latency spike", context)
+            second = types.reason("abduction", "latency spike", {})
+            self.assertEqual(json.dumps(second, default=str).count("memory leak confirmed"), 0, first)
 
 
 class ConcurrencyTests(unittest.TestCase):
@@ -237,30 +233,28 @@ class PerformanceGuardTests(unittest.TestCase):
         fn()
         return time.monotonic() - start
 
-    def test_deduction_scales_with_premise_count(self) -> None:
-        premises = [f"entity{i} is a thing{i}" for i in range(250)]  # config max_premises is 256
-        types = ReasoningTypes()
-        elapsed = self.timed(lambda: types.reason("deduction", "x", {"premises": premises, "hypothesis": "entity5 is a thing5"}))
-        self.assertLess(elapsed, 10.0)
-
-    def test_cause_effect_handles_a_few_hundred_events(self) -> None:
-        events = [{"id": f"e{i}", "description": f"event number {i}", "timestamp": float(i)} for i in range(200)]
-        types = ReasoningTypes()
-        self.assertLess(self.timed(lambda: types.reason("cause_effect", events, {"max_time_gap": 3})), 60.0)
-
-    def test_decompositional_handles_wide_systems(self) -> None:
-        system = {"name": "wide", "components": {f"c{i}": {"functions": [f"f{i}"], "dependencies": [f"c{(i + 1) % 150}"]} for i in range(150)}}
-        types = ReasoningTypes()
-        self.assertLess(self.timed(lambda: types.reason("decompositional", system, {})), 30.0)
-
-    def test_cache_hit_is_faster_than_cold_run_for_analogical(self) -> None:
-        from src.agents.reasoning.types import ReasoningAnalogical
-        engine = ReasoningAnalogical()
-        target = {"name": "T", "functions": [f"route item {i}" for i in range(40)], "goals": ["efficiency"]}
-        source = {"name": "S", "functions": [f"route packet {i}" for i in range(40)], "goals": ["efficiency"]}
-        cold = self.timed(lambda: engine.perform_reasoning(target, [source], {}))
-        warm = self.timed(lambda: engine.perform_reasoning(target, [source], {}))
-        self.assertLess(warm, cold + 0.05)
+    def test_performance_guard(self) -> None:
+        with self.subTest("deduction scales with premise count"):
+            premises = [f"entity{i} is a thing{i}" for i in range(250)]  # config max_premises is 256
+            types = ReasoningTypes()
+            elapsed = self.timed(lambda: types.reason("deduction", "x", {"premises": premises, "hypothesis": "entity5 is a thing5"}))
+            self.assertLess(elapsed, 10.0)
+        with self.subTest("cause effect handles a few hundred events"):
+            events = [{"id": f"e{i}", "description": f"event number {i}", "timestamp": float(i)} for i in range(200)]
+            types = ReasoningTypes()
+            self.assertLess(self.timed(lambda: types.reason("cause_effect", events, {"max_time_gap": 3})), 60.0)
+        with self.subTest("decompositional handles wide systems"):
+            system = {"name": "wide", "components": {f"c{i}": {"functions": [f"f{i}"], "dependencies": [f"c{(i + 1) % 150}"]} for i in range(150)}}
+            types = ReasoningTypes()
+            self.assertLess(self.timed(lambda: types.reason("decompositional", system, {})), 30.0)
+        with self.subTest("cache hit is faster than cold run for analogical"):
+            from src.agents.reasoning.types import ReasoningAnalogical
+            engine = ReasoningAnalogical()
+            target = {"name": "T", "functions": [f"route item {i}" for i in range(40)], "goals": ["efficiency"]}
+            source = {"name": "S", "functions": [f"route packet {i}" for i in range(40)], "goals": ["efficiency"]}
+            cold = self.timed(lambda: engine.perform_reasoning(target, [source], {}))
+            warm = self.timed(lambda: engine.perform_reasoning(target, [source], {}))
+            self.assertLess(warm, cold + 0.05)
 
 
 if __name__ == "__main__":

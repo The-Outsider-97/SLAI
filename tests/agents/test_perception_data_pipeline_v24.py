@@ -8,26 +8,25 @@ from src.agents.perception.data_loader import MultiModalDataLoader, MultiModalDa
 from src.agents.perception.utils.perception_errors import PerceptionShapeError
 
 
-def test_variable_text_lengths_collate_with_attention_mask():
-    samples = [
-        {"text": {"input_ids": torch.tensor([1, 2, 3]),
-                  "attention_mask": torch.tensor([1, 1, 1])}, "metadata": {"id": "a"}},
-        {"text": {"input_ids": torch.tensor([1, 2]),
-                  "attention_mask": torch.tensor([1, 1])}, "metadata": {"id": "b"}},
-    ]
-    result = MultiModalDataLoader.collate_fn(samples)
-    assert result["text"]["input_ids"].shape == (2, 3)
-    assert result["text"]["attention_mask"].tolist() == [[True, True, True], [True, True, False]]
-    assert len(result["metadata"]) == 2
-
-
-def test_reject_misaligned_sparse_batch_instead_of_silent_drop():
-    samples = [
-        {"text": {"input_ids": torch.tensor([1]), "attention_mask": torch.tensor([1])}},
-        {"vision": torch.zeros(3, 4, 4)},
-    ]
-    with pytest.raises(PerceptionShapeError):
-        MultiModalDataLoader.collate_fn(samples)
+def test_collate_fn(subtests):
+    with subtests.test("variable text lengths collate with attention mask"):
+        samples = [
+            {"text": {"input_ids": torch.tensor([1, 2, 3]),
+                      "attention_mask": torch.tensor([1, 1, 1])}, "metadata": {"id": "a"}},
+            {"text": {"input_ids": torch.tensor([1, 2]),
+                      "attention_mask": torch.tensor([1, 1])}, "metadata": {"id": "b"}},
+        ]
+        result = MultiModalDataLoader.collate_fn(samples)
+        assert result["text"]["input_ids"].shape == (2, 3)
+        assert result["text"]["attention_mask"].tolist() == [[True, True, True], [True, True, False]]
+        assert len(result["metadata"]) == 2
+    with subtests.test("reject misaligned sparse batch instead of silent drop"):
+        samples = [
+            {"text": {"input_ids": torch.tensor([1]), "attention_mask": torch.tensor([1])}},
+            {"vision": torch.zeros(3, 4, 4)},
+        ]
+        with pytest.raises(PerceptionShapeError):
+            MultiModalDataLoader.collate_fn(samples)
 
 
 def test_image_train_and_infer_preprocessing_match(tmp_path):

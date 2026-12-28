@@ -30,21 +30,19 @@ class MeasureSelection(unittest.TestCase):
     def codes(self, **kw):
         return {m.code for m in required_measures(profile(**kw))}
 
-    def test_chat_needs_disclosure_unless_obvious(self):
-        self.assertIn("interaction_disclosure", self.codes(interacts_with_natural_persons=True))
-        self.assertNotIn("interaction_disclosure", self.codes(interacts_with_natural_persons=True, interaction_obvious_to_reasonable_person=True))
-
-    def test_synthetic_content_needs_marking_unless_assistive_only(self):
-        self.assertIn("machine_readable_marking", self.codes(generates_synthetic_content=True))
-        self.assertNotIn("machine_readable_marking", self.codes(generates_synthetic_content=True, synthetic_content_only_assistive_editing=True))
-
-    def test_deepfake_emotion_and_public_interest(self):
-        self.assertIn("deepfake_visible_label", self.codes(deepfake_content=True))
-        self.assertIn("exposed_person_notice", self.codes(emotion_recognition=True))
-        self.assertIn("public_interest_text_label", self.codes(public_interest_text=True, generates_synthetic_content=True))
-
-    def test_nothing_required_for_plain_system(self):
-        self.assertEqual(self.codes(), set())
+    def test_measure_selection(self):
+        with self.subTest("chat needs disclosure unless obvious"):
+            self.assertIn("interaction_disclosure", self.codes(interacts_with_natural_persons=True))
+            self.assertNotIn("interaction_disclosure", self.codes(interacts_with_natural_persons=True, interaction_obvious_to_reasonable_person=True))
+        with self.subTest("synthetic content needs marking unless assistive only"):
+            self.assertIn("machine_readable_marking", self.codes(generates_synthetic_content=True))
+            self.assertNotIn("machine_readable_marking", self.codes(generates_synthetic_content=True, synthetic_content_only_assistive_editing=True))
+        with self.subTest("deepfake emotion and public interest"):
+            self.assertIn("deepfake_visible_label", self.codes(deepfake_content=True))
+            self.assertIn("exposed_person_notice", self.codes(emotion_recognition=True))
+            self.assertIn("public_interest_text_label", self.codes(public_interest_text=True, generates_synthetic_content=True))
+        with self.subTest("nothing required for plain system"):
+            self.assertEqual(self.codes(), set())
 
 
 class MarkingTests(unittest.TestCase):

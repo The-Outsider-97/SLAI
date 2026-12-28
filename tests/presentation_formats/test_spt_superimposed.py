@@ -46,35 +46,34 @@ def test_scope_and_roundtrip_and_history():
     assert d.superimposed_layers[0]["element_id"] == e
 
 
-def test_live_actions_and_navigation_do_not_change_document():
-    d, a, b, c, e = deck()
-    d.apply([dict(op="set_object_action", element_id=e, action={"slide_id": c})])
-    policy(d, e)
-    rev = d.revision
-    show = d.start_show(reduced_motion=True)
-    show.control("next")
-    assert show.frame()["slide_id"] == b
-    assert overlays(show.frame()["scene"])[0]["id"] == e
-    show.control("activate", target=e)
-    assert show.frame()["slide_id"] == c
-    show.control("back")
-    assert show.frame()["slide_id"] == b
-    assert d.revision == rev
-
-
-def test_order_visibility_delete_and_undo():
-    d, a, b, c, e = deck()
-    f = d.add_shape(b, dict(x=20, y=20, width=200, height=80))
-    policy(d, e)
-    policy(d, f)
-    policy(d, e, position="front")
-    assert [x["id"] for x in overlays(d.compile_slide(c))] == [f, e]
-    d.apply([dict(op="update_element", element_id=e, updates={"visible": False})])
-    assert [x["id"] for x in overlays(d.compile_slide(c))] == [f]
-    d.apply([dict(op="remove_element", element_id=f)])
-    assert [x["element_id"] for x in d.superimposed_layers] == [e]
-    d.undo()
-    assert len(d.superimposed_layers) == 2
+def test_apply(subtests):
+    with subtests.test("live actions and navigation do not change document"):
+        d, a, b, c, e = deck()
+        d.apply([dict(op="set_object_action", element_id=e, action={"slide_id": c})])
+        policy(d, e)
+        rev = d.revision
+        show = d.start_show(reduced_motion=True)
+        show.control("next")
+        assert show.frame()["slide_id"] == b
+        assert overlays(show.frame()["scene"])[0]["id"] == e
+        show.control("activate", target=e)
+        assert show.frame()["slide_id"] == c
+        show.control("back")
+        assert show.frame()["slide_id"] == b
+        assert d.revision == rev
+    with subtests.test("order visibility delete and undo"):
+        d, a, b, c, e = deck()
+        f = d.add_shape(b, dict(x=20, y=20, width=200, height=80))
+        policy(d, e)
+        policy(d, f)
+        policy(d, e, position="front")
+        assert [x["id"] for x in overlays(d.compile_slide(c))] == [f, e]
+        d.apply([dict(op="update_element", element_id=e, updates={"visible": False})])
+        assert [x["id"] for x in overlays(d.compile_slide(c))] == [f]
+        d.apply([dict(op="remove_element", element_id=f)])
+        assert [x["element_id"] for x in d.superimposed_layers] == [e]
+        d.undo()
+        assert len(d.superimposed_layers) == 2
 
 
 def test_invalid_scope_and_animation_are_atomic():

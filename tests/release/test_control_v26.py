@@ -64,16 +64,37 @@ def test_the_input_never_leaves_the_actuator_bounds_even_while_saturated() -> No
     assert any(abs(float(command[0])) >= INPUT_LIMIT - 1e-9 for command in inputs)
 
 
-def test_saturation_withdraws_the_unconstrained_stability_claim() -> None:
-    engine = engine_with(DOUBLE_INTEGRATOR)
-    session = engine.initialize_controller(TENANT, {
-        "system_id": "dint", "profile": LQR2, "mode": "simulation", "assume_applied": True,
-    })["session_id"]
-    first = engine.compute_input(TENANT, {
-        "session_id": session, "observation": observation(0, [4.0, 0.0]), "reference": {"state": [0.0, 0.0]},
-    })
-    assert first["saturated"] is True
-    assert any("stability claim does not apply" in reason for reason in first["reasons"])
+def test_engine_with(subtests) -> None:
+    with subtests.test("saturation withdraws the unconstrained stability claim"):
+        engine = engine_with(DOUBLE_INTEGRATOR)
+        session = engine.initialize_controller(TENANT, {
+            "system_id": "dint", "profile": LQR2, "mode": "simulation", "assume_applied": True,
+        })["session_id"]
+        first = engine.compute_input(TENANT, {
+            "session_id": session, "observation": observation(0, [4.0, 0.0]), "reference": {"state": [0.0, 0.0]},
+        })
+        assert first["saturated"] is True
+        assert any("stability claim does not apply" in reason for reason in first["reasons"])
+    with subtests.test("an estimator without a prior is refused rather than assumed"):
+        from src.agents.control.utils.control_errors import ControlValidationError
+
+        engine = engine_with(NOISY_POSITION)
+        with pytest.raises(ControlValidationError):
+            engine.initialize_controller(TENANT, {
+                "system_id": "noisy", "profile": LQR2, "mode": "simulation", "assume_applied": True,
+            })
+    with subtests.test("stability of an unstable plant is reported honestly"):
+        engine = engine_with(SCALAR_UNSTABLE, tenant="t2")
+        plain = engine.analyze_stability("t2", {"system_id": "unstable"})
+        assert plain["open_loop"]["open_loop_stable"] is False
+        assert plain["open_loop"]["spectral_radius"] > 1.0
+
+        with_controller = engine.analyze_stability("t2", {"system_id": "unstable", "profile": LQR1})
+        closed = with_controller["closed_loop"]
+        assert closed["linear_loop_stable"] is True
+        assert closed["closed_loop_spectral_radius"] < 1.0
+        # The claim is about the unconstrained loop, and says so.
+        assert "unconstrained nominal loop only" == closed["stability_claim"]
 
 
 def test_an_input_that_would_leave_the_envelope_is_refused_and_named() -> None:
@@ -126,30 +147,6 @@ def test_the_estimator_tracks_a_noisy_measurement() -> None:
 
     assert float(np.mean(errors[-50:])) < 0.1  # tracks within the measurement noise it is given
     assert float(np.linalg.norm(state)) < 0.2  # and the loop still settles near the reference
-
-
-def test_an_estimator_without_a_prior_is_refused_rather_than_assumed() -> None:
-    from src.agents.control.utils.control_errors import ControlValidationError
-
-    engine = engine_with(NOISY_POSITION)
-    with pytest.raises(ControlValidationError):
-        engine.initialize_controller(TENANT, {
-            "system_id": "noisy", "profile": LQR2, "mode": "simulation", "assume_applied": True,
-        })
-
-
-def test_stability_of_an_unstable_plant_is_reported_honestly() -> None:
-    engine = engine_with(SCALAR_UNSTABLE, tenant="t2")
-    plain = engine.analyze_stability("t2", {"system_id": "unstable"})
-    assert plain["open_loop"]["open_loop_stable"] is False
-    assert plain["open_loop"]["spectral_radius"] > 1.0
-
-    with_controller = engine.analyze_stability("t2", {"system_id": "unstable", "profile": LQR1})
-    closed = with_controller["closed_loop"]
-    assert closed["linear_loop_stable"] is True
-    assert closed["closed_loop_spectral_radius"] < 1.0
-    # The claim is about the unconstrained loop, and says so.
-    assert "unconstrained nominal loop only" == closed["stability_claim"]
 
 
 def test_an_advisory_session_cannot_actuate() -> None:

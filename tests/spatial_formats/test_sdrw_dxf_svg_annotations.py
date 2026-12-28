@@ -335,52 +335,45 @@ def test_svg_export_of_new_kinds_is_well_formed_and_reported():
         document.to_svg(policy="strict")
 
 
-def test_svg_text_transform_places_the_anchor_in_the_drawing_frame():
-    document = SDRWDocument.new("t", unit="mm")
-    document.add_text((10, 20), "A", 2, rotation=math.pi / 2)
-    root = ET.fromstring(document.to_svg()[0])
-    node = next(iter(root))
-    a, b, c, d, e, f = (float(v) for v in node.get("transform")[len("matrix("):-1].split())
-    assert (e, f) == (10.0, 20.0)
-    assert (a, b) == pytest.approx((0.0, 1.0), abs=1e-12) and (c, d) == pytest.approx((1.0, 0.0), abs=1e-12)
-    assert node.get("font-size") == "2.0" and node.text == "A"
-
-
-def test_svg_plain_export_is_unchanged_and_round_trips():
-    document = SDRWDocument.new("p", unit="mm")
-    document.add_line((0, 0), (1, 1))
-    markup, report = document.to_svg()
-    assert "stroke" not in markup and "<text" not in markup
-    back, _ = SDRWDocument.from_svg(markup)
-    assert back.count() == 1
-
-
-def test_svg_with_text_hatch_dimension_or_insert_is_refused_on_reimport():
-    markup, _ = sample().to_svg()
-    with pytest.raises(UnsupportedFeatureError):
-        SDRWDocument.from_svg(markup)
-
-
-def test_svg_styles_are_written_for_styled_entities():
-    document = SDRWDocument.new("s", unit="mm")
-    document.define_linetype("d", [4, -2])
-    document.add_layer("L", stroke="#123456", linetype="d")
-    document.add_line((0, 0), (5, 0), layer="L", style={"stroke_width": 0.4, "linetype_scale": 2.0})
-    node = next(iter(ET.fromstring(document.to_svg()[0])))
-    assert node.get("stroke") == "#123456" and node.get("stroke-width") == "0.4"
-    assert node.get("stroke-dasharray") == "8.0 4.0"
-
-
-def test_svg_expands_nested_inserts_with_their_transform():
-    document = SDRWDocument.new("e", unit="mm")
-    document.define_block("leaf", [{"kind": "line", "geometry": {"start": [0, 0], "end": [1, 0]}}])
-    document.define_block("branch", [{"kind": "insert", "geometry": {"block": "leaf", "position": [2, 0],
-                                                                      "rotation": 0.0, "scale": 1.0}}])
-    document.add_insert("branch", (10, 10), scale=3.0)
-    node = next(iter(ET.fromstring(document.to_svg()[0])))
-    assert node.tag == SVG_NS + "line"
-    assert (float(node.get("x1")), float(node.get("y1")), float(node.get("x2")), float(node.get("y2"))) == \
-        pytest.approx((16.0, 10.0, 19.0, 10.0))
+def test_to_svg(subtests):
+    with subtests.test("svg text transform places the anchor in the drawing frame"):
+        document = SDRWDocument.new("t", unit="mm")
+        document.add_text((10, 20), "A", 2, rotation=math.pi / 2)
+        root = ET.fromstring(document.to_svg()[0])
+        node = next(iter(root))
+        a, b, c, d, e, f = (float(v) for v in node.get("transform")[len("matrix("):-1].split())
+        assert (e, f) == (10.0, 20.0)
+        assert (a, b) == pytest.approx((0.0, 1.0), abs=1e-12) and (c, d) == pytest.approx((1.0, 0.0), abs=1e-12)
+        assert node.get("font-size") == "2.0" and node.text == "A"
+    with subtests.test("svg plain export is unchanged and round trips"):
+        document = SDRWDocument.new("p", unit="mm")
+        document.add_line((0, 0), (1, 1))
+        markup, report = document.to_svg()
+        assert "stroke" not in markup and "<text" not in markup
+        back, _ = SDRWDocument.from_svg(markup)
+        assert back.count() == 1
+    with subtests.test("svg with text hatch dimension or insert is refused on reimport"):
+        markup, _ = sample().to_svg()
+        with pytest.raises(UnsupportedFeatureError):
+            SDRWDocument.from_svg(markup)
+    with subtests.test("svg styles are written for styled entities"):
+        document = SDRWDocument.new("s", unit="mm")
+        document.define_linetype("d", [4, -2])
+        document.add_layer("L", stroke="#123456", linetype="d")
+        document.add_line((0, 0), (5, 0), layer="L", style={"stroke_width": 0.4, "linetype_scale": 2.0})
+        node = next(iter(ET.fromstring(document.to_svg()[0])))
+        assert node.get("stroke") == "#123456" and node.get("stroke-width") == "0.4"
+        assert node.get("stroke-dasharray") == "8.0 4.0"
+    with subtests.test("svg expands nested inserts with their transform"):
+        document = SDRWDocument.new("e", unit="mm")
+        document.define_block("leaf", [{"kind": "line", "geometry": {"start": [0, 0], "end": [1, 0]}}])
+        document.define_block("branch", [{"kind": "insert", "geometry": {"block": "leaf", "position": [2, 0],
+                                                                          "rotation": 0.0, "scale": 1.0}}])
+        document.add_insert("branch", (10, 10), scale=3.0)
+        node = next(iter(ET.fromstring(document.to_svg()[0])))
+        assert node.tag == SVG_NS + "line"
+        assert (float(node.get("x1")), float(node.get("y1")), float(node.get("x2")), float(node.get("y2"))) == \
+            pytest.approx((16.0, 10.0, 19.0, 10.0))
 
 
 def test_invalid_hatch_loops_are_reported_not_imported(tmp_path):

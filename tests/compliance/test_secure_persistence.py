@@ -39,21 +39,46 @@ class SecurePersistenceTests(unittest.TestCase):
     def payload(self):
         return {"schema_version": 2, "data": {"k": [VersionedItem(1.0, {"a": [1, 2]})]}, "access_log": OrderedDict(k=1)}
 
-    def test_roundtrip(self):
-        blob = sp.seal(self.payload(), key=KEY)
-        out = sp.unseal(blob, versioned_item=VersionedItem, key=KEY)
-        self.assertEqual(out["data"]["k"][0].value, {"a": [1, 2]})
+    def test_secure_persistence(self):
+        with self.subTest("roundtrip"):
+            blob = sp.seal(self.payload(), key=KEY)
+            out = sp.unseal(blob, versioned_item=VersionedItem, key=KEY)
+            self.assertEqual(out["data"]["k"][0].value, {"a": [1, 2]})
+        with self.subTest("tamper detected before deserialisation"):
+            blob = bytearray(sp.seal(self.payload(), key=KEY))
+            blob[-3] ^= 0x01
+            with self.assertRaises(sp.PersistenceSecurityError):
+                sp.unseal(bytes(blob), versioned_item=VersionedItem, key=KEY)
+        with self.subTest("wrong key rejected"):
+            blob = sp.seal(self.payload(), key=KEY)
+            with self.assertRaises(sp.PersistenceSecurityError):
+                sp.unseal(blob, versioned_item=VersionedItem, key=b"x" * 40)
+        with self.subTest("raw pickle is refused"):
+            with self.assertRaises(sp.PersistenceSecurityError):
+                sp.unseal(pickle.dumps(self.payload()), versioned_item=VersionedItem, key=KEY)
+        with self.subTest("malicious pickle never executes even through migration"):
+            marker = Path("/tmp/slai_pwned")
+            marker.unlink(missing_ok=True)
+            with self.assertRaises(sp.PersistenceSecurityError):
+                sp.migrate_legacy_pickle(pickle.dumps(Evil()), versioned_item=VersionedItem)
+            self.assertFalse(marker.exists())
+        with self.subTest("malicious pickle signed with valid key still blocked"):
+            # Even an attacker holding the key cannot smuggle executable objects.
+            mac_key, _ = sp.load_keys(KEY)
+            import hashlib
+            import hmac as _h
 
-    def test_tamper_detected_before_deserialisation(self):
-        blob = bytearray(sp.seal(self.payload(), key=KEY))
-        blob[-3] ^= 0x01
-        with self.assertRaises(sp.PersistenceSecurityError):
-            sp.unseal(bytes(blob), versioned_item=VersionedItem, key=KEY)
-
-    def test_wrong_key_rejected(self):
-        blob = sp.seal(self.payload(), key=KEY)
-        with self.assertRaises(sp.PersistenceSecurityError):
-            sp.unseal(blob, versioned_item=VersionedItem, key=b"x" * 40)
+            header = sp.MAGIC + bytes([0])
+            body = pickle.dumps(Evil())
+            blob = header + _h.new(mac_key, header + body, hashlib.sha256).digest() + body
+            with self.assertRaises(sp.PersistenceSecurityError):
+                sp.unseal(blob, versioned_item=VersionedItem, key=KEY)
+        with self.subTest("legacy migration decodes plain data"):
+            out = sp.migrate_legacy_pickle(pickle.dumps(self.payload()), versioned_item=VersionedItem)
+            self.assertIn("data", out)
+        with self.subTest("truncated and oversized rejected"):
+            with self.assertRaises(sp.PersistenceSecurityError):
+                sp.unseal(sp.MAGIC + b"\x00", versioned_item=VersionedItem, key=KEY)
 
     def test_no_key_fails_closed(self):
         for var in ("SLAI_SHARED_MEMORY_KEY", "SLAI_GOVERNANCE_MASTER_KEY"):
@@ -62,37 +87,6 @@ class SecurePersistenceTests(unittest.TestCase):
             sp.seal(self.payload())
         with self.assertRaises(sp.PersistenceSecurityError):
             sp.seal(self.payload(), key=b"short")
-
-    def test_raw_pickle_is_refused(self):
-        with self.assertRaises(sp.PersistenceSecurityError):
-            sp.unseal(pickle.dumps(self.payload()), versioned_item=VersionedItem, key=KEY)
-
-    def test_malicious_pickle_never_executes_even_through_migration(self):
-        marker = Path("/tmp/slai_pwned")
-        marker.unlink(missing_ok=True)
-        with self.assertRaises(sp.PersistenceSecurityError):
-            sp.migrate_legacy_pickle(pickle.dumps(Evil()), versioned_item=VersionedItem)
-        self.assertFalse(marker.exists())
-
-    def test_malicious_pickle_signed_with_valid_key_still_blocked(self):
-        # Even an attacker holding the key cannot smuggle executable objects.
-        mac_key, _ = sp.load_keys(KEY)
-        import hashlib
-        import hmac as _h
-
-        header = sp.MAGIC + bytes([0])
-        body = pickle.dumps(Evil())
-        blob = header + _h.new(mac_key, header + body, hashlib.sha256).digest() + body
-        with self.assertRaises(sp.PersistenceSecurityError):
-            sp.unseal(blob, versioned_item=VersionedItem, key=KEY)
-
-    def test_legacy_migration_decodes_plain_data(self):
-        out = sp.migrate_legacy_pickle(pickle.dumps(self.payload()), versioned_item=VersionedItem)
-        self.assertIn("data", out)
-
-    def test_truncated_and_oversized_rejected(self):
-        with self.assertRaises(sp.PersistenceSecurityError):
-            sp.unseal(sp.MAGIC + b"\x00", versioned_item=VersionedItem, key=KEY)
 
     def test_encryption_hides_plaintext_when_available(self):
         secret = "Jan de Vries BSN 123456782"

@@ -140,39 +140,38 @@ def read(path: Path):
 
 
 class TaxonomyTests(unittest.TestCase):
-    def test_load_and_gold(self):
-        tax = dt.load_taxonomy(TAXONOMY)
-        self.assertEqual(len(tax.families), 20)
-        gold = dt.gold_records(tax)
-        splits = Counter(r["split"] for r in gold)
-        self.assertEqual(splits, {"train": 77, "validation": 20, "test": 20})
-        for r in gold:
-            self.assertEqual(r["history"][0]["role"], "user")
-            self.assertEqual(r["history"][-1]["role"], "user")
-            self.assertTrue(r["target"])
-            self.assertEqual(r["metadata"]["origin"], "curated_gold_v1")
-        ids = [r["id"] for r in gold]
-        self.assertEqual(len(ids), len(set(ids)))
-
-    def test_gold_obeys_own_gate(self):
-        tax = dt.load_taxonomy(TAXONOMY)
-        gate = dt.DialogueGate(tax, 10000)
-        problems = []
-        for family in tax.families.values():
-            for d in family.gold:
-                try:
-                    gate.validate_turns(family, d.turns, enforce_turn_range=False)
-                except dt.DialogueRejected as exc:
-                    problems.append((family.name, str(exc), d.turns[-1][1]))
-        self.assertEqual(problems, [])
-
-    def test_quotas(self):
-        tax = dt.load_taxonomy(TAXONOMY)
-        q = dt.family_quotas(tax, 1000)
-        self.assertEqual(sum(q.values()), 1000)
-        boosted = dt.family_quotas(tax, 1000, failure_rates={"greeting": 1.0})
-        self.assertEqual(sum(boosted.values()), 1000)
-        self.assertGreater(boosted["greeting"], q["greeting"] * 2)
+    def test_taxonomy(self):
+        with self.subTest("load and gold"):
+            tax = dt.load_taxonomy(TAXONOMY)
+            self.assertEqual(len(tax.families), 20)
+            gold = dt.gold_records(tax)
+            splits = Counter(r["split"] for r in gold)
+            self.assertEqual(splits, {"train": 77, "validation": 20, "test": 20})
+            for r in gold:
+                self.assertEqual(r["history"][0]["role"], "user")
+                self.assertEqual(r["history"][-1]["role"], "user")
+                self.assertTrue(r["target"])
+                self.assertEqual(r["metadata"]["origin"], "curated_gold_v1")
+            ids = [r["id"] for r in gold]
+            self.assertEqual(len(ids), len(set(ids)))
+        with self.subTest("gold obeys own gate"):
+            tax = dt.load_taxonomy(TAXONOMY)
+            gate = dt.DialogueGate(tax, 10000)
+            problems = []
+            for family in tax.families.values():
+                for d in family.gold:
+                    try:
+                        gate.validate_turns(family, d.turns, enforce_turn_range=False)
+                    except dt.DialogueRejected as exc:
+                        problems.append((family.name, str(exc), d.turns[-1][1]))
+            self.assertEqual(problems, [])
+        with self.subTest("quotas"):
+            tax = dt.load_taxonomy(TAXONOMY)
+            q = dt.family_quotas(tax, 1000)
+            self.assertEqual(sum(q.values()), 1000)
+            boosted = dt.family_quotas(tax, 1000, failure_rates={"greeting": 1.0})
+            self.assertEqual(sum(boosted.values()), 1000)
+            self.assertGreater(boosted["greeting"], q["greeting"] * 2)
 
 
 class GateTests(unittest.TestCase):
@@ -270,49 +269,47 @@ class BuildTests(unittest.TestCase):
             manifest = json.loads(Path(res.manifest_path).read_text(encoding="utf-8"))
             self.assertEqual(manifest["accepted_total"], len(teacher))
 
-    def test_resume_is_incremental(self):
-        with tempfile.TemporaryDirectory() as d:
-            tmp = Path(d)
-            fake = FakeTeacher()
-            cfg = make_config(tmp)
-            first = dt.build_dialogue_dataset(cfg, transport=fake, max_calls=6)
-            self.assertEqual(first.stopped, "call_budget_reached")
-            n1 = len(read(Path(first.output_dir) / dt.TEACHER_FILE))
-            second = dt.build_dialogue_dataset(cfg, transport=fake)
-            n2 = len(read(Path(second.output_dir) / dt.TEACHER_FILE))
-            self.assertGreater(n2, n1)
-            third = dt.build_dialogue_dataset(cfg, transport=fake)
-            self.assertEqual(len(read(Path(third.output_dir) / dt.TEACHER_FILE)), n2)
-            self.assertEqual(third.calls, 0)
-
-    def test_statistical_filler_is_blocked_at_the_source(self):
-        with tempfile.TemporaryDirectory() as d:
-            tmp = Path(d)
-            fake = FakeTeacher(bad_every=0, filler="Start with the part that matters most to you.")
-            res = dt.build_dialogue_dataset(make_config(tmp, critic=False, target_examples=100), transport=fake)
-            teacher = read(Path(res.output_dir) / dt.TEACHER_FILE)
-            self.assertGreater(res.rejected.get("recurring_filler_sentence", 0), 0)
-            found = find_templated_sentences([r["target"] for r in teacher])
-            self.assertEqual(found, {})
-
-    def test_teacher_never_duplicates_or_leaks_into_gold(self):
-        tax = dt.load_taxonomy(TAXONOMY)
-        gold = dt.gold_records(tax)
-        gate = dt.DialogueGate(tax, 1000)
-        gate.reserve(gold)
-        held_out = next(r for r in gold if r["split"] == "test")
-        turns = [(t["role"], t["content"]) for t in held_out["history"]] + [("assistant", held_out["target"])]
-        family = tax.families[held_out["metadata"]["family"]]
-        with self.assertRaises(dt.DialogueRejected):
-            gate.accept_dialogue(family, turns, enforce_turn_range=False)
-
-    def test_no_providers(self):
-        with tempfile.TemporaryDirectory() as d:
-            cfg = make_config(Path(d))
-            cfg["supervised_generation"]["external_llm_enabled"] = False
-            res = dt.build_dialogue_dataset(cfg)
-            self.assertEqual(res.stopped, "no_providers_configured")
-            self.assertEqual(res.gold_records, 117)
+    def test_build(self):
+        with self.subTest("resume is incremental"):
+            with tempfile.TemporaryDirectory() as d:
+                tmp = Path(d)
+                fake = FakeTeacher()
+                cfg = make_config(tmp)
+                first = dt.build_dialogue_dataset(cfg, transport=fake, max_calls=6)
+                self.assertEqual(first.stopped, "call_budget_reached")
+                n1 = len(read(Path(first.output_dir) / dt.TEACHER_FILE))
+                second = dt.build_dialogue_dataset(cfg, transport=fake)
+                n2 = len(read(Path(second.output_dir) / dt.TEACHER_FILE))
+                self.assertGreater(n2, n1)
+                third = dt.build_dialogue_dataset(cfg, transport=fake)
+                self.assertEqual(len(read(Path(third.output_dir) / dt.TEACHER_FILE)), n2)
+                self.assertEqual(third.calls, 0)
+        with self.subTest("statistical filler is blocked at the source"):
+            with tempfile.TemporaryDirectory() as d:
+                tmp = Path(d)
+                fake = FakeTeacher(bad_every=0, filler="Start with the part that matters most to you.")
+                res = dt.build_dialogue_dataset(make_config(tmp, critic=False, target_examples=100), transport=fake)
+                teacher = read(Path(res.output_dir) / dt.TEACHER_FILE)
+                self.assertGreater(res.rejected.get("recurring_filler_sentence", 0), 0)
+                found = find_templated_sentences([r["target"] for r in teacher])
+                self.assertEqual(found, {})
+        with self.subTest("teacher never duplicates or leaks into gold"):
+            tax = dt.load_taxonomy(TAXONOMY)
+            gold = dt.gold_records(tax)
+            gate = dt.DialogueGate(tax, 1000)
+            gate.reserve(gold)
+            held_out = next(r for r in gold if r["split"] == "test")
+            turns = [(t["role"], t["content"]) for t in held_out["history"]] + [("assistant", held_out["target"])]
+            family = tax.families[held_out["metadata"]["family"]]
+            with self.assertRaises(dt.DialogueRejected):
+                gate.accept_dialogue(family, turns, enforce_turn_range=False)
+        with self.subTest("no providers"):
+            with tempfile.TemporaryDirectory() as d:
+                cfg = make_config(Path(d))
+                cfg["supervised_generation"]["external_llm_enabled"] = False
+                res = dt.build_dialogue_dataset(cfg)
+                self.assertEqual(res.stopped, "no_providers_configured")
+                self.assertEqual(res.gold_records, 117)
 
     def test_repair_loop(self):
         with tempfile.TemporaryDirectory() as d:

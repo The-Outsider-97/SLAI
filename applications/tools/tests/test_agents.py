@@ -46,63 +46,57 @@ class HubTests(unittest.TestCase):
     def hub(self) -> AgentHub:
         return AgentHub([SPEC, BROKEN], importer=importer)
 
-    def test_loads_once_with_shared_memory(self) -> None:
-        hub = self.hub()
-        a, b = hub.load("spatial"), hub.load("spatial")
-        self.assertIs(a, b)
-        self.assertIsInstance(a.memory, Memory)
-        self.assertTrue(hub.available("spatial"))
-
-    def test_missing_agent_reports_its_real_reason_and_is_never_replaced(self) -> None:
-        hub = self.hub()
-        self.assertFalse(hub.available("broken"))
-        self.assertIn("ImportError", hub.reason("broken") or "")
-        with self.assertRaises(DependencyMissing) as caught:
-            hub.require("broken")
-        self.assertIn("Broken Agent", caught.exception.message)
-        self.assertIn("ImportError", caught.exception.details["reason"])
-        with self.assertRaises(DependencyMissing):
-            hub.call("broken", {"operation": "anything"})
-
-    def test_factory_builds_the_agent_with_its_own_configuration(self) -> None:
-        hub = self.hub()
-        hub.register_factory("spatial", lambda module: module.SpatialAgent(Memory(), None))
-        self.assertIsInstance(hub.load("spatial"), Good)
-
-    def test_call_returns_the_result_and_records_it(self) -> None:
-        hub = self.hub()
-        self.assertEqual(hub.call("spatial", {"operation": "bounds"}), {"echo": "bounds"})
-        row = hub.calls[-1]
-        self.assertEqual((row["agent"], row["operation"], row["ok"], row["request_id"]), ("Spatial Agent", "bounds", True, "r1"))
-        self.assertIn("ms", row)
-
-    def test_the_agents_refusal_is_a_bad_request_not_a_fault(self) -> None:
-        hub = self.hub()
-        with self.assertRaises(BadRequest) as caught:
-            hub.call("spatial", {"operation": "refuse"})
-        self.assertEqual(caught.exception.details["error"], "AgentFault")
-        self.assertFalse(hub.calls[-1]["ok"])
-
-    def test_a_real_fault_is_not_disguised(self) -> None:
-        with self.assertRaises(RuntimeError):
-            self.hub().call("spatial", {"operation": "crash"})
-
-    def test_a_non_ok_answer_is_refused(self) -> None:
-        with self.assertRaises(BadRequest):
-            self.hub().call("spatial", {"operation": "disabled"})
-
-    def test_health_and_status(self) -> None:
-        hub = self.hub()
-        for _ in range(3):
-            hub.call("spatial", {"operation": "bounds"})
-        health = hub.health()
-        self.assertEqual(health["calls"], 3)
-        self.assertEqual(health["operations"][0]["calls"], 3)
-        self.assertEqual(health["operations"][0]["failures"], 0)
-        status = {row["key"]: row for row in hub.status()}
-        self.assertTrue(status["spatial"]["available"])
-        self.assertFalse(status["broken"]["available"])
-        self.assertIn("reason", status["broken"])
+    def test_hub(self) -> None:
+        with self.subTest("loads once with shared memory"):
+            hub = self.hub()
+            a, b = hub.load("spatial"), hub.load("spatial")
+            self.assertIs(a, b)
+            self.assertIsInstance(a.memory, Memory)
+            self.assertTrue(hub.available("spatial"))
+        with self.subTest("missing agent reports its real reason and is never replaced"):
+            hub = self.hub()
+            self.assertFalse(hub.available("broken"))
+            self.assertIn("ImportError", hub.reason("broken") or "")
+            with self.assertRaises(DependencyMissing) as caught:
+                hub.require("broken")
+            self.assertIn("Broken Agent", caught.exception.message)
+            self.assertIn("ImportError", caught.exception.details["reason"])
+            with self.assertRaises(DependencyMissing):
+                hub.call("broken", {"operation": "anything"})
+        with self.subTest("factory builds the agent with its own configuration"):
+            hub = self.hub()
+            hub.register_factory("spatial", lambda module: module.SpatialAgent(Memory(), None))
+            self.assertIsInstance(hub.load("spatial"), Good)
+        with self.subTest("call returns the result and records it"):
+            hub = self.hub()
+            self.assertEqual(hub.call("spatial", {"operation": "bounds"}), {"echo": "bounds"})
+            row = hub.calls[-1]
+            self.assertEqual((row["agent"], row["operation"], row["ok"], row["request_id"]), ("Spatial Agent", "bounds", True, "r1"))
+            self.assertIn("ms", row)
+        with self.subTest("the agents refusal is a bad request not a fault"):
+            hub = self.hub()
+            with self.assertRaises(BadRequest) as caught:
+                hub.call("spatial", {"operation": "refuse"})
+            self.assertEqual(caught.exception.details["error"], "AgentFault")
+            self.assertFalse(hub.calls[-1]["ok"])
+        with self.subTest("a real fault is not disguised"):
+            with self.assertRaises(RuntimeError):
+                self.hub().call("spatial", {"operation": "crash"})
+        with self.subTest("a non ok answer is refused"):
+            with self.assertRaises(BadRequest):
+                self.hub().call("spatial", {"operation": "disabled"})
+        with self.subTest("health and status"):
+            hub = self.hub()
+            for _ in range(3):
+                hub.call("spatial", {"operation": "bounds"})
+            health = hub.health()
+            self.assertEqual(health["calls"], 3)
+            self.assertEqual(health["operations"][0]["calls"], 3)
+            self.assertEqual(health["operations"][0]["failures"], 0)
+            status = {row["key"]: row for row in hub.status()}
+            self.assertTrue(status["spatial"]["available"])
+            self.assertFalse(status["broken"]["available"])
+            self.assertIn("reason", status["broken"])
 
     def test_probe_reports_what_the_import_did_and_builds_nothing(self) -> None:
         built = []
@@ -141,18 +135,18 @@ class HubTests(unittest.TestCase):
         self.assertFalse(hub.calls[-1]["ok"])
         self.assertEqual(len(hub.calls), 3)
 
-    def test_health_counts_the_timed_calls(self) -> None:
-        hub = self.hub()
-        hub.record("Spatial Agent", "bounds", None, 2.0)
-        hub.record("Spatial Agent", "bounds", None)                   # recorded without a time
-        row = hub.health()["operations"][0]
-        self.assertEqual((row["calls"], row["timed"]), (2, 1))
-
-    def test_the_call_log_is_bounded(self) -> None:
-        hub = self.hub()
-        for _ in range(250):
-            hub.record("Spatial Agent", "bounds", None, 1.0)
-        self.assertEqual(len(hub.calls), 200)
+    def test_hub_2(self) -> None:
+        with self.subTest("health counts the timed calls"):
+            hub = self.hub()
+            hub.record("Spatial Agent", "bounds", None, 2.0)
+            hub.record("Spatial Agent", "bounds", None)                   # recorded without a time
+            row = hub.health()["operations"][0]
+            self.assertEqual((row["calls"], row["timed"]), (2, 1))
+        with self.subTest("the call log is bounded"):
+            hub = self.hub()
+            for _ in range(250):
+                hub.record("Spatial Agent", "bounds", None, 1.0)
+            self.assertEqual(len(hub.calls), 200)
 
 
 if __name__ == "__main__":
