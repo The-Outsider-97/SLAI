@@ -31,7 +31,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: git submodule update --init --depth 1 model/LSTP
-      - run: python -m pip install -e model/LSTP pytest
+      - run: python -m pip install -e "model/LSTP[dev]"
       - run: python -m pytest -q
         working-directory: model/LSTP
       - run: python -c "import src.integrations.lstp_adapter"
