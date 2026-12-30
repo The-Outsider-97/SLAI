@@ -147,7 +147,7 @@ jobs:
           node-version: '22'
       - name: Install test tooling
         run: |
-          python -m pip install cryptography playwright
+          python -m pip install cryptography pyyaml playwright
           python -m playwright install --with-deps chromium
           npm install --global typescript@5
       - name: Type-check and build the web client

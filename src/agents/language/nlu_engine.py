@@ -587,12 +587,12 @@ class NLUEngine:
         if runtime is None or not bool(getattr(runtime, "ready", False)):
             evidence["reason"] = "lantra_unavailable"
             return frame, evidence
+        # The model picks the best of the labels it is given, also when none of them fits, so it only chooses between intents the text itself gave
+        # evidence for. With nothing recognised the honest answer stays "unknown", and a single weak candidate stays weak.
         labels: List[str] = []
         for candidate in intents:
-            if candidate.intent not in labels: labels.append(candidate.intent)
-        for label in self.intent_patterns:
-            if label not in labels: labels.append(label)
-            if len(labels) >= self.semantic_max_labels: break
+            if candidate.source is not IntentMatchSource.FALLBACK and candidate.intent not in labels: labels.append(candidate.intent)
+        del labels[self.semantic_max_labels:]
         if len(labels) < 2:
             evidence["reason"] = "insufficient_candidate_labels"
             return frame, evidence

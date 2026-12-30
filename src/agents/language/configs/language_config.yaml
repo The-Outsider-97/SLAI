@@ -1216,6 +1216,11 @@ dialogue_context:
 nlg:
   version: '3.0'
   generation_mode: hybrid
+  # In hybrid mode these are answered with their reviewed templates when the intent is certain and nothing has to be filled in; LANTRA answers the rest.
+  reviewed_categories:
+  - social
+  - emotion
+  - support
   templates_path: src/agents/language/templates/en/nlg_templates.yaml
   nlg_pack_path: src/agents/language/resources/en/nlg_pack.yaml
   semantics_pack_path: src/agents/language/resources/en/semantics_pack.yaml

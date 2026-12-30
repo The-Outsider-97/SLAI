@@ -184,6 +184,21 @@ def token_jaccard(a: Any, b: Any) -> float:
     return len(left & right) / len(left | right)
 
 
+# Words an English sentence does not stop on, and words that are said twice on purpose.
+_NEVER_LAST = frozenset("a an the of and or but because than whose my your our their its every very".split())
+_SAID_TWICE = frozenset("that had very so no yes well really bye now there ha much many".split())
+
+
+def is_unfinished(text: Any) -> bool:
+    """Whether a reply stops in the middle ("the development of") or stutters ("the general general"). For choosing what to show; training data has its own rules."""
+    spoken = words(text)
+    if not spoken:
+        return True
+    if any(left == right and left.isalpha() and left not in _SAID_TWICE for left, right in zip(spoken, spoken[1:])):
+        return True
+    return spoken[-1] in _NEVER_LAST and not str(text).rstrip().endswith((".", "!", "?"))
+
+
 def degenerate_reasons(
     response: str,
     *,
@@ -320,6 +335,7 @@ __all__ = [
     "find_templated_sentences",
     "generation_health",
     "has_repetition_loop",
+    "is_unfinished",
     "normalize",
     "repetition_ratio",
     "restore_sentence_case",

@@ -81,7 +81,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         from src.communication.communication_host import (CommunicationStartupError, HostSettings, operator_policies,
                                                           settings_from_config)
-        settings = settings_from_config()
+        try:
+            settings = settings_from_config()
+        except CommunicationStartupError as exc:
+            print(f"{TITLE} will not start: {exc}", file=sys.stderr)
+            return 1
         overrides = {key: value for key, value in dict(
             service_dir=args.service_dir, trusted_root=args.trusted_root, credentials=args.credentials,
             anchor_dir=args.anchor_dir, governance_state=args.governance_state).items() if value}

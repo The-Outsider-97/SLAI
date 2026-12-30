@@ -47,7 +47,7 @@ from .utils.linguistic_frame import LinguisticFrame, SpeechActType
 from .utils.language_error import *
 from .utils.language_helpers import *
 from .language_memory import LanguageMemory
-from src.utils.helpers.response_quality import degenerate_reasons, restore_sentence_case
+from src.utils.helpers.response_quality import degenerate_reasons, is_unfinished, restore_sentence_case
 from logs.logger import get_logger, PrettyPrinter  # pyright: ignore[reportMissingImports]
 
 logger = get_logger("NLG Engine")
@@ -568,6 +568,7 @@ class NLGEngine:
             maximum=1.0,
         )
         self.reject_repeated_neural_response = _bool(self.neural_config.get("reject_repeated_response", True), default=True)
+        self.reviewed_categories = frozenset(_text(item).strip().lower() for item in _list(self.nlg_config.get("reviewed_categories", ["social", "emotion", "support"])))
         validation_config = _mapping(self.nlg_config.get("validation", {}))
         self.min_words = _int(validation_config.get("min_words", self.neural_config.get("min_words", 1)), default=1, minimum=0)
         self.max_words = _int(validation_config.get("max_words", self.neural_config.get("max_words", 160)), default=160, minimum=1)
@@ -845,6 +846,18 @@ class NLGEngine:
         # --------------------------------------------------------------
         if self.generation_mode == "template":
             result = self._template_generation(frame, context_packet)
+            result = self._finalize_result(result, started_at=started_at)
+            self._record_generation(result)
+            return result
+
+        # --------------------------------------------------------------
+        # A greeting, thanks, a goodbye or a reply to someone's feelings has
+        # reviewed wording that needs nothing filled in. When such an intent was
+        # recognised for certain, hybrid mode says that; the model is for content.
+        # --------------------------------------------------------------
+        if self.generation_mode == "hybrid" and self._has_reviewed_reply(frame):
+            result = self._template_generation(frame, context_packet)
+            result = replace(result, metadata={**result.metadata, "selected": "reviewed_reply", "neural_relevance": neural_relevance})
             result = self._finalize_result(result, started_at=started_at)
             self._record_generation(result)
             return result
@@ -1147,6 +1160,8 @@ class NLGEngine:
         # Reject pathological decoder fragments.
         # --------------------------------------------------------------
         words = response.split()
+        if response and is_unfinished(response):
+            reasons.append("unfinished_response")
 
         if (
             len(words) <= 4
@@ -1192,6 +1207,18 @@ class NLGEngine:
             context=context,
             metadata={"candidate_relevance": relevance},
         )
+
+    def _has_reviewed_reply(self, frame: LinguisticFrame) -> bool:
+        """Whether the reviewed templates are the answer: the text was not understood at all (then the agent asks, it does not improvise), or the intent is
+        certain and of a category whose templates are complete sentences by themselves (``nlg.reviewed_categories``)."""
+        if frame.confidence < _float(self.nlg_config.get("very_low_confidence_threshold", 0.4), default=0.4):
+            return True
+        template_set = self.templates.get(frame.intent)
+        if template_set is None or not template_set.responses or frame.confidence < _float(self.nlg_config.get("low_confidence_threshold", 0.7), default=0.7):
+            return False
+        if _text(template_set.metadata.get("category", "")).strip().lower() not in self.reviewed_categories:
+            return False
+        return all(not template.placeholders for template in template_set.responses)
 
     def _template_generation(self, frame: LinguisticFrame, context: NLGContextPacket) -> NLGGenerationResult:
         template_set = self._get_template_set(frame.intent)

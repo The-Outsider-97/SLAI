@@ -3,10 +3,12 @@ import contextlib
 import http.client
 import io
 import json
+import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 try:
     from src.communication.communication_storage import CommunicationJournal
@@ -262,6 +264,25 @@ class StartupTests(unittest.TestCase):
                 self.assertEqual(center_app.main(['--client-dir', empty, '--service-dir', '', '--trusted-root', '']), 2)
                 self.assertEqual(center_app.main(['--client-dir', empty, '--service-dir', str(Path(empty) / 'none'),
                                                   '--trusted-root', 'a' * 64, '--no-browser']), 1)
+
+    def test_settings_that_cannot_be_read_stop_the_start_and_are_never_taken_for_off(self):
+        from src.communication import communication_host as host
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, 'index.html').write_text('x', encoding='utf-8')
+            broken = Path(folder, 'broken.yaml')
+            broken.write_text('communication: [', encoding='utf-8')
+            arguments = ['--client-dir', folder, '--service-dir', str(Path(folder, 'none')), '--trusted-root', 'a' * 64, '--no-browser']
+            cases = {'missing file': (mock.patch.object(host, 'GLOBAL_CONFIG', Path(folder, 'none.yaml')), 'none.yaml cannot be read'),
+                     'broken file': (mock.patch.object(host, 'GLOBAL_CONFIG', broken), 'broken.yaml cannot be read'),
+                     'missing library': (mock.patch.dict(sys.modules, {'yaml': None}), 'PyYAML is not installed')}
+            for name, (fault, reason) in cases.items():
+                with self.subTest(name), fault:
+                    with self.assertRaises(host.CommunicationStartupError):
+                        host.settings_from_config()
+                    said = io.StringIO()
+                    with contextlib.redirect_stderr(said), contextlib.redirect_stdout(io.StringIO()):
+                        self.assertEqual(center_app.main(arguments), 1)
+                    self.assertIn(reason, said.getvalue())
 
 
 if __name__ == '__main__':

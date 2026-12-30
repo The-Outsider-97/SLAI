@@ -65,6 +65,7 @@ INVENTORY: tuple[Path, ...] = (
     Path('src/agents/evaluation_agent.py', 'send_message', 'effect', 'governed', 'EffectBoundary',
          'Mail report (SMTP).'),
     Path('src/functions/email.py', 'send_message', 'effect', 'governed', 'EffectBoundary', 'Mail (SMTP).'),
+    Path('applications/SciCal/scical/core/graphing/numeric.py', 'broadcast', 'local', 'exempt', why='NumPy array shapes (np.broadcast), not a message.'),
     Path('applications/slai_writer/mailer.py', 'send_message', 'effect', 'governed', 'EffectBoundary',
          'SLAI Writer account e-mail (SMTP); guarded as network_outbound before connecting.'),
     Path('applications/spt/api/smart.py', 'publish', 'local', 'exempt',

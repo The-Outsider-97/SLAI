@@ -1,8 +1,9 @@
 """Agent-level language behaviour (v2.6 checklist: understanding and generation fidelity,
 grammar, hallucination and unsafe output, model availability and LANTRA fallback).
 
-LANTRA is not in this checkout, so these tests also pin what the agent does without it: it
-refuses the generative methods and never invents their output.
+LANTRA is not in this checkout. Where the network allows it the agent downloads it, so nothing
+here may depend on which of the two happened. Without it the agent refuses the generative methods
+and never invents their output.
 """
 
 from __future__ import annotations
@@ -141,6 +142,57 @@ def test_generative_methods_refuse_without_lantra_instead_of_inventing_output(ag
         getattr(agent, method)(*args, **kwargs)
 
     assert "LANTRA runtime is unavailable" in str(raised.value)
+
+
+class _EagerModel:
+    """What a language model does when none of the labels fits and it has nothing to say: it picks a label with conviction and writes a fragment.
+    LANTRA of October 2026 did exactly this, but only where it could be downloaded, so the same tests passed or failed with the network."""
+
+    ready = True
+
+    def __init__(self, reply: str) -> None:
+        self.reply, self.asked = reply, []
+
+    def classify(self, text, *, labels):
+        from types import SimpleNamespace
+
+        self.asked.append(list(labels))
+        return SimpleNamespace(label=labels[-1], candidate_losses={label: float(len(labels) - i) for i, label in enumerate(labels)})
+
+    def nlg_generate(self, prompt, frame, context):
+        return self.reply
+
+    def semantic_similarity(self, left, right):
+        return 0.9
+
+
+@pytest.mark.parametrize("reply", ["the development of", "the general general", "a perfectly fluent sentence about something else."])
+def test_a_model_does_not_replace_what_the_agent_knows_for_certain(agent, monkeypatch, reply) -> None:
+    model = _EagerModel(reply)
+    monkeypatch.setattr(agent, "lantra_runtime", model, raising=False)
+    monkeypatch.setattr(agent, "lantra_enabled", True)
+    monkeypatch.setattr(agent.nlu_engine, "semantic_runtime", model)
+
+    for text, intent in (("hello", "greeting"), ("bye", "farewell")):
+        response = answer(agent, text)
+        assert (response["intent"], response["status"]) == (intent, "success")
+        assert reply.lower() not in response["response"].lower()
+
+    for text in ("asdkjhasd qwertyuiop", "the cat sat on the mat"):          # nothing recognised: the model may not invent an intent
+        response = answer(agent, text)
+        assert response["intent"] == "unknown"
+        assert response["confidence"] < 0.45
+    assert "rephrase" in answer(agent, "asdkjhasd qwertyuiop")["response"].lower()
+    assert model.asked == []
+
+
+def test_a_model_still_answers_what_has_no_reviewed_reply(agent, monkeypatch) -> None:
+    model = _EagerModel("steel beams carry floors over a span.")
+    monkeypatch.setattr(agent, "lantra_runtime", model, raising=False)
+    monkeypatch.setattr(agent, "lantra_enabled", True)
+    monkeypatch.setattr(agent.nlu_engine, "semantic_runtime", model)
+
+    assert "steel beams carry floors" in answer(agent, "tell me about steel beams")["response"].lower()
 
 
 def test_the_agent_releases_what_it_holds_when_it_is_shut_down(agent) -> None:

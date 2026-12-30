@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT))
 from src.training import lantra_objectives as lo  # noqa: E402
 from src.utils.helpers.response_quality import (  # noqa: E402
     degenerate_reasons,
+    is_unfinished,
     find_templated_sentences,
     generation_health,
     has_repetition_loop,
@@ -166,6 +167,11 @@ class ResponseQualityTests(unittest.TestCase):
             self.assertFalse(has_repetition_loop("Hi there, how can I help you today?"))
             self.assertIn("echoes_user", degenerate_reasons("what is the capital of france", user_text="what is the capital of france"))
             self.assertIn("repeats_previous_assistant", degenerate_reasons("same answer here friend", previous_assistant=["same answer here friend"]))
+        with self.subTest("a reply that stops halfway or stutters is not a reply"):
+            for fragment in ("", "the development of", "The general general", "a very", "it is because"):
+                self.assertTrue(is_unfinished(fragment), fragment)
+            for whole in ("Hello. How can I help you today?", "the capital is paris", "I know that that is so", "It had had its day", "What is it made of?", "yes yes"):
+                self.assertFalse(is_unfinished(whole), whole)
         with self.subTest("sentence case"):
             self.assertEqual(restore_sentence_case("hi! i'm here. how can i help?"), "Hi! I'm here. How can I help?")
 

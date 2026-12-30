@@ -17,7 +17,12 @@ def _sites():
     found = Counter()
     for top in ('src', 'applications'):
         for directory, folders, files in os.walk(ROOT / top):
-            folders[:] = [name for name in folders if name not in ('node_modules', 'dist', '__pycache__', '.git')]
+            # A Python environment or a build inside an application's folder holds other people's code, not call sites of SLAI.
+            folders[:] = [name for name in folders if name not in ('node_modules', 'dist', '__pycache__', '.git', 'site-packages', 'target')
+                          and not os.path.isfile(os.path.join(directory, name, 'pyvenv.cfg'))]
+            place = Path(directory).relative_to(ROOT).parts
+            if place[0] == 'applications' and len(place) > 1 and place[1] != 'tools':          # what the packager made of an application: copies of SLAI and of libraries
+                folders[:] = [name for name in folders if name not in ('build', 'src-tauri')]
             for name in files:
                 if name.endswith('.py'):
                     _scan(Path(directory) / name, found)

@@ -367,6 +367,7 @@ class OperatorSurfaceTests(HostCase):
 
     def shared_core(self):
         GovernanceCore.reset_shared()
+        self.addCleanup(GovernanceCore.reset_shared)            # its databases lie in the temporary folder: Windows cannot remove that while they are open
         state = str(self.base / 'shared-governance')
         core = GovernanceCore.shared(state, master_key=os.urandom(32))
         core.classification.attach_classifier(PrivacyClassifierAdapter(self.data_id))

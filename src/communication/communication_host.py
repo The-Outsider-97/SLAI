@@ -364,9 +364,16 @@ def settings_from_config(config: Mapping[str, Any] | None = None, env: Mapping[s
     The file is read directly: importing the agent package that owns it loads the whole agent stack, torch included,
     which a launcher must not pay, or fail on, merely to learn that communication is off."""
     if config is None:
-        import yaml
-        with open(GLOBAL_CONFIG, encoding='utf-8') as handle:
-            document = yaml.safe_load(handle) or {}
+        # Without this file nobody knows whether communication is required, so not reading it is never taken for "off".
+        try:
+            import yaml
+        except ImportError as exc:
+            raise CommunicationStartupError('PyYAML is not installed, so the communication settings cannot be read') from exc
+        try:
+            with open(GLOBAL_CONFIG, encoding='utf-8') as handle:
+                document = yaml.safe_load(handle) or {}
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+            raise CommunicationStartupError(f'{GLOBAL_CONFIG.name} cannot be read ({type(exc).__name__})') from exc
         if not isinstance(document, Mapping):
             raise TypeError(f'{GLOBAL_CONFIG.name} must contain a YAML mapping')
         section = document.get('communication')
